@@ -1,0 +1,100 @@
+import { KNOWN_APPS, normalizeUrl, resolveAppId } from '../shared/desktop';
+import { DEMO_COURSE_ID } from '../adapters/fixtures/demo-exam';
+import type { WorkerId } from './workers';
+
+export interface PlannedStep {
+  capability: string;
+  title: string;
+  owner: WorkerId;
+  connectionId: string;
+  input: Record<string, unknown>;
+  /** Delay before this step becomes due, so demo progress is visible. */
+  delayMs: number;
+}
+
+export type Plan =
+  | { kind: 'reply'; reply: string }
+  | { kind: 'task'; taskKind: string; title: string; reply: string; steps: PlannedStep[]; grantScopes: string[] };
+
+/** Demo pacing; deterministic and overridable in tests. */
+export interface DemoPacing {
+  stepDelayMs: number;
+  replyDelayMs: number;
+}
+export const DEFAULT_PACING: DemoPacing = { stepDelayMs: 1500, replyDelayMs: 8000 };
+
+const HELP =
+  'Demo mode — no external actions. I can:\n' +
+  '• "Show a demo exam task" — a simulated Ed-question-to-calendar workflow using fixtures.\n' +
+  '• "Open <website>" — open an http(s) URL in your default browser.\n' +
+  `• "Open <app>" — open an allowlisted app (${Object.values(KNOWN_APPS).map((a) => a.label).join(', ')}).\n` +
+  'Live planning with a language model is not connected yet (milestone M2).';
+
+/**
+ * Deterministic planner used in demo mode. It matches a small set of
+ * intents and never calls a model or the network. Its output is data that
+ * the runtime validates; it cannot grant permissions beyond the task scope
+ * it declares, and the runtime decides whether those scopes are granted.
+ */
+export function planDemoRequest(text: string, now: Date, pacing: DemoPacing = DEFAULT_PACING): Plan {
+  const t = text.trim();
+
+  if (/\bdemo\b.*\bexam\b|\bexam\b.*\bdemo\b/i.test(t)) {
+    const d = pacing.stepDelayMs;
+    const replyAvailableAt = new Date(now.getTime() + d + pacing.replyDelayMs).toISOString();
+    return {
+      kind: 'task',
+      taskKind: 'demo_exam',
+      title: 'Demo: DEMO 101 midterm → calendar',
+      reply:
+        'Starting a demo exam task. It uses fixture course data and a simulated calendar — ' +
+        'nothing is posted and no real calendar is changed. Watch progress in Tasks.',
+      grantScopes: ['calendar.create_event'],
+      steps: [
+        { capability: 'academic.search_sources', title: 'Check course sources for an existing answer', owner: 'academic', connectionId: 'demo-academic', input: { courseId: DEMO_COURSE_ID }, delayMs: 0 },
+        { capability: 'academic.await_reply', title: 'Wait for an instructor reply (simulated)', owner: 'academic', connectionId: 'demo-academic', input: { threadRef: 'fixture-thread-1', replyAvailableAt }, delayMs: d },
+        { capability: 'academic.extract_exam_details', title: 'Extract exam details from the authoritative reply', owner: 'academic', connectionId: 'demo-academic', input: {}, delayMs: d },
+        { capability: 'calendar.preview_event', title: 'Prepare calendar event preview', owner: 'calendar', connectionId: 'local', input: { calendarRef: 'demo-calendar' }, delayMs: d },
+        { capability: 'calendar.create_event', title: 'Create event on the simulated calendar', owner: 'calendar', connectionId: 'demo-calendar', input: { calendarRef: 'demo-calendar' }, delayMs: d },
+      ],
+    };
+  }
+
+  const open = /^(?:please\s+)?(?:open|launch)\s+(.+?)[.!]?$/i.exec(t);
+  if (open?.[1]) {
+    const target = open[1].trim();
+    const appId = resolveAppId(target);
+    if (appId) {
+      return {
+        kind: 'task',
+        taskKind: 'desktop',
+        title: `Open ${KNOWN_APPS[appId].label}`,
+        reply: `Opening ${KNOWN_APPS[appId].label}. This is a local action on this Mac.`,
+        grantScopes: [],
+        steps: [{ capability: 'desktop.open_app', title: `Open ${KNOWN_APPS[appId].label}`, owner: 'desktop', connectionId: 'local', input: { app: appId }, delayMs: 0 }],
+      };
+    }
+    const url = normalizeUrl(target);
+    if (url) {
+      return {
+        kind: 'task',
+        taskKind: 'desktop',
+        title: `Open ${new URL(url).hostname}`,
+        reply: `Opening ${url} in your default browser. This is a local action; Somi itself makes no request.`,
+        grantScopes: [],
+        steps: [{ capability: 'desktop.open_url', title: `Open ${url}`, owner: 'desktop', connectionId: 'local', input: { url }, delayMs: 0 }],
+      };
+    }
+    return {
+      kind: 'reply',
+      reply: `I can't open "${target}". I can open http(s) websites or these apps: ${Object.values(KNOWN_APPS).map((a) => a.label).join(', ')}.`,
+    };
+  }
+
+  if (/^(help|\?|what can you do)/i.test(t)) return { kind: 'reply', reply: HELP };
+
+  return {
+    kind: 'reply',
+    reply: `I'm in demo mode without a language model, so I only understand a few requests.\n\n${HELP}`,
+  };
+}

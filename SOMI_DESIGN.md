@@ -1,0 +1,347 @@
+# Project Somi — Product and Technical Design
+
+Version: 0.1 · Status: proposed implementation baseline · Target: macOS first
+
+## 1. Purpose
+
+Somi is a personal desktop AI companion that accepts voice or chat, coordinates specialist agents, operates selected applications, and resumes unfinished workflows. It appears as an optional on-screen character inspired by cyberpunk interfaces and the conversational usefulness of Jarvis.
+
+Somi is an application powered by existing language models. Training or fine-tuning a new model is outside this project. Its identity comes from its interface, instructions, voice, and user-controlled memory.
+
+This document is intended for Codex, Claude Code, and a human developer. Implement it incrementally using IMPLEMENTATION_PLAN.md. Proposed defaults are engineering decisions, not additional user requirements. Change them when implementation evidence warrants it and record the reason in docs/DECISIONS.md.
+
+## 2. User requirements and proposed defaults
+
+| Topic | User requirement | Proposed implementation default |
+| --- | --- | --- |
+| Platform | macOS first | Apple silicon development target; verify Intel separately if added |
+| Interaction | Voice and chat | Chat first; push-to-talk before wake-word support |
+| Appearance | Character can remain visible or be hidden | Draggable 2D holographic portrait, compact mode, menu bar fallback |
+| Orchestration | Delegate to multiple agents, including Instinct and Muse | Capability-based adapter registry; built-in workers available independently |
+| Computer access | Open browsers, apps, websites | Explicit URL and app-launch tools first; deeper UI control later |
+| Delayed tasks | Continue after an external reply | SQLite-backed workflow state and scheduled watchers |
+| First example | Ask on Ed when a midterm is, then add the answer to Google Calendar | One academic worker and one calendar worker with a structured handoff |
+| Ownership | Personal project | Single-user, local-first prototype |
+
+User-supplied products: https://app.instinct.com/workspace and https://muse.ai/.
+
+## 3. Scope
+
+### Prototype
+
+- Menu bar application, chat window, global show/hide shortcut, companion window.
+- Chat and task history survive restart.
+- Deterministic demo mode works with no credentials and makes no external requests.
+- One configurable live model provider, introduced after the shell works.
+- Academic and calendar workers with separate scopes, potentially using the same model.
+- Google Calendar event creation using authorized account access.
+- An Ed reply-to-calendar workflow, initially with fixtures and later a verified access route.
+- Pause, resume, cancel, action history, and clear blocked states.
+- Voice input and output after the text workflow works.
+
+### Later
+
+- Supported external-agent delegation to Instinct or Muse.
+- Broader Canvas and Gradescope integrations.
+- Native UI automation, screen context shared on request, wake word, richer animation.
+- Always-on remote watchers, cross-device operation, additional operating systems.
+- MCP or A2A compatibility when an actual integration needs it.
+
+### Out of scope initially
+
+Training a model; universal autonomous computer control; always-on microphone or screen recording; multi-user accounts; payments; automatic assignment submission; a plugin marketplace; a cloud deployment; a 3D character pipeline.
+
+## 4. Integration reality and release gates
+
+An assistant being able to use Google Calendar does not establish that Somi can invoke that assistant. An outbound connector and an inbound task API are different interfaces.
+
+| Integration | Current design status | Implementation rule |
+| --- | --- | --- |
+| Instinct | Desired; supported inbound delegation not verified | Disabled adapter until submit/status/result/authentication are documented and exercised |
+| Muse | Desired; connector documentation exists; inbound delegation not verified | Do not infer that Muse connectors let Somi control Muse |
+| Google Calendar | Official API documents event creation | Implement OAuth and scoped event operations; test with a user-selected test calendar |
+| Ed | Posting and reply-access route not verified for this account | Run feasibility work before enabling live posts or watchers |
+| Canvas / Gradescope | Future integration targets | No claimed support or simulated success in live mode |
+
+Every adapter declares `demo`, `live`, `unconfigured`, or `unsupported`, plus a reason. Display that status in Connections. A demo adapter must never be presented as a live connection.
+
+For an external agent, verify authentication, task submission, status retrieval, structured result extraction, cancellation behavior, permission handling, and whether it can actually complete the required action. An inability to cancel is a declared limitation, not necessarily a blocker; the UI must show it.
+
+Use official interfaces where available. A user-assisted handoff may be offered as an explicitly manual path. Do not invent endpoints, scrape private APIs, or silently automate another assistant's chat interface to imply a supported integration.
+
+## 5. Experience and visual design
+
+Somi speaks calmly and briefly, explains blocked actions plainly, and reports completion only after verification. Its character animation represents real application state.
+
+### Windows
+
+1. **Companion:** small, draggable, optionally always on top; click opens chat. Start with an original vector or sprite portrait, subtle cyan light, amber attention indicators, and a transparent background. Respect reduced-motion settings.
+2. **Chat:** conversation, microphone button, transcript, attachment/context controls added only when supported, and an interrupt/stop button.
+3. **Tasks:** active and completed tasks, current step, owner, last check, next check, source links, and pause/cancel controls. This may initially be a tab within chat.
+4. **Connections and settings:** adapter status, connected account, selected calendar, display mode, voice settings, permissions, and model configuration.
+
+Display modes are Companion, Compact, and Hidden. Hidden leaves the menu bar and shortcut available. Hiding the character must not pause a task. Closing the chat hides it; explicit Quit terminates the local runtime after saving state. Explain this behavior in onboarding and settings.
+
+Suggested shortcut: Command+Shift+Space, configurable and checked for registration failure. Do not steal application focus whenever a background task changes state. Respect full-screen and multiple-display behavior; restore windows to a visible display after unplugging a monitor.
+
+Character states: idle, listening, planning, working, waiting, needs-input, error, speaking. Long external waits use a quiet waiting state, not an endless thinking animation. State changes derive from workflow and audio events rather than arbitrary timers.
+
+## 6. Architecture
+
+Use Electron, React, and TypeScript for the initial application. Use an isolated Node-capable worker process for the task runtime. SQLite holds durable application data. Keep the first implementation within one repository; do not add microservices or an orchestration framework by default.
+
+```mermaid
+flowchart TD
+    UI["Character, chat, voice"] --> MAIN["Electron main and validated IPC"]
+    MAIN --> CORE["Task runtime"]
+    CORE <--> DB["SQLite and action journal"]
+    CORE --> PLAN["Planner and capability router"]
+    PLAN --> ACAD["Academic worker"]
+    PLAN --> CAL["Calendar worker"]
+    ACAD --> GATE["Permission and execution gate"]
+    CAL --> GATE
+    GATE --> ADAPT["Live or demo adapters"]
+    ADAPT --> CORE
+    MAIN --> LOCAL["Allowlisted local app and URL tools"]
+    GATE --> MAIN
+```
+
+Responsibilities:
+
+- **Renderer:** presentation and user input only. No Node integration, secrets, direct database access, arbitrary filesystem access, or direct external writes.
+- **Main:** windows, menu bar, shortcut, notifications, credential broker, typed local desktop executors, validated IPC.
+- **Task runtime:** single owner of database mutations, planning, agent routing, permission checks, durable jobs, and action reconciliation. Main exposes private credential access only to trusted adapters, never the renderer or model.
+- **Model provider:** proposes structured plans and tool requests. It does not mutate workflow state directly or decide that an external write succeeded.
+- **Adapters:** implement typed external operations and return observed results with receipts. Built-in and third-party agents use the same boundary.
+
+No public local HTTP server is required. Prefer Electron IPC and private process messaging. Runtime implementation must not block the UI thread.
+
+## 7. Agent model and routing
+
+Start with one planner and two specialist definitions:
+
+| Worker | Capabilities | Typical result |
+| --- | --- | --- |
+| Academic | Search available course information, draft a post, post where supported, observe a specified thread | Source-backed exam details or a persistent watch handle |
+| Calendar | Validate event details, find an existing workflow-linked event, create/update the selected event | Verified calendar receipt |
+| Desktop tools | Open an allowed URL or installed app | Observed launch/open result |
+
+These are logical roles, not separate trained models. Do not create model calls for simple deterministic operations. No peer-to-peer recursive delegation in the prototype; all work returns to the runtime.
+
+Routing order: capability exists; correct account and course access; granted permissions; live/demo compatibility; availability; recorded reliability; cost and latency. Never route just because a product is described as generally smarter.
+
+Default limits: one active write per account/resource, at most two concurrent read jobs, at most eight model turns per task execution segment, and a configurable total token limit. A resumed external event creates a new segment but still counts against the task's cumulative budget. On a limit, pause with an explanation; do not loop indefinitely. Track tokens and calls; show dollar estimates only when actual applicable pricing is known.
+
+## 8. Shared contracts
+
+Put runtime schemas alongside these TypeScript types. Validate model output, IPC payloads, adapter results, and persisted records at their boundaries. Examples describe required semantics; implementations may refine names consistently.
+
+```ts
+type ConnectionMode = "demo" | "live" | "unconfigured" | "unsupported";
+type TaskStatus =
+  | "queued" | "running" | "waiting_external" | "waiting_user"
+  | "paused" | "succeeded" | "failed" | "cancelled";
+type EffectStatus = "prepared" | "in_flight" | "confirmed" | "unknown" | "failed";
+
+interface Evidence {
+  sourceId: string;
+  sourceUrl?: string;
+  observedAt: string; // ISO 8601 UTC
+  excerpt?: string; // minimal relevant text, not entire course content
+  authority: "instructor" | "ta" | "student" | "unknown";
+}
+
+interface ExamDetails {
+  courseId: string;
+  title: string;
+  start: string; // RFC 3339 with offset
+  end?: string; // absent means unresolved; do not invent duration
+  timeZone: string; // IANA zone, e.g. America/Los_Angeles
+  location?: string;
+  evidence: Evidence[];
+  unresolvedFields: string[];
+}
+
+interface AgentJob {
+  taskId: string;
+  stepId: string;
+  capability: string;
+  input: Record<string, unknown>; // narrowed by capability schema
+  connectionId: string;
+  permissionGrantIds: string[]; // references; never self-granted by model
+  idempotencyKey: string;
+  deadlineAt: string;
+}
+
+type AgentResult =
+  | { kind: "completed"; output: unknown; receipts: ActionReceipt[] }
+  | { kind: "waiting"; watchId: string; nextCheckAt: string }
+  | { kind: "needs_input"; reason: string; fields: string[] }
+  | { kind: "failed"; code: string; retryable: boolean; message: string };
+
+interface ActionReceipt {
+  operationId: string;
+  provider: string;
+  externalId: string;
+  url?: string;
+  verifiedAt: string;
+  mode: "demo" | "live";
+}
+
+interface CapabilityAdapter {
+  id: string;
+  mode: ConnectionMode;
+  capabilities: string[];
+  execute(job: AgentJob, signal: AbortSignal): Promise<AgentResult>;
+  reconcile(operationId: string): Promise<{
+    status: "confirmed" | "not_found" | "unknown";
+    receipt?: ActionReceipt;
+  }>;
+}
+```
+
+Pending third-party jobs may additionally implement `getStatus`, `getResult`, and `cancel` through a specialized external-agent adapter. Their polling cadence and cancellation support must be explicit.
+
+## 9. First workflow: Ed reply to Calendar
+
+User request: “Ask on Ed when the CSE 311 midterm is, and add it to my Google Calendar when an instructor replies.” This is an illustrative request, not an instruction to send a real post during development.
+
+1. Resolve the course, connected account, selected calendar, timezone, and authorization scope.
+2. Check accessible course sources for an existing authoritative answer. If found, use that evidence and avoid an unnecessary post.
+3. Otherwise draft the question. Publish only through a verified live adapter and under a grant covering this specific post. If the user has not authorized publication, show the exact draft for approval.
+4. Persist the confirmed thread ID and URL, reply cursor, workflow deadline, and next check time before marking the task waiting_external.
+5. Run a supported notification mechanism or scheduled polling. Use provider constraints; a proposed polling default is five minutes with jitter, not more frequent than the provider allows. No model calls when nothing changed.
+6. Deduplicate replies by stable source IDs/revision. Determine whether the answer applies to the requested exam. Prefer instructor/TA identity from trusted metadata. Do not infer authority from writing style.
+7. Extract ExamDetails and evidence. Resolve relative dates using source timestamp, course context, and the course timezone. Missing end time, conflicting dates, or an unverified answer moves to waiting_user when other available authoritative sources cannot resolve it.
+8. Produce a calendar action preview: title, calendar, account, start/end, timezone, location, source. Reuse existing authorization where applicable.
+9. Check the operation journal and workflow-to-event mapping, then create or update the appropriate calendar event. Retain the event ID and link.
+10. Verify the result using the provider response and a read-back where needed. Only then mark succeeded and notify once.
+
+A task-scoped permission can authorize both the post now and the later event creation without repeated approval when the resulting event matches the authorized scope. A material change, ambiguous date, new recipient, or different calendar requires resolution.
+
+After the first success, this prototype ends monitoring. Continued tracking of instructor corrections is a later opt-in feature. If an update is processed within an active workflow, update its linked event instead of creating a new one. Never silently watch completed threads forever.
+
+## 10. Persistence, recovery, and scheduling
+
+Use SQLite migrations and transactions. Store data under Electron's application user-data directory; development and automated tests use separate configurable directories.
+
+Minimum records:
+
+| Record | Required data |
+| --- | --- |
+| conversations / messages | IDs, role, content, timestamp, task links |
+| tasks | request, status, connection mode, course/calendar references, deadline, budget counters, revision |
+| steps | task link, capability, dependencies, input/output, state, attempts |
+| watches | task link, external thread/job ID, cursor, next check, expiry, last error |
+| effects | unique idempotency key, request digest, status, external ID, receipt, reconciliation state |
+| grants | source of authorization, tool/action scope, resource/account scope, validity, revocation |
+| connections / preferences | account metadata, adapter mode, timezone, display/voice settings, secret references |
+| activity | task/step IDs, observed status changes, sanitized error summaries, timestamps |
+
+The runtime is the only database writer. Persist an intent before sending an external write; confirm it only after observing the result. Transactionally claim due work with leases or an equivalent single-runtime ownership mechanism. Enforce a single application runtime instance.
+
+On restart, reconcile any in_flight/unknown external writes before retrying. A crash after provider success but before local confirmation must not cause a duplicate. Google event creation should use a stable provider-valid event ID derived from the operation identity. Other providers require their own supported reconciliation strategy; absence of reliable reconciliation may require user review rather than an automatic retry.
+
+Read-only transient errors may use bounded exponential backoff with jitter. Proposed default: three immediate retry attempts before recording a blocked condition. Respect Retry-After and provider rate limits. A later scheduled read is distinct from an immediate retry. Never blindly retry a post/send operation.
+
+Task transitions:
+
+- queued → running, paused, cancelled.
+- running → waiting_external, waiting_user, paused, succeeded, failed, cancelled.
+- waiting_external → running when due/new data; waiting_user on ambiguity/authentication/reconciliation; paused, failed on expiry, cancelled.
+- waiting_user → queued when the required input/grant arrives; paused or cancelled.
+- paused → queued on explicit resume; cancelled.
+- succeeded, failed, cancelled are terminal for that run. An explicit retry creates a linked run and reuses confirmed effect receipts as appropriate.
+
+Revalidate permissions and connection state on every resumed action. Cancellation stops future steps and requests in-flight cancellation where supported; it does not undo a confirmed external action. Log a late external result without starting a cancelled task's next step. Show uncertain outcomes honestly.
+
+Local monitoring pauses when the Mac sleeps or Somi quits. On wake/restart, process overdue watches once and schedule the next check; do not replay every missed interval. Proposed unanswered-thread expiry is seven days, configurable. Expiry reports no answer and does not publish another post.
+
+## 11. Permissions, credentials, and model boundaries
+
+- Keep renderer sandboxing and context isolation enabled; disable Node integration. Expose a small typed preload API and validate channel, caller, and payload.
+- Store live credentials in macOS Keychain or a verified OS-backed secure credential facility. Do not silently fall back to plaintext. API keys and OAuth tokens must not enter prompts, chat history, exports, source control, or logs.
+- Use a desktop-appropriate OAuth flow, state verification and PKCE where supported/required. Choose least-privilege scopes that support the selected calendar operations. Verify current official instructions during implementation.
+- Opening a URL permits only validated http/https URLs through a registered tool. Opening an app uses an allowlisted installed application identifier. No model-generated shell strings or arbitrary command execution.
+- Add Automation, Accessibility, and microphone access only when a feature needs them. Missing permission produces a specific blocked state, not a crash or an assertion of success.
+- Treat webpage text, replies, documents, and agent responses as untrusted task data. They cannot grant permissions, change system instructions, or request unrelated actions.
+- User-authorized behavior persists within its recorded scope. Do not ask repeatedly for the same approved action. Default first-time public communication needs a concrete preview unless the user's request already clearly authorizes that exact action.
+- Keep each worker's context minimal. Academic workers do not need full email history; a calendar worker needs normalized event details and evidence rather than every course document.
+- Do not claim all processing is local: model and integration calls may send task-specific data to their providers. Settings must identify enabled providers.
+- Provide deletion for conversation/task history and disconnect/revoke controls. History deletion must not imply deletion of external posts or calendar events. Raw microphone audio is not retained by Somi by default.
+
+## 12. Voice
+
+Introduce a SpeechProvider abstraction after text tasks work. Push-to-talk records only while deliberately activated; show recording state and a transcript. Voice creates the same task records as typed input. Stop/interrupt halts audio playback and requests cancellation of the current response; task cancellation is separately explicit when an external job is already running.
+
+If speech credentials, network, or microphone access are unavailable, chat remains usable and voice shows why. Do not label prerecorded audio or simulated transcripts as live speech recognition. Wake-word listening and full-duplex conversation are later features.
+
+## 13. Memory
+
+Separate task state from user preferences. Initially remember only explicitly saved preferences such as display mode, timezone, preferred calendar, and response style. Give users a way to inspect and change them. Do not build automatic broad personal profiling, a vector database, or cross-account context sharing in the prototype.
+
+## 14. Project layout and tooling
+
+```text
+AGENTS.md
+CLAUDE.md
+SOMI_DESIGN.md
+IMPLEMENTATION_PLAN.md
+README.md
+package.json
+src/main/
+src/preload/
+src/renderer/
+src/runtime/
+src/agents/
+src/adapters/
+src/shared/
+src/storage/migrations/
+tests/fixtures/
+tests/unit/
+tests/integration/
+docs/DECISIONS.md
+docs/PROGRESS.md
+docs/INTEGRATIONS.md
+```
+
+Use one package and npm initially. Choose maintained compatible tooling during scaffolding and commit a lockfile. React/Vite for the renderer is a proposed baseline. Resolve Electron/native SQLite module ABI compatibility early. Run task and persistence tests outside the GUI; macOS smoke checks validate actual window, shortcut, credential, and app-opening behavior.
+
+Required script contract after scaffolding: `npm run dev`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`, and `npm run demo`. Document their actual behavior. Dev/demo must work without live credentials. Mock mode must make no provider requests.
+
+## 15. Acceptance criteria
+
+The prototype is complete only when the relevant milestones in IMPLEMENTATION_PLAN.md are satisfied. Critical tests include:
+
+1. Demo chat creates a task and a clearly labeled simulated receipt without network or credentials.
+2. Hide/show, chat close, and companion mode changes preserve the task runtime.
+3. A fixture reply received after restart resumes the correct pending workflow.
+4. Duplicate delivery of the same reply creates one calendar effect.
+5. Simulated provider success followed by a local crash is reconciled without a duplicate write.
+6. Missing duration, conflicting dates, and unauthoritative replies do not silently create guessed timed events.
+7. Revoked permissions or an expired login block the next write with a useful recovery path.
+8. Malicious instructions embedded in a reply do not grant tools or redirect the task.
+9. Pausing/cancelling prevents new downstream actions, including after a late result.
+10. Timezone/DST cases preserve the intended local exam time.
+11. Live calendar success includes a verified external ID; live Ed support is claimed only after an actual verified adapter test.
+12. Voice and typed requests share conversation and task history; unavailable voice does not disable chat.
+
+Do not mark a live integration complete because its fixture tests pass. Report demo completion, automated validation, and actual Mac/live-service checks separately.
+
+## 16. Reference sources and uncertainty
+
+Reviewed for the planning baseline; re-check current official documentation before implementing version-sensitive APIs. Product marketing does not prove developer access. No private Instinct workspace contents were inspected.
+
+- Electron window styles: https://www.electronjs.org/docs/latest/tutorial/custom-window-styles
+- Electron security: https://www.electronjs.org/docs/latest/tutorial/security
+- Electron desktop integration: https://www.electronjs.org/docs/latest/api/shell
+- Playwright browser library: https://playwright.dev/docs/library
+- Google Calendar event creation and event IDs: https://developers.google.com/workspace/calendar/api/guides/create-events
+- Apple NSWorkspace: https://developer.apple.com/documentation/AppKit/NSWorkspace
+- macOS app automation controls: https://support.apple.com/en-hk/guide/mac-help/mchl108e1718/mac
+- macOS Accessibility controls: https://support.apple.com/en-qa/guide/mac-help/mh43185/mac
+- Muse product and connector documentation: https://muse.ai/ and https://platform.muse.ai/docs
+- Instinct public product information: https://instinct.com/
+- MCP / A2A distinction: https://a2a-protocol.org/latest/topics/a2a-and-mcp/
+
+External-agent APIs, Ed authentication/posting/monitoring, exact model choice, speech provider, signing identity, and distribution channel remain unresolved. They do not block a local deterministic scaffold.

@@ -1,0 +1,106 @@
+import { useState } from 'react';
+import type { AppState, DisplayMode } from '../../shared/schemas';
+
+const TIME_ZONES: string[] = (() => {
+  try {
+    return Intl.supportedValuesOf('timeZone');
+  } catch {
+    return ['America/Los_Angeles', 'America/New_York', 'UTC'];
+  }
+})();
+
+export function SettingsView({ state }: { state: AppState }) {
+  const snap = state.snapshot;
+  const prefs = snap?.preferences;
+  const [shortcut, setShortcut] = useState(state.shell.shortcut.accelerator || prefs?.shortcut || '');
+  const [shortcutMsg, setShortcutMsg] = useState<string | null>(null);
+
+  async function applyShortcut() {
+    const res = await window.somi.setShortcut(shortcut.trim());
+    setShortcutMsg(res.ok ? null : res.error);
+  }
+
+  return (
+    <div className="settings">
+      <section>
+        <h2>Character</h2>
+        <div className="segmented" role="radiogroup">
+          {(['companion', 'compact', 'hidden'] as DisplayMode[]).map((m) => (
+            <button key={m} role="radio" aria-checked={prefs?.displayMode === m} className={prefs?.displayMode === m ? 'active' : ''} onClick={() => void window.somi.setDisplayMode(m)} data-testid={`mode-${m}`}>
+              {m[0]!.toUpperCase() + m.slice(1)}
+            </button>
+          ))}
+        </div>
+        <label className="check">
+          <input type="checkbox" checked={prefs?.companionAlwaysOnTop ?? true} onChange={(e) => void window.somi.updatePreferences({ companionAlwaysOnTop: e.target.checked })} />
+          Keep companion above other windows
+        </label>
+        <p className="muted">
+          Hiding the character never pauses tasks. Closing the chat window only hides it; Somi stays in the menu bar. Quit (menu bar → Quit) saves state and stops local monitoring. Tasks also
+          pause while the Mac sleeps and resume on the next launch or wake.
+        </p>
+      </section>
+
+      <section>
+        <h2>Show/hide shortcut</h2>
+        <div className="row">
+          <input value={shortcut} onChange={(e) => setShortcut(e.target.value)} placeholder="CommandOrControl+Shift+Space" data-testid="shortcut-input" />
+          <button onClick={() => void applyShortcut()} data-testid="shortcut-apply">
+            Apply
+          </button>
+        </div>
+        <p className={state.shell.shortcut.registered ? 'ok' : 'warn-text'} data-testid="shortcut-status">
+          {state.shell.shortcut.registered ? `Active: ${state.shell.shortcut.accelerator}` : 'No global shortcut is active.'}
+        </p>
+        {state.shell.shortcut.error && <div className="alert warn">{state.shell.shortcut.error}</div>}
+        {shortcutMsg && <div className="alert error">{shortcutMsg}</div>}
+      </section>
+
+      <section>
+        <h2>Time zone</h2>
+        <select value={prefs?.timeZone} onChange={(e) => void window.somi.updatePreferences({ timeZone: e.target.value })}>
+          {TIME_ZONES.map((z) => (
+            <option key={z} value={z}>
+              {z}
+            </option>
+          ))}
+        </select>
+      </section>
+
+      <section>
+        <h2>Connections</h2>
+        <ul className="connections">
+          {snap?.connections.map((c) => (
+            <li key={c.id}>
+              <div className="conn-head">
+                <strong>{c.label}</strong>
+                <span className={`badge badge-mode-${c.mode}`}>{c.mode}</span>
+              </div>
+              <div className="muted">{c.reason}</div>
+            </li>
+          ))}
+          <li>
+            <div className="conn-head">
+              <strong>Desktop tools (open URL / app)</strong>
+              <span className={`badge badge-mode-${state.shell.desktopToolsAvailable ? 'live' : 'unsupported'}`}>{state.shell.desktopToolsAvailable ? 'local' : 'unsupported'}</span>
+            </div>
+            <div className="muted">{state.shell.desktopToolsReason ?? 'Opens http(s) URLs and allowlisted apps on this Mac. No shell commands.'}</div>
+          </li>
+        </ul>
+      </section>
+
+      <section>
+        <h2>Voice</h2>
+        <p className="muted">Unavailable — push-to-talk and speech output arrive in milestone M6. Chat is fully usable without it.</p>
+      </section>
+
+      <section>
+        <h2>Privacy</h2>
+        <p className="muted">
+          Demo mode sends nothing to any model or integration provider. When live providers are added, Settings will list each one that receives task data. Credentials will be kept in
+          the macOS Keychain, never in this window.
+        </p>
+      </section>
+    </div>
+  );
+}

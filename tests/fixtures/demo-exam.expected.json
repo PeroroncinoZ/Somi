@@ -1,0 +1,36 @@
+{
+  "examDetails": {
+    "courseId": "demo-course-101",
+    "title": "DEMO 101 Midterm",
+    "start": "2026-02-12T18:30:00-08:00",
+    "end": "2026-02-12T20:00:00-08:00",
+    "timeZone": "America/Los_Angeles",
+    "location": "Fixture Hall 101",
+    "evidence": [
+      {
+        "sourceId": "fixture-thread-1#fixture-reply-2",
+        "observedAt": "2026-01-20T17:00:00Z",
+        "excerpt": "The midterm is Thursday, Feb 12, 6:30–8:00 pm Pacific in Fixture Hall 101.",
+        "authority": "instructor"
+      }
+    ],
+    "unresolvedFields": []
+  },
+  "preview": {
+    "title": "DEMO 101 Midterm",
+    "calendar": "Demo calendar (simulated)",
+    "account": "none — demo mode",
+    "start": "2026-02-12T18:30:00-08:00",
+    "end": "2026-02-12T20:00:00-08:00",
+    "timeZone": "America/Los_Angeles",
+    "location": "Fixture Hall 101",
+    "source": "fixture-thread-1#fixture-reply-2"
+  },
+  "receipt": {
+    "operationId": "2825a9496e4ddfd517ad6c57c930e7827bc3b3d3d33831b801e31339ddb00e6b",
+    "provider": "demo-calendar",
+    "externalId": "demoevt1b60d0f51e7beb5fcdfc",
+    "verifiedAt": "2026-01-20T17:00:09.000Z",
+    "mode": "demo"
+  }
+}

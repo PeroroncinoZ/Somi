@@ -1,0 +1,107 @@
+/**
+ * Task-runtime entry point, run in an Electron utility process (a Node
+ * process separate from main and the renderer). It is the only database
+ * writer. Messages from main are validated before use.
+ */
+import type {} from 'electron'; // types for process.parentPort only
+import { MainToRuntime, type RuntimeToMain } from '../shared/runtime-protocol';
+import { DesktopResult, type DesktopRequest } from '../shared/desktop';
+import { createRuntime, type Runtime } from './runtime';
+import { installNetworkGuard } from './network-guard';
+import { sanitizeError } from './engine';
+
+const port = process.parentPort;
+const send = (msg: RuntimeToMain) => port.postMessage(msg);
+
+installNetworkGuard();
+
+const dataDir = process.env.SOMI_DATA_DIR;
+let runtime: Runtime | null = null;
+let desktopSeq = 0;
+const pendingDesktop = new Map<number, (r: DesktopResult) => void>();
+let snapshotQueued = false;
+
+function queueSnapshot(): void {
+  if (snapshotQueued || !runtime) return;
+  snapshotQueued = true;
+  queueMicrotask(() => {
+    snapshotQueued = false;
+    if (!runtime) return;
+    try {
+      send({ type: 'snapshot', snapshot: runtime.engine.snapshot() });
+    } catch (err) {
+      console.error(`[somi-runtime] snapshot failed: ${sanitizeError(err)}`);
+    }
+  });
+}
+
+const desktop = {
+  execute(request: DesktopRequest): Promise<DesktopResult> {
+    const id = ++desktopSeq;
+    return new Promise<DesktopResult>((resolve) => {
+      const timer = setTimeout(() => {
+        pendingDesktop.delete(id);
+        resolve({ ok: false, error: 'Desktop tool timed out.' });
+      }, 15_000);
+      pendingDesktop.set(id, (r) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+      send({ type: 'desktop.request', id, request });
+    });
+  },
+};
+
+try {
+  if (!dataDir) throw new Error('SOMI_DATA_DIR is not set');
+  runtime = createRuntime({ dataDir, desktop, onChange: queueSnapshot });
+  runtime.engine.start();
+  send({ type: 'ready' });
+  queueSnapshot();
+} catch (err) {
+  send({ type: 'fatal', error: sanitizeError(err) });
+}
+
+port.on('message', async (event: { data: unknown }) => {
+  const parsed = MainToRuntime.safeParse(event.data);
+  if (!parsed.success) return; // drop malformed messages
+  const msg = parsed.data;
+  if (msg.type === 'shutdown') {
+    await runtime?.close();
+    runtime = null;
+    send({ type: 'stopped' });
+    return;
+  }
+  if (msg.type === 'desktop.response') {
+    pendingDesktop.get(msg.id)?.(msg.result);
+    pendingDesktop.delete(msg.id);
+    return;
+  }
+  if (!runtime) {
+    send({ type: 'response', id: msg.id, ok: false, error: 'Runtime unavailable' });
+    return;
+  }
+  try {
+    const { engine } = runtime;
+    const req = msg.request;
+    let result: unknown;
+    switch (req.method) {
+      case 'snapshot':
+        result = engine.snapshot();
+        break;
+      case 'chat.send':
+        result = await engine.handleChat(req.params.text);
+        break;
+      case 'task.control':
+        engine.control(req.params.taskId, req.params.action);
+        result = null;
+        break;
+      case 'prefs.update':
+        result = engine.updatePreferences(req.params);
+        break;
+    }
+    send({ type: 'response', id: msg.id, ok: true, result });
+  } catch (err) {
+    send({ type: 'response', id: msg.id, ok: false, error: sanitizeError(err) });
+  }
+});

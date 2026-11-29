@@ -1,0 +1,21 @@
+import type { IpcResult } from '../shared/ipc';
+import type { DisplayMode, PreferencesPatch } from '../shared/schemas';
+
+/** The only surface the renderer has into the app (window.somi). */
+export interface SomiApi {
+  getState(): Promise<IpcResult>;
+  sendChat(text: string): Promise<IpcResult>;
+  controlTask(taskId: string, action: 'pause' | 'resume' | 'cancel'): Promise<IpcResult>;
+  updatePreferences(patch: PreferencesPatch): Promise<IpcResult>;
+  setDisplayMode(mode: DisplayMode): Promise<IpcResult>;
+  setShortcut(accelerator: string): Promise<IpcResult>;
+  openChat(): Promise<IpcResult>;
+  onState(cb: (state: unknown) => void): () => void;
+  onOpenTab(cb: (tab: unknown) => void): () => void;
+}
+
+declare global {
+  interface Window {
+    somi: SomiApi;
+  }
+}

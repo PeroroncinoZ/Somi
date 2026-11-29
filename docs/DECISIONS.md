@@ -1,0 +1,42 @@
+# Project Somi — Decision Record
+
+Material engineering choices and deviations from SOMI_DESIGN.md proposed defaults. Newest last.
+
+## D-001 — Handoff files moved to the repository root (2026-11-28)
+The handoff package arrived in `Somi_Handoff/`. Per README.md ("extract these five files into the repository root"), they were moved to the root so AGENTS.md/CLAUDE.md are top level. No content was changed.
+
+## D-002 — Toolchain versions (2026-11-28)
+- Electron 45.5.0 (bundled Node 24.22), electron-vite 6, Vite 8, React 19, zod 4, Vitest 5, ESLint 10.
+- **TypeScript 6.0.3, not 7.x**: typescript-eslint 8.74 supports `<6.1`. Upgrade both together later.
+- **Node ≥ 24 required** (`engines`, `.nvmrc`). Tests run on the system Node (verified on Node 26.12) and need built-in `node:sqlite`.
+- Electron 45's npm package no longer downloads its binary in its own install script; it ships an `install-electron` bin. The root `postinstall` runs it so `npm ci` gives a runnable app. Verified with a clean `rm -rf node_modules && npm ci`.
+
+## D-003 — SQLite via built-in `node:sqlite` instead of better-sqlite3 (2026-11-28)
+The design calls out the Electron/native SQLite ABI risk. `node:sqlite` (SQLite 3.54.1) is available both in Electron 45's utility process and in the system Node used by tests, so there is no native module, no `electron-rebuild`, and one code path for tests and the app. Trade-off: the API is newer than better-sqlite3's; if it becomes limiting, swap behind `src/storage/database.ts`.
+
+## D-004 — Task runtime in an Electron `utilityProcess` (2026-11-28)
+The runtime (`src/runtime/worker.ts`) runs as a Node utility process forked by main. It is the only database writer. Main ⇄ runtime messages are zod-validated on both ends (`src/shared/runtime-protocol.ts`). Desktop actions requested by the runtime are executed by main's allowlisted executor, which revalidates input. If the runtime exits unexpectedly, main reports it and restarts it up to 3 times.
+
+## D-005 — Single-instance and scheduling ownership (2026-11-28)
+Single runtime ownership is enforced with Electron's single-instance lock, which is keyed to the data directory, so isolated test data dirs can run in parallel. Due work is selected from SQLite (earliest unfinished step per active task with `run_after <= now`), one step at a time. A lease column was not added because only one runtime can open a given data dir. Revisit if a second process ever writes the DB.
+
+## D-006 — Demo pacing and a simulated reply wait (2026-11-28)
+The deterministic demo exam task has five steps: source search, simulated instructor-reply wait (`waiting_external` with a persisted watch and next-check time), extraction, preview, and simulated calendar create. Step delays (1.5 s; 8 s reply wait) exist so the visible states correspond to real persisted state. They are planner constants, not animation timers, and tests use a manual clock.
+
+## D-007 — Demo calendar has persisted simulated provider state (2026-11-28)
+`demo_calendar_events` stores the simulated provider's events. The external ID is derived from the operation's idempotency key, mirroring Google's client-supplied event IDs. This lets crash-after-success reconciliation be tested end to end without any real provider. Demo receipts carry `mode: "demo"` and no URL, and the UI labels them "DEMO RECEIPT · SIMULATED".
+
+## D-008 — Desktop tools in demo mode (2026-11-28)
+"Open <url>" and "Open <app>" are local desktop actions that the user explicitly typed. They remain available in demo mode because they make no provider requests and write to no account. URLs must be plain http(s) with no embedded credentials. Apps come from a fixed table (`src/shared/desktop.ts`) filtered by a config allowlist and are launched with `execFile('/usr/bin/open', ['-b', bundleId])`; no shell is involved. `SOMI_DESKTOP_DRY_RUN=1` (or `desktop.dryRun` in config) records without launching; automated tests use it.
+
+## D-009 — Data directories (2026-11-28)
+Packaged app: Electron `userData` (`~/Library/Application Support/Somi`). Unpackaged (`npm run dev` / `npm run demo`): `~/Library/Application Support/Somi Dev`. `SOMI_DATA_DIR` overrides both and is what automated tests use (temporary directories). The override is applied with `app.setPath('userData', …)` before anything else, so Chromium caches are isolated too.
+
+## D-010 — Live mode is not selectable in M1 (2026-11-28)
+Config accepts `mode: "live"` for forward compatibility, but M1 coerces it to demo with a visible warning, because no live adapter exists. Live mode arrives with M2.
+
+## D-011 — macOS shortcut conflicts with other apps are not detectable (2026-11-28)
+Observed on macOS 26.6 / Electron 45.5: when another process already holds an accelerator, `globalShortcut.register()` in a second process still returns `true`. Only a same-process duplicate (or a system-reserved key) returns `false`. Somi therefore reports registration failure whenever Electron reports it, but cannot warn about a conflict with another app. Settings says which shortcut is active so the user can change it if it doesn't respond. The e2e test exercises the real failure path through an unpackaged-only env hook, `SOMI_E2E_OCCUPY_SHORTCUT`, which registers the accelerator in-process first. Packaged builds ignore it.
+
+## D-012 — Renderer bundle includes zod (2026-11-28)
+The renderer revalidates the state it receives from main with the same shared schemas, so zod is bundled (~780 kB unminified JS total). That is acceptable for a local Electron renderer. Revisit only if startup time becomes a measured problem.

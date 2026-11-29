@@ -1,0 +1,98 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createIpcDispatcher, makeTrustedUrlCheck, type IpcHandlers } from '../../src/main/ipc';
+import { MainToRuntime, RuntimeToMain } from '../../src/shared/runtime-protocol';
+import { AgentJob, AgentResult } from '../../src/shared/schemas';
+
+const RENDERER = '/Applications/Somi.app/Contents/Resources/app/out/renderer/index.html';
+const trusted = { senderFrame: { url: `file://${RENDERER}?view=chat` } };
+
+function setup() {
+  const handlers = {
+    'state:get': vi.fn(() => 'state'),
+    'chat:send': vi.fn(() => 'sent'),
+    'task:control': vi.fn(() => null),
+    'prefs:update': vi.fn(() => null),
+    'display:set-mode': vi.fn(() => null),
+    'shortcut:set': vi.fn(() => null),
+    'window:open-chat': vi.fn(() => null),
+  } satisfies IpcHandlers;
+  const dispatch = createIpcDispatcher(handlers, makeTrustedUrlCheck(RENDERER, null));
+  return { handlers, dispatch };
+}
+
+describe('renderer → main IPC boundary', () => {
+  it('passes a valid request to its handler with parsed data', async () => {
+    const { handlers, dispatch } = setup();
+    const res = await dispatch('chat:send', trusted, { text: '  Show a demo exam task ' });
+    expect(res).toEqual({ ok: true, value: 'sent' });
+    expect(handlers['chat:send']).toHaveBeenCalledWith({ text: 'Show a demo exam task' });
+  });
+
+  it.each([
+    ['unknown channel', 'shell:exec', { cmd: 'rm -rf ~' }],
+    ['prototype key as channel', '__proto__', {}],
+    ['empty chat text', 'chat:send', { text: '   ' }],
+    ['oversized chat text', 'chat:send', { text: 'x'.repeat(4001) }],
+    ['extra keys', 'chat:send', { text: 'hi', grant: 'calendar.create_event' }],
+    ['non-object payload', 'chat:send', 'hi'],
+    ['malformed task id', 'task:control', { taskId: "task_1'; DROP TABLE tasks;--", action: 'cancel' }],
+    ['unknown task action', 'task:control', { taskId: 'task_0000000001', action: 'delete' }],
+    ['unknown preference', 'prefs:update', { apiKey: 'sk-secret' }],
+    ['invalid display mode', 'display:set-mode', { mode: 'fullscreen' }],
+    ['shell-like shortcut', 'shortcut:set', { accelerator: 'Cmd+Shift+Space; open -a Terminal' }],
+  ])('rejects %s without calling any handler', async (_label, channel, payload) => {
+    const { handlers, dispatch } = setup();
+    const res = await dispatch(channel, trusted, payload);
+    expect(res.ok).toBe(false);
+    for (const h of Object.values(handlers)) expect(h).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['remote web page', 'https://evil.example/index.html'],
+    ['other local file', 'file:///tmp/evil.html'],
+    ['missing frame', null],
+  ])('rejects requests from an untrusted sender: %s', async (_label, url) => {
+    const { handlers, dispatch } = setup();
+    const res = await dispatch('chat:send', { senderFrame: url ? { url } : null }, { text: 'hi' });
+    expect(res).toEqual({ ok: false, error: 'Untrusted sender' });
+    expect(handlers['chat:send']).not.toHaveBeenCalled();
+  });
+
+  it('accepts the dev server origin only in dev configuration', () => {
+    const check = makeTrustedUrlCheck(null, 'http://localhost:5173');
+    expect(check('http://localhost:5173/?view=chat')).toBe(true);
+    expect(check('http://localhost:5174/')).toBe(false);
+    expect(check('file:///anything')).toBe(false);
+  });
+
+  it('wraps handler exceptions in a sanitized envelope', async () => {
+    const { handlers, dispatch } = setup();
+    handlers['state:get'].mockImplementation(() => {
+      throw new Error('boom');
+    });
+    expect(await dispatch('state:get', trusted, {})).toEqual({ ok: false, error: 'boom' });
+  });
+});
+
+describe('main ⇄ runtime and job payloads', () => {
+  it('rejects malformed runtime messages', () => {
+    expect(MainToRuntime.safeParse({ type: 'request', id: 1, request: { method: 'sql.exec', params: { sql: 'DELETE FROM tasks' } } }).success).toBe(false);
+    expect(MainToRuntime.safeParse({ type: 'request', id: -1, request: { method: 'snapshot', params: {} } }).success).toBe(false);
+    expect(MainToRuntime.safeParse({ type: 'desktop.response', id: 1, result: { ok: true } }).success).toBe(false);
+    expect(RuntimeToMain.safeParse({ type: 'desktop.request', id: 1, request: { tool: 'run_shell', cmd: 'ls' } }).success).toBe(false);
+    expect(MainToRuntime.safeParse({ type: 'request', id: 1, request: { method: 'snapshot', params: {} } }).success).toBe(true);
+  });
+
+  it('rejects invalid agent jobs and results', () => {
+    const job = {
+      taskId: 'task_00000001', stepId: 'step_00000001', capability: 'calendar.create_event', input: {},
+      connectionId: 'demo-calendar', permissionGrantIds: [], idempotencyKey: 'a'.repeat(64), deadlineAt: '2026-01-01T00:00:00.000Z',
+    };
+    expect(AgentJob.safeParse(job).success).toBe(true);
+    expect(AgentJob.safeParse({ ...job, capability: 'calendar.create_event; rm' }).success).toBe(false);
+    expect(AgentJob.safeParse({ ...job, idempotencyKey: 'short' }).success).toBe(false);
+    expect(AgentJob.safeParse({ ...job, taskId: 'not-a-task' }).success).toBe(false);
+    expect(AgentResult.safeParse({ kind: 'completed', output: 1, receipts: [{ operationId: 'x' }] }).success).toBe(false);
+    expect(AgentResult.safeParse({ kind: 'done' }).success).toBe(false);
+  });
+});

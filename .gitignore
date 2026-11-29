@@ -1,0 +1,12 @@
+node_modules/
+out/
+dist/
+release/
+coverage/
+.DS_Store
+*.log
+# Local configuration and data — never commit
+config/somi.local.json
+.somi-data/
+.env
+.env.*

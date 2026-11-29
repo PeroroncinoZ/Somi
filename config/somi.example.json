@@ -1,0 +1,12 @@
+{
+  "$comment": "Copy to config/somi.local.json (git-ignored) or <data dir>/somi.config.json. Placeholder values only. Secrets never go in this file; live credentials will be stored in macOS Keychain (later milestones).",
+  "mode": "demo",
+  "desktop": {
+    "allowedApps": ["safari", "calendar", "notes", "finder"],
+    "dryRun": false
+  },
+  "modelProvider": {
+    "provider": "PLACEHOLDER_PROVIDER_ID",
+    "model": "PLACEHOLDER_MODEL_ID"
+  }
+}
