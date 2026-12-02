@@ -4,6 +4,10 @@
  * Muse an email that points at a row in a Google Sheet, Muse performs the
  * row's instruction, updates the row, and replies by email.
  *
+ * The same adapter serves Instinct (SOMI_DESIGN.md §4b): same sheet and
+ * columns, assigned_to = "instinct", and no email. The user wakes Instinct
+ * by sending a wake message themselves (manual doorbell, an engine step).
+ *
  * This adapter never holds credentials or touches the network. Every Google
  * call goes through the main-process broker (GoogleBridge). Writes follow the
  * effect-journal contract: definite failures return `failed`, uncertain ones
@@ -12,11 +16,12 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
+  BridgeAgent,
   GmailSendValue,
   GoogleStatusValue,
   MAX_RESULT_LENGTH,
-  MUSE_ASSIGNEE,
   MuseTaskId,
+  agentLabel,
   SheetsAppendValue,
   SheetsGetValue,
   SheetsMetaValue,
@@ -40,23 +45,32 @@ export interface GoogleBridge {
   execute(op: GoogleOp): Promise<GoogleOpResult>;
 }
 
-/** Configuration captured when the user asked for the task (the approved scope). */
-export const MuseScope = z.object({
-  museTaskId: MuseTaskId,
-  kind: z.enum(['connection_test', 'general']),
-  instruction: z.string().min(1),
-  nonce: z.string().optional(),
-  spreadsheetId: z.string(),
-  sheetName: z.string(),
-  museEmail: z.email(),
-  senderEmail: z.email(),
-  pollIntervalSec: z.number().int(),
-  expiryHours: z.number().int(),
-});
+/**
+ * Configuration captured when the user asked for the task (the approved scope).
+ * `agent` defaults to muse so tasks stored before Instinct support still load.
+ * Muse tasks carry the email addresses; Instinct tasks have none (no email).
+ */
+export const MuseScope = z
+  .object({
+    agent: BridgeAgent.default('muse'),
+    museTaskId: MuseTaskId,
+    kind: z.enum(['connection_test', 'general']),
+    instruction: z.string().min(1),
+    nonce: z.string().optional(),
+    spreadsheetId: z.string(),
+    sheetName: z.string(),
+    museEmail: z.email().optional(),
+    senderEmail: z.email().optional(),
+    pollIntervalSec: z.number().int(),
+    expiryHours: z.number().int(),
+  })
+  .refine((s) => s.agent !== 'muse' || (s.museEmail !== undefined && s.senderEmail !== undefined), 'Muse tasks need both email addresses.')
+  .refine((s) => s.agent !== 'instinct' || (s.museEmail === undefined && s.senderEmail === undefined), 'Instinct tasks never send email.');
 export type MuseScope = z.infer<typeof MuseScope>;
 
-const CreateRowOutput = z.object({ row: z.number().int(), gid: z.number().int().nullable(), sheetUrl: z.string() });
-const SendOutput = z.object({ messageId: z.string(), sentAt: z.string() });
+export const CreateRowOutput = z.object({ row: z.number().int(), gid: z.number().int().nullable(), sheetUrl: z.string() });
+/** Output of the step that woke the agent: muse.send_email or bridge.manual_wake. Expiry counts from sentAt. */
+const WokenOutput = z.object({ sentAt: z.string() });
 
 class BridgeError extends Error {
   constructor(
@@ -139,7 +153,7 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
           op: 'sheets.append',
           spreadsheetId: scope.spreadsheetId,
           range: a1(scope.sheetName, 'A:F'),
-          values: [[scope.museTaskId, MUSE_ASSIGNEE, scope.instruction, 'pending', '', '']],
+          values: [[scope.museTaskId, scope.agent, rowInstruction(scope), 'pending', '', '']],
         },
         SheetsAppendValue,
       );
@@ -161,6 +175,9 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
   }
 
   private async sendEmail(job: AgentJob, scope: MuseScope): Promise<AgentResult> {
+    if (scope.agent !== 'muse' || !scope.museEmail || !scope.senderEmail) {
+      return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'Only Muse tasks send email.' };
+    }
     const blocked = await this.preflight(scope);
     if (blocked) return blocked;
     const created = CreateRowOutput.safeParse(job.input.upstream && (job.input.upstream as Record<string, unknown>)['muse.create_row']);
@@ -169,7 +186,12 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
     let sent: z.infer<typeof GmailSendValue>;
     try {
       sent = await this.call(
-        { op: 'gmail.send', to: scope.museEmail, subject: `Somi task ${scope.museTaskId}`, body: composeMuseEmail(scope, created.data.row, created.data.sheetUrl) },
+        {
+          op: 'gmail.send',
+          to: scope.museEmail,
+          subject: `Somi task ${scope.museTaskId}`,
+          body: composeMuseEmail({ ...scope, museEmail: scope.museEmail, senderEmail: scope.senderEmail }, created.data.row, created.data.sheetUrl),
+        },
         GmailSendValue,
       );
     } catch (err) {
@@ -186,11 +208,12 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
   private async awaitResult(job: AgentJob, scope: MuseScope): Promise<AgentResult> {
     const upstream = (job.input.upstream ?? {}) as Record<string, unknown>;
     const created = CreateRowOutput.safeParse(upstream['muse.create_row']);
-    const sent = SendOutput.safeParse(upstream['muse.send_email']);
+    const sent = WokenOutput.safeParse(upstream[scope.agent === 'instinct' ? 'bridge.manual_wake' : 'muse.send_email']);
     if (!created.success) return { kind: 'failed', code: 'missing_row', retryable: false, message: 'The task row was not recorded.' };
+    const label = agentLabel(scope.agent);
 
     const now = this.clock.now();
-    // A user-confirmed send has no timestamp of its own; fall back to now-based expiry from the row creation.
+    // Expiry counts from when the agent was woken (email sent, or the user said they sent the wake message).
     const startedAt = sent.success ? Date.parse(sent.data.sentAt) : now.getTime();
     const expiresAt = startedAt + scope.expiryHours * 3600_000;
     const next = () => this.nextCheck(scope.pollIntervalSec);
@@ -211,8 +234,10 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
       return needs('row_missing', `The row for ${scope.museTaskId} is no longer in the sheet. Somi did not recreate it or resend anything.`);
     }
     const row = found.values;
-    if (row.assignedTo.trim().toLowerCase() !== MUSE_ASSIGNEE) {
-      return needs('reassigned', `Row ${found.row} is now assigned to "${row.assignedTo}", not Muse.`, { fingerprint: fingerprint(row) });
+    if (row.assignedTo.trim().toLowerCase() !== scope.agent) {
+      return needs('reassigned', `Row ${found.row} is now assigned to "${row.assignedTo.slice(0, 50)}", not ${label}. Somi will not accept its result.`, {
+        fingerprint: fingerprint(row),
+      });
     }
 
     const state = classifyMuseStatus(row.status);
@@ -226,7 +251,7 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
             kind: 'failed',
             code: 'expired',
             retryable: false,
-            message: `No result from Muse within ${scope.expiryHours} h. Somi stopped checking and did not resend. Row ${found.row} is unchanged.`,
+            message: `No result from ${label} within ${scope.expiryHours} h. Somi stopped checking and did not resend. Row ${found.row} is unchanged.`,
           };
         }
         return { kind: 'waiting', watchId: scope.museTaskId, nextCheckAt: next() };
@@ -234,17 +259,18 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
         const result = row.result.trim();
         if (!result) {
           if (acknowledged) return { kind: 'waiting', watchId: scope.museTaskId, nextCheckAt: next() };
-          return needs('missing_result', `Muse marked ${scope.museTaskId} completed but left the result empty.`, { fingerprint: fp });
+          return needs('missing_result', `${label} marked ${scope.museTaskId} completed but left the result empty.`, { fingerprint: fp });
         }
         if (scope.kind === 'connection_test' && scope.nonce && !result.includes(scope.nonce)) {
           if (acknowledged) return { kind: 'waiting', watchId: scope.museTaskId, nextCheckAt: next() };
-          return needs('unverified_result', `Muse completed the test row, but the result does not contain the expected code ${scope.nonce}.`, { fingerprint: fp });
+          return needs('unverified_result', `${label} completed the test row, but the result does not contain the expected code ${scope.nonce}.`, { fingerprint: fp });
         }
         const completedAtMs = Date.parse(row.completedAt);
         return {
           kind: 'completed',
           receipts: [],
           output: {
+            agent: scope.agent,
             museTaskId: scope.museTaskId,
             kind: scope.kind,
             status: 'completed',
@@ -261,13 +287,21 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
       case 'failed':
         return {
           kind: 'failed',
-          code: 'muse_failed',
+          code: `${scope.agent}_failed`,
           retryable: false,
-          message: `Muse reported that it could not complete the task${row.result.trim() ? `: ${row.result.trim().slice(0, 500)}` : '.'}`,
+          message: `${label} reported that it could not complete the task${row.result.trim() ? `: ${row.result.trim().slice(0, 500)}` : '.'}`,
         };
       case 'needs_input':
         if (acknowledged) return { kind: 'waiting', watchId: scope.museTaskId, nextCheckAt: next() };
-        return needs('muse_question', `Muse needs input: ${row.result.trim().slice(0, 1000) || '(no details in the result column)'}`, { fingerprint: fp });
+        if (scope.agent === 'instinct' && /\bduo\b/i.test(row.result)) {
+          // The row's text is deliberately not echoed: it must never carry a code, and Somi never relays one.
+          return needs(
+            'duo_wait',
+            'Sera (Instinct) is waiting for Duo. Approve the Duo prompt on your phone. Somi never asks for, stores, or relays your NetID password or Duo codes.',
+            { fingerprint: fp },
+          );
+        }
+        return needs(`${scope.agent}_question`, `${label} needs input: ${row.result.trim().slice(0, 1000) || '(no details in the result column)'}`, { fingerprint: fp });
       case 'unknown':
         if (acknowledged) return { kind: 'waiting', watchId: scope.museTaskId, nextCheckAt: next() };
         return needs('unknown_status', `Row ${found.row} has an unrecognized status "${row.status.slice(0, 50)}". Somi will not guess what it means.`, { fingerprint: fp });
@@ -276,24 +310,23 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
 
   // -------------------------------------------------------------------------
 
-  /** Revalidates scope, connection and sender before any write. */
+  /** Revalidates scope, connection and (for Muse) the sender before any write. */
   private async preflight(scope: MuseScope): Promise<AgentResult | null> {
     const current = this.currentSettings();
-    const changed =
-      current.spreadsheetId !== scope.spreadsheetId ||
-      current.sheetName !== scope.sheetName ||
-      current.museEmail?.toLowerCase() !== scope.museEmail.toLowerCase() ||
-      current.senderEmail?.toLowerCase() !== scope.senderEmail.toLowerCase();
-    if (changed) {
-      return needs('config_changed', 'The Muse settings changed after you approved this task. Cancel it and start a new one so Somi only acts on what you approved.');
+    const sheetChanged = current.spreadsheetId !== scope.spreadsheetId || current.sheetName !== scope.sheetName;
+    const emailChanged =
+      scope.agent === 'muse' &&
+      (current.museEmail?.toLowerCase() !== scope.museEmail?.toLowerCase() || current.senderEmail?.toLowerCase() !== scope.senderEmail?.toLowerCase());
+    if (sheetChanged || emailChanged) {
+      return needs('config_changed', 'The bridge settings changed after you approved this task. Cancel it and start a new one so Somi only acts on what you approved.');
     }
     const status = await this.call({ op: 'status' }, GoogleStatusValue);
     if (!status.connected) return needs('reconnect', 'Google is not connected. Connect it in Settings, then retry.');
     if (!status.scopesOk) return needs('reconnect', 'Google access is missing Sheets or Gmail-send permission. Reconnect and allow both.');
-    if (status.email?.toLowerCase() !== scope.senderEmail.toLowerCase()) {
+    if (scope.agent === 'muse' && status.email?.toLowerCase() !== scope.senderEmail?.toLowerCase()) {
       return needs(
         'sender_mismatch',
-        `Connected Google account (${status.email ?? 'unknown'}) is not your Muse-verified address (${scope.senderEmail}). Connect the verified account, then retry.`,
+        `Connected Google account (${status.email ?? 'unknown'}) is not your Muse-verified address (${scope.senderEmail ?? 'unknown'}). Connect the verified account, then retry.`,
       );
     }
     return null;
@@ -382,14 +415,14 @@ function fingerprint(row: MuseRow): string {
   return createHash('sha256').update(`${row.assignedTo}\u0000${row.status}\u0000${row.result}\u0000${row.completedAt}`).digest('hex').slice(0, 16);
 }
 
-export function composeMuseEmail(scope: MuseScope, row: number, sheetUrl: string): string {
+export function composeMuseEmail(scope: Omit<MuseScope, 'agent'> & { agent?: BridgeAgent; museEmail: string; senderEmail: string }, row: number, sheetUrl: string): string {
   return [
     'Hi Muse,',
     '',
     `Please complete Somi task ${scope.museTaskId}.`,
     '',
     `Spreadsheet row: ${sheetUrl}`,
-    `Row ${row} (task_id = ${scope.museTaskId}, assigned_to = ${MUSE_ASSIGNEE})`,
+    `Row ${row} (task_id = ${scope.museTaskId}, assigned_to = muse)`,
     '',
     "Instruction (also in the row's instruction column):",
     scope.instruction,
@@ -413,10 +446,33 @@ export function newMuseTaskId(now: Date, random: (n: number) => Buffer): string 
   return `SOMI-${date}-${suffix}`;
 }
 
-export function connectionTestInstruction(nonce: string): string {
+export function connectionTestInstruction(nonce: string, agent: BridgeAgent = 'muse'): string {
   return (
     `Connection test from Somi. Take no other action and do not change any other row or file. ` +
-    `In this row only: set result to exactly ${nonce}, set status to completed, and set completed_at to the current date and time (ISO 8601). ` +
-    `Then reply to the email with the same code.`
+    `In this row only: set result to exactly ${nonce}, set status to completed, and set completed_at to the current date and time (ISO 8601).` +
+    (agent === 'muse' ? ` Then reply to the email with the same code.` : '')
   );
+}
+
+/**
+ * Text written to the row's instruction column. Muse rows hold the approved
+ * instruction as is (the email carries the rules). Instinct gets no email, so
+ * its row carries the rules itself (SOMI_DESIGN.md §4b).
+ */
+export function rowInstruction(scope: Pick<MuseScope, 'agent' | 'museTaskId' | 'instruction'>): string {
+  if (scope.agent !== 'instinct') return scope.instruction;
+  return [
+    `Somi task ${scope.museTaskId} for Instinct. Rules:`,
+    `1. Before you start, check this row's status. If it is not "pending", do nothing and stop.`,
+    `2. When you start, set status to in_progress. Change only this row (task_id ${scope.museTaskId}); never edit other rows.`,
+    `3. If Duo or another sign-in check blocks you, set status to needs_input and result to "waiting for Duo", then continue once it is approved.`,
+    `4. Never write passwords, Duo codes, or any other secret in this sheet.`,
+    `5. When finished, set status to completed (result = your answer), failed (result = why), or needs_input (result = your question), and set completed_at to the current date and time (ISO 8601).`,
+    `Task: ${scope.instruction}`,
+  ].join('\n');
+}
+
+/** What the user sends Instinct (manual doorbell). It only points at the row; the task lives in the row. */
+export function instinctWakeMessage(museTaskId: string, sheetUrl: string): string {
+  return `Somi task ${museTaskId}. Row: ${sheetUrl} — follow the instruction in that row.`;
 }

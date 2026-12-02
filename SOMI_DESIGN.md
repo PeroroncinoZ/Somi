@@ -57,7 +57,7 @@ An assistant being able to use Google Calendar does not establish that Somi can 
 
 | Integration | Current design status | Implementation rule |
 | --- | --- | --- |
-| Instinct | Desired; supported inbound delegation not verified | Disabled adapter until submit/status/result/authentication are documented and exercised |
+| Instinct | No verified inbound API or email intake. **Sheet route verified by the user** (2026-12-01): when messaged by iMessage, Instinct opened the task sheet and completed a row. It signs in to Ed/Canvas/Gradescope as the user (UW NetID + Duo) | Use only the Instinct sheet bridge with a manual doorbell (§4b): Somi writes the row, the user sends the wake message. No Instinct API, no email to Instinct, no automated iMessage yet |
 | Muse | No verified inbound API. **Email + Google Sheet route verified by the user** (2026-11-28): Muse acts on email from the user's verified address, updates a sheet row, replies by email | Use only the email/Sheets bridge (§4a). Do not infer an API from connectors; no Muse API key, no browser automation |
 | Google Calendar | Official API documents event creation | Implement OAuth and scoped event operations; test with a user-selected test calendar |
 | Ed | Posting and reply-access route not verified for this account | Run feasibility work before enabling live posts or watchers |
@@ -89,6 +89,19 @@ Somi implements this as a live adapter (`src/adapters/muse-bridge.ts`) with four
 The result is shown as untrusted text and persisted in the task output. Restart resumes pending checks from the persisted schedule.
 
 Credentials: Google OAuth for an installed app (loopback `127.0.0.1` + PKCE + state). Scopes are `openid email spreadsheets gmail.send`; no mail reading and no Calendar. Tokens and the OAuth client are encrypted with Electron `safeStorage`, whose key is held in the macOS Keychain. They are stored only in the main process. The runtime never touches the network; main brokers a fixed set of validated Google operations. Demo mode refuses all of them.
+
+## 4b. Instinct sheet bridge (manual doorbell)
+
+Verified (user, 2026-12-01): the user reaches Instinct by iMessage. Instinct signs in to Ed, Canvas, and Gradescope as the user (UW NetID + Duo) and can operate Muse's website. A hand test showed that Instinct, when messaged, opens the task sheet and updates a row. Unverified: Instinct email intake (Instinct uses the user's Gmail and has no inbox of its own), any inbound API, and recurring checks.
+
+Somi reuses the Muse bridge (§4a) with the same adapter, sheet, and columns. Only the assignee, the label, and how the agent is woken differ:
+
+1. **Approve.** `Test Instinct connection`, `Ask Sera to …`, or `Ask Instinct to …` freezes the scope: task ID, instruction, spreadsheet, and tab. There are no email addresses. Approval grants only `muse.create_row`.
+2. **Create row.** Same effect-journaled write as Muse, with `assigned_to = "instinct"`. The row's instruction carries the rules, because Instinct gets no email: do nothing unless status is `pending`; set `in_progress` on start; change only this row; on a Duo block set `needs_input` with "waiting for Duo"; never write passwords, Duo codes, or other secrets; finish with completed / failed / needs_input and `completed_at`.
+3. **Manual doorbell** (`bridge.manual_wake`, an engine step). The task shows the exact wake message — `Somi task <id>. Row: <link> — follow the instruction in that row.` — with a Copy button. The user sends it to Instinct themselves and chooses **I sent it**. Somi sends nothing to Instinct and does not poll before that choice. The step never repeats on its own.
+4. **Await result.** Same polling and validation as Muse. `assigned_to` must be `instinct`. Expiry counts from "I sent it". A `needs_input` row that mentions Duo becomes "Sera is waiting for Duo — approve it on your phone" without echoing the row text, and the user's "I approved Duo — keep checking" resumes polling.
+
+Somi never stores, requests, or relays the user's NetID password or Duo codes. Results are untrusted text. Connections shows "Instinct (manual message + Google Sheet)": `unconfigured` in demo mode or without a sheet, otherwise `live` with a reason stating that waking is manual. Automating the doorbell (iMessage from the Mac) is a later, separately authorized step. Live test procedure: docs/INSTINCT_BRIDGE_SETUP.md.
 
 ## 5. Experience and visual design
 

@@ -196,6 +196,12 @@ describe('Somi desktop shell (built app)', () => {
     expect(after.snapshot!.tasks).toHaveLength(0);
     expect(after.snapshot!.messages.at(-1)!.content).toMatch(/Muse is not set up yet/);
 
+    await chat.getByTestId('chat-input').fill('Test Instinct connection');
+    await chat.getByTestId('chat-send').click();
+    const afterInstinct = await waitFor(() => state(chat), (x) => x.snapshot!.messages.length >= 4);
+    expect(afterInstinct.snapshot!.tasks).toHaveLength(0);
+    expect(afterInstinct.snapshot!.messages.at(-1)!.content).toMatch(/Instinct is not set up yet/);
+
     await chat.getByTestId('tab-settings').click();
     await expect.poll(() => chat.getByTestId('google-status').textContent()).toMatch(/not imported.*not connected/);
     await quit(app);

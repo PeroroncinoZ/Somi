@@ -171,6 +171,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .muse-result .label { font: 700 10px/1 ui-monospace, monospace; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
 .muse-result pre { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.45 ui-monospace, 'SF Mono', monospace; }
 .receipt a, .muse-result a { color: var(--cyan); }
+.wake-message { margin: 8px 0; padding: 8px 10px; border-radius: 6px; background: var(--panel-2); border: 1px dashed var(--line); font-size: 12px; }
+.wake-message .label { font: 700 10px/1 ui-monospace, monospace; letter-spacing: 0.08em; color: var(--muted); margin-bottom: 4px; }
+.wake-message pre { margin: 4px 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font: 12px/1.45 ui-monospace, 'SF Mono', monospace; }
 .settings .field { display: flex; flex-direction: column; gap: 3px; margin: 8px 0; }
 .settings .field label { font-size: 11px; color: var(--muted); }
 .settings .field input { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; font: inherit; }

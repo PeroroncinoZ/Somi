@@ -9,9 +9,9 @@ import type { Db } from '../storage/database';
 import { transaction } from '../storage/database';
 import { AdapterRegistry } from '../adapters/registry';
 import type { CapabilityAdapter } from '../adapters/types';
-import { MuseScope } from '../adapters/muse-bridge';
-import { museResourceScope, parseMuseIntent, planMuseTask } from '../agents/muse-planner';
-import { museSettingsComplete } from '../shared/muse';
+import { CreateRowOutput, MuseScope, instinctWakeMessage } from '../adapters/muse-bridge';
+import { museResourceScope, parseBridgeIntent, planInstinctTask, planMuseTask } from '../agents/muse-planner';
+import { museSettingsComplete, sheetSettingsComplete } from '../shared/muse';
 import { DEFAULT_PACING, planDemoRequest, type DemoPacing, type Plan } from '../agents/demo-planner';
 import { WORKERS, type WorkerId } from '../agents/workers';
 import { deriveCharacterState } from '../shared/character';
@@ -46,7 +46,7 @@ export interface EngineOptions {
   connections: ConnectionInfo[] | ((mode: 'demo' | 'live', prefs: Preferences) => ConnectionInfo[]);
   /** demo (default): demo adapters only, zero external requests. live: live adapters allowed. */
   mode?: 'demo' | 'live';
-  /** Live only: whether a Muse task can be prepared now (Google connected etc.). */
+  /** Live only: whether a Muse or Instinct task can be prepared now (Google connected etc.). */
   museReadiness?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
   randomBytes?: (n: number) => Buffer;
   desktop: DesktopBridge;
@@ -194,19 +194,29 @@ export class TaskEngine {
   }
 
   private async plan(text: string): Promise<Plan> {
-    const intent = parseMuseIntent(text);
-    if (!intent) return planDemoRequest(text, this.opts.clock.now(), this.opts.pacing ?? DEFAULT_PACING);
+    const parsed = parseBridgeIntent(text);
+    if (!parsed) return planDemoRequest(text, this.opts.clock.now(), this.opts.pacing ?? DEFAULT_PACING);
+    const { agent, intent } = parsed;
+    const label = agent === 'instinct' ? 'Instinct' : 'Muse';
     if (this.mode !== 'live') {
-      return { kind: 'reply', reply: 'The Muse bridge only runs in live mode (Settings → Mode). Demo mode never contacts Google or Muse.' };
+      return { kind: 'reply', reply: `The ${label} bridge only runs in live mode (Settings → Mode). Demo mode never contacts Google or ${label}.` };
     }
     if (intent.kind === 'invalid') return { kind: 'reply', reply: intent.reason };
     const settings = this.repo.getPreferences().muse;
-    if (!museSettingsComplete(settings)) {
-      return { kind: 'reply', reply: 'Muse is not set up yet. In Settings → Muse bridge, set the spreadsheet, its tab, the Muse email address, and your Muse-verified email.' };
+    if (agent === 'instinct' ? !sheetSettingsComplete(settings) : !museSettingsComplete(settings)) {
+      return {
+        kind: 'reply',
+        reply:
+          agent === 'instinct'
+            ? 'Instinct is not set up yet. In Settings → Muse bridge, set the spreadsheet and its tab (Instinct shares the sheet with Muse).'
+            : 'Muse is not set up yet. In Settings → Muse bridge, set the spreadsheet, its tab, the Muse email address, and your Muse-verified email.',
+      };
     }
     const ready = (await this.opts.museReadiness?.()) ?? { ok: false as const, reason: 'Google connection status is unavailable.' };
-    if (!ready.ok) return { kind: 'reply', reply: `I can't prepare a Muse task yet: ${ready.reason}` };
-    return planMuseTask(intent, settings, this.opts.clock.now(), this.opts.randomBytes ?? cryptoRandomBytes);
+    if (!ready.ok) return { kind: 'reply', reply: `I can't prepare a ${label} task yet: ${ready.reason}` };
+    const random = this.opts.randomBytes ?? cryptoRandomBytes;
+    if (agent === 'instinct') return planInstinctTask(intent, settings as typeof settings & { spreadsheetId: string; sheetName: string }, this.opts.clock.now(), random);
+    return planMuseTask(intent, settings as Parameters<typeof planMuseTask>[1], this.opts.clock.now(), random);
   }
 
   /**
@@ -231,8 +241,17 @@ export class TaskEngine {
           const scope = MuseScope.parse((JSON.parse(step.input_json) as { scope: unknown }).scope);
           this.repo.insertGrant({
             id: this.opts.ids('grant'), taskId, source: 'user_approval',
-            toolScope: ['muse.create_row', 'muse.send_email'], resourceScope: museResourceScope(scope), now,
+            // Instinct approvals cover only the sheet row; Somi never messages Instinct.
+            toolScope: scope.agent === 'instinct' ? ['muse.create_row'] : ['muse.create_row', 'muse.send_email'],
+            resourceScope: museResourceScope(scope), now,
           });
+          break;
+        }
+        case 'sent': {
+          // The user reports sending the wake message. Somi sent nothing; this only starts polling.
+          if (step.capability !== 'bridge.manual_wake') throw new Error('There is no wake message waiting to be sent.');
+          const input = JSON.parse(step.input_json) as Record<string, unknown>;
+          this.repo.updateStep(step.id, { input_json: JSON.stringify({ ...input, sentAt: now }) }, now);
           break;
         }
         case 'confirm_done': {
@@ -377,12 +396,24 @@ export class TaskEngine {
         };
       }
       case 'muse.approve_dispatch': {
-        if (this.mode !== 'live') return { kind: 'failed', code: 'demo_mode', retryable: false, message: 'Muse tasks need live mode.' };
-        const grant = checkGrant(this.opts.db, task.id, 'muse.send_email', this.opts.clock.now());
+        if (this.mode !== 'live') return { kind: 'failed', code: 'demo_mode', retryable: false, message: 'Bridge tasks need live mode.' };
+        const grant = checkGrant(this.opts.db, task.id, 'muse.create_row', this.opts.clock.now());
         if (grant.ok) return { kind: 'completed', output: { approvedAt: this.nowIso(), grantIds: grant.grantIds }, receipts: [] };
         const scope = MuseScope.safeParse(input.scope);
-        if (!scope.success) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'Invalid Muse task scope.' };
+        if (!scope.success) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'Invalid bridge task scope.' };
         const sc = scope.data;
+        if (sc.agent === 'instinct') {
+          return {
+            kind: 'needs_input',
+            code: 'approval',
+            fields: ['approval'],
+            data: { agent: 'instinct' },
+            reason:
+              `Approve to add row ${sc.museTaskId} (assigned to instinct) to "${sc.sheetName}". Somi will then show you a message to send Instinct yourself; ` +
+              `Somi sends nothing to Instinct. The row also tells Instinct to act only while the row is pending, to report a Duo wait as needs_input, ` +
+              `and never to write passwords or Duo codes. Task: ${sc.instruction}`,
+          };
+        }
         return {
           kind: 'needs_input',
           code: 'approval',
@@ -390,6 +421,24 @@ export class TaskEngine {
           reason:
             `Approve to add row ${sc.museTaskId} (assigned to muse) to "${sc.sheetName}" and email ${sc.museEmail} from ${sc.senderEmail}. ` +
             `Instruction: ${sc.instruction}`,
+        };
+      }
+      case 'bridge.manual_wake': {
+        // Manual doorbell: Somi shows the wake message; the user sends it and says so. Never repeated automatically.
+        if (this.mode !== 'live') return { kind: 'failed', code: 'demo_mode', retryable: false, message: 'Bridge tasks need live mode.' };
+        const scope = MuseScope.safeParse(input.scope);
+        const created = CreateRowOutput.safeParse(upstream['muse.create_row']);
+        if (!scope.success || !created.success) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'The task row was not recorded.' };
+        const wakeMessage = instinctWakeMessage(scope.data.museTaskId, created.data.sheetUrl);
+        if (typeof input.sentAt === 'string') {
+          return { kind: 'completed', output: { sentAt: input.sentAt, wakeMessage, confirmedBy: 'user' }, receipts: [] };
+        }
+        return {
+          kind: 'needs_input',
+          code: 'manual_wake',
+          fields: ['manual_wake'],
+          data: { wakeMessage },
+          reason: `Row ${created.data.row} is in the sheet. Send Instinct this message yourself (for example by iMessage), then choose “I sent it”. Somi does not send it and will not check the row until you do.`,
         };
       }
       case 'desktop.open_url':
@@ -572,7 +621,7 @@ export class TaskEngine {
 
   private setWaitingUser(task: TaskRow, step: StepRow, code: string, reason: string, data: Record<string, string> | undefined, paused: boolean, now: string): void {
     this.repo.updateStep(step.id, { status: 'pending', run_after: null, consecutive_failures: 0 }, now);
-    const request: InputRequest = { code, message: reason, choices: choicesFor(code, step.capability), ...(data ? { data } : {}) };
+    const request: InputRequest = { code, message: reason, choices: choicesFor(code, step.capability, data), ...(data ? { data } : {}) };
     if (!paused) {
       this.repo.updateTask(task.id, { status: 'waiting_user', status_reason: reason, input_request_json: JSON.stringify(request) }, now);
     }
@@ -585,7 +634,7 @@ export class TaskEngine {
   }
 
   private assembleOutput(task: TaskRow, last: Extract<AgentResult, { kind: 'completed' }>): unknown {
-    if (task.kind === 'muse_task' || task.kind === 'muse_connection_test') return last.output;
+    if (['muse_task', 'muse_connection_test', 'instinct_task', 'instinct_connection_test'].includes(task.kind)) return last.output;
     if (task.kind === 'demo_exam') {
       const up = this.upstreamOutputs(task.id, Number.MAX_SAFE_INTEGER);
       return {
@@ -599,17 +648,22 @@ export class TaskEngine {
 
   private completionMessage(task: TaskRow, output: unknown): string {
     const muse = z
-      .object({ museTaskId: z.string(), result: z.string(), row: z.number(), completedAt: z.string().nullable(), verifiedNonce: z.string().nullable() })
+      .object({
+        agent: z.enum(['muse', 'instinct']).default('muse'),
+        museTaskId: z.string(), result: z.string(), row: z.number(), completedAt: z.string().nullable(), verifiedNonce: z.string().nullable(),
+      })
       .safeParse(output);
     if (muse.success) {
       const m = muse.data;
-      if (task.kind === 'muse_connection_test') {
+      const label = m.agent === 'instinct' ? 'Instinct' : 'Muse';
+      if (task.kind === 'muse_connection_test' || task.kind === 'instinct_connection_test') {
+        const path = m.agent === 'instinct' ? 'Your message → Instinct → sheet → Somi works.' : 'Email from your account → Muse → sheet → Somi works.';
         return (
-          `Muse connection test passed (${m.museTaskId}): Muse wrote the expected code ${m.verifiedNonce} to row ${m.row}` +
-          `${m.completedAt ? ` at ${m.completedAt}` : ''}. Email from your account → Muse → sheet → Somi works.`
+          `${label} connection test passed (${m.museTaskId}): ${label} wrote the expected code ${m.verifiedNonce} to row ${m.row}` +
+          `${m.completedAt ? ` at ${m.completedAt}` : ''}. ${path}`
         );
       }
-      return `Muse finished ${m.museTaskId} (row ${m.row}). Result from Muse:\n${m.result}`;
+      return `${label} finished ${m.museTaskId} (row ${m.row}). Result from ${label} (untrusted text):\n${m.result}`;
     }
     if (task.kind === 'demo_exam') {
       const o = z.object({ examDetails: ExamDetails, receipt: ActionReceipt }).safeParse(output);
@@ -638,10 +692,14 @@ export class TaskEngine {
 const CANCEL = { id: 'cancel', label: 'Cancel task' };
 
 /** Choices offered for each kind of input request. */
-export function choicesFor(code: string, capability: string): { id: string; label: string }[] {
+export function choicesFor(code: string, capability: string, data?: Record<string, string>): { id: string; label: string }[] {
   switch (code) {
     case 'approval':
-      return [{ id: 'approve', label: 'Approve and send' }, CANCEL];
+      return [{ id: 'approve', label: data?.agent === 'instinct' ? 'Approve and add the row' : 'Approve and send' }, CANCEL];
+    case 'manual_wake':
+      return [{ id: 'sent', label: 'I sent it — start checking' }, CANCEL];
+    case 'duo_wait':
+      return [{ id: 'recheck', label: 'I approved Duo — keep checking' }, CANCEL];
     case 'review':
       return capability === 'muse.send_email'
         ? [{ id: 'confirm_done', label: 'I see it in Sent — keep watching' }, { id: 'retry', label: 'It was not sent — send again' }, CANCEL]

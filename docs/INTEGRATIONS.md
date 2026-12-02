@@ -2,19 +2,32 @@
 
 No credentials or private course content are recorded here. Status values: verified-live / demo-only / manual / blocked / unsupported.
 
-As of 2026-11-28, Somi itself has made no live external request. The Muse email/Sheets route was verified by the user outside Somi; Somi's own live test is pending.
+As of 2026-12-01, Somi itself has made no live external request. The Muse email/Sheets route and Instinct's sheet updates were verified by the user outside Somi; Somi's own live tests are pending.
 
 ## Instinct
-Product / account type: Instinct workspace (https://app.instinct.com/workspace), user-supplied.
-Required capability: Somi submits a job, polls its status, retrieves a structured result, and cancels it if supported.
-Official documentation or authorized observation: none found or exercised yet.
-Authentication mechanism: unknown.
-Submit / status / result interface: unverified. No endpoints are assumed.
-Cancellation and reconciliation behavior: unknown.
-Permission and rate-limit constraints: unknown.
-Test performed and observed result: none.
-Status: unsupported (adapter disabled; shown as such in Settings → Connections).
-Remaining blocker and next useful action: in M4, look for official developer or API documentation for an inbound task API. Do not automate the chat UI.
+Product / account type: Instinct (https://app.instinct.com/workspace), the user's existing account. Shown in Somi as "Sera".
+Required capability: Somi dispatches a task, observes its status, retrieves a result.
+
+User-verified facts (2026-12-01, outside Somi):
+- The user reaches Instinct by iMessage.
+- Instinct signs in to Ed, Canvas, and Gradescope as the user (UW NetID + Duo). The user approves Duo pushes or texts Instinct the passcode. Done for real: Gradescope due-date checks, Ed discussion posts.
+- Instinct can operate Muse's website, signed in to the user's account.
+- **Hand test passed:** messaged by iMessage, Instinct opened the Somi Task Queue sheet and completed a `SOMI-ACK` row.
+- Instinct has no inbox of its own; it says it uses the user's Gmail.
+
+**Route A: inbound API.** None found. Unused. No endpoints are assumed.
+**Route B: email intake.** Unverified and unused. Emailing Instinct would mean emailing the user.
+**Route C: sheet + manual doorbell (implemented, SOMI_DESIGN.md §4b).**
+- Submit: append a row (`assigned_to = instinct`, rules in the instruction column) with `valueInputOption=RAW`. Then the user sends the wake message (`Somi task <id>. Row: <link> — follow the instruction in that row.`) to Instinct themselves and chooses "I sent it" in Somi. Somi sends no iMessage or email.
+- Status/result: read that row (same protocol and validation as Muse; `assigned_to` must stay `instinct`).
+Authentication mechanism: Somi needs only its Google connection (Sheets) for the row. Instinct holds the user's own logins; Somi never stores, requests, or relays the NetID password or Duo codes.
+Cancellation and reconciliation behavior: no cancellation interface; cancelling in Somi only stops watching. Row writes reconcile by task ID. The wake message is never resent by Somi.
+Permission and rate-limit constraints: same Google scopes and polling as Muse. Duo can stall a task; Instinct is asked to report that as `needs_input` "waiting for Duo".
+Test performed and observed result:
+- Automated: fixture tests only (`tests/integration/instinct-bridge.test.ts`, fake Google, no network).
+- Live through Somi: **pending**. Procedure: docs/INSTINCT_BRIDGE_SETUP.md.
+Status: implemented; Sheet half verified by hand; Somi live connection test pending. Mark verified-live only after "Test Instinct connection" passes and is recorded here.
+Remaining blocker and next useful action: the user runs the Instinct connection test. Automatic doorbell (iMessage from the Mac via Messages scripting) remains unbuilt and needs separate authorization.
 
 ## Muse
 Product / account type: Muse (https://muse.ai/), the user's existing account, with the user's personal email address verified with Muse.

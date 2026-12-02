@@ -40,6 +40,7 @@ const HELP =
   '• "Open <website>" — open an http(s) URL in your default browser.\n' +
   `• "Open <app>" — open an allowlisted app (${Object.values(KNOWN_APPS).map((a) => a.label).join(', ')}).\n` +
   'In live mode with Muse configured: "Test Muse connection" or "Ask Muse to <instruction>".\n' +
+  'In live mode with the task sheet configured: "Test Instinct connection" or "Ask Sera to <instruction>" (you send Instinct the wake message yourself).\n' +
   'Live planning with a language model is not connected yet (milestone M2).';
 
 /**

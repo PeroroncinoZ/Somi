@@ -7,6 +7,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | M0 — Repository, contracts, fixtures | complete |
 | M1 — macOS shell and companion | complete (manual Mac checks listed below are still pending) |
 | Muse email/Sheets bridge (user-requested, outside the milestone order) | implemented; automated checks pass; **live connection test pending** |
+| Instinct bridge (manual doorbell) (user-requested, outside the milestone order) | complete for automated acceptance; **live connection test pending (user runs it)** |
 | M2–M7 | pending |
 
 ## M0 — Repository, contracts, and fixtures (complete)
@@ -133,3 +134,38 @@ Requested 2026-11-28, after the user verified that Muse acts on email from their
 ### Exact next action
 1. The user follows docs/MUSE_BRIDGE_SETUP.md (OAuth client → Connect → configure → **Test Muse connection** → Approve).
 2. Then the agent reads the local task record (`SELECT status, output_json FROM tasks WHERE kind = 'muse_connection_test'` in the data dir's `somi.db`; it holds no credentials), records the outcome in docs/INTEGRATIONS.md, and marks Route B verified-live if it passed.
+
+## Instinct bridge (manual doorbell) — 2026-12-01
+
+Scope: Muse and Instinct integration only (user instruction). Checkpoint first: the Muse bridge was committed as `2824890` after fixing a test-only type error, the missing `mode` in the e2e `Snapshot` type.
+
+### What works
+- **Same bridge, second agent.** `MuseScope.agent` (`muse` | `instinct`). Instinct rows go to the same sheet and columns with `assigned_to = instinct`, and polling rejects any other assignee. Instinct scopes carry no email addresses. There is no sender check, because Somi sends Instinct nothing.
+- **Intents:** "Test Instinct connection" / "test sera" (SOMI-ACK), "Ask Sera to …", "Ask Instinct to …", "Sera: …". Instinct needs only the spreadsheet and tab.
+- **Plan:** approve (grants only `muse.create_row`) → create row (effect-journaled, dedupe by task ID, read back) → `bridge.manual_wake` → await result.
+- **Row rules** for Instinct: pending-only, `in_progress` on start, this row only, Duo → `needs_input` "waiting for Duo", never write passwords or Duo codes, finish protocol.
+- **Manual doorbell:** the task card shows `Somi task <id>. Row: <link> — follow the instruction in that row.` with **Copy**, plus **I sent it — start checking**. There is no polling before that choice. Expiry (default 24 h) counts from it. The step is never repeated.
+- **Duo:** a `needs_input` row mentioning Duo becomes "Sera (Instinct) is waiting for Duo…" with **I approved Duo — keep checking**. The row text is not echoed. The same wait is not raised twice.
+- **Results:** shown as "RESULT FROM INSTINCT · UNTRUSTED TEXT".
+- **Connection:** "Instinct (manual message + Google Sheet)". `unconfigured` in demo mode or without a sheet, otherwise `live`, with a reason stating that waking is manual.
+- **Settings:** **Prepare Instinct test** button and a short explanation.
+- **Docs:** SOMI_DESIGN.md §4 row and §4b; IMPLEMENTATION_PLAN.md milestone; INTEGRATIONS.md Instinct record; DECISIONS D-019–D-024; docs/INSTINCT_BRIDGE_SETUP.md (the user's manual live test).
+
+### Checks actually executed (macOS 26.6, arm64)
+- `npm run typecheck`, `npm run lint`, `npm run build`: pass.
+- `npm test`: 116 tests pass. The 15 Muse bridge tests are unchanged and passing. New tests:
+  - `tests/integration/instinct-bridge.test.ts`, 8 tests (fake Google, no network): approval gate; one row with the rules and the exact wake message; no Google calls while waiting for "I sent it", across a restart; polling after; restart while polling; uncertain append reconciled to one row; Duo `needs_input` surfaced without storing a code the row wrongly contains, then acknowledged once; wrong assignee rejected; expiry counted from "I sent it", no re-dispatch, doorbell step never repeated; sheet change after approval blocked; no task without the sheet, without Google, or in demo mode; connection label and reason.
+  - `tests/unit/instinct-shared.test.ts`, 3 tests: intents, scope compatibility and validation, row instruction and wake text.
+- Mutation check: disabling the assignee check, and auto-completing the doorbell, each made the new tests fail (1 and 5 failures). Both were restored.
+- `npm run test:e2e`: 3 GUI tests pass. The live-without-credentials test now also sends "Test Instinct connection" and asserts the "not set up" reply and that no task is created.
+
+### Not yet verified
+- **Live Instinct connection test through Somi:** not run, by instruction. The user runs docs/INSTINCT_BRIDGE_SETUP.md.
+- The Copy button and wake-message card have not been exercised in a GUI test. That needs a configured live sheet; it's covered by the manual test.
+- Muse's own live test is still pending (see above).
+
+### Exact next action
+1. The user runs the Instinct connection test (docs/INSTINCT_BRIDGE_SETUP.md) and reports pass or fail.
+2. The agent reads `SELECT status, output_json FROM tasks WHERE kind = 'instinct_connection_test'` and records the outcome in docs/INTEGRATIONS.md.
+3. Candidate next milestone, needing the user's authorization: an automatic doorbell via Messages scripting, behind the same approval and with a never-resend rule.
+

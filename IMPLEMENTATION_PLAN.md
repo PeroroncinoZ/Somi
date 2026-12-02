@@ -48,6 +48,28 @@ Acceptance:
 
 Boundary: M1 does not require live AI, microphone access, real Ed access, or Google authentication. Do not build fake working controls for unavailable features; mark them unavailable with a reason or omit them until their milestone.
 
+## Bridge milestones (user-requested, outside the M-order)
+
+The Muse email/Sheets bridge (SOMI_DESIGN.md §4a) was implemented after M1 at the user's request. The Instinct bridge builds on it.
+
+### Instinct bridge (manual doorbell)
+
+Prerequisite: the Muse bridge. Scope: Muse and Instinct only; no voice, live model planner, or Ed-to-calendar extraction.
+
+Deliver:
+
+- Reuse the Muse bridge for Instinct: same sheet and columns, `assigned_to = "instinct"`. Generalize only the assignee, label, and wake mechanism; no forked adapter.
+- Manual doorbell: after the row is written and verified, the task shows the exact wake message with Copy, plus "I sent it", which starts polling. No email or iMessage sending.
+- "Test Instinct connection" (SOMI-ACK) and "Ask Sera to …", both behind the approval card.
+- Row instruction rules: pending-only, Duo → `needs_input` "waiting for Duo", no passwords or Duo codes in the sheet.
+- Connection shown as "Instinct (manual message + Google Sheet)" with a truthful mode and reason.
+
+Acceptance:
+
+- Typecheck, lint, test, and build pass. Tests (fake Google, no network) cover the approval gate, single row creation, "I sent it" → polling, Duo `needs_input`, wrong assignee, restart while waiting, and expiry without re-dispatch. Existing Muse tests still pass.
+- The live-mode-without-credentials e2e test stays truthful. Nothing is resent automatically.
+- A manual live-test procedure is documented (docs/INSTINCT_BRIDGE_SETUP.md). The live test is run by the user.
+
 ## M2 — Live planning and specialist routing
 
 Deliver:

@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { z } from 'zod';
 import { ExamDetails, type ActionReceipt, type RuntimeSnapshot, type TaskView } from '../../shared/schemas';
 import { relative, useNow } from './useAppState';
@@ -15,6 +16,7 @@ const STATUS_LABEL: Record<TaskView['status'], string> = {
 
 const DemoOutput = z.object({ examDetails: ExamDetails });
 const MuseOutput = z.object({
+  agent: z.enum(['muse', 'instinct']).default('muse'),
   museTaskId: z.string(),
   result: z.string(),
   completedAt: z.string().nullable(),
@@ -55,6 +57,7 @@ function TaskCard({ task, now }: { task: TaskView; now: number }) {
       {task.inputRequest ? (
         <div className="input-request" data-testid="input-request" data-code={task.inputRequest.code}>
           <p>{task.inputRequest.message}</p>
+          {task.inputRequest.code === 'manual_wake' && task.inputRequest.data?.wakeMessage && <WakeMessage text={task.inputRequest.data.wakeMessage} />}
           <div className="choices">
             {task.inputRequest.choices.map((c, i) => (
               <button key={c.id} className={i === 0 && c.id !== 'cancel' ? 'primary' : ''} data-testid={`choice-${c.id}`} onClick={() => void window.somi.resolveTask(task.id, c.id)}>
@@ -102,7 +105,7 @@ function TaskCard({ task, now }: { task: TaskView; now: number }) {
       )}
       {muse.success && (
         <div className="muse-result" data-testid="muse-result">
-          <div className="label">RESULT FROM MUSE · UNTRUSTED TEXT</div>
+          <div className="label">RESULT FROM {muse.data.agent === 'instinct' ? 'INSTINCT' : 'MUSE'} · UNTRUSTED TEXT</div>
           <pre>{muse.data.result}</pre>
           <div className="muse-meta">
             {muse.data.museTaskId} · row {muse.data.row}
@@ -130,6 +133,29 @@ function TaskCard({ task, now }: { task: TaskView; now: number }) {
         </div>
       )}
     </article>
+  );
+}
+
+/** The manual doorbell: the exact message the user sends Instinct. Somi never sends it. */
+function WakeMessage({ text }: { text: string }) {
+  const [copied, setCopied] = useState<'idle' | 'ok' | 'failed'>('idle');
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied('ok');
+    } catch {
+      setCopied('failed');
+    }
+  };
+  return (
+    <div className="wake-message">
+      <div className="label">MESSAGE FOR INSTINCT · YOU SEND IT</div>
+      <pre data-testid="wake-message">{text}</pre>
+      <button onClick={() => void copy()} data-testid="wake-copy">
+        {copied === 'ok' ? 'Copied' : 'Copy'}
+      </button>
+      {copied === 'failed' && <span className="muted"> Copy was blocked; select the text above and copy it manually.</span>}
+    </div>
   );
 }
 

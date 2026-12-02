@@ -7,7 +7,13 @@
 import { z } from 'zod';
 
 export const MUSE_SHEET_COLUMNS = ['task_id', 'assigned_to', 'instruction', 'status', 'result', 'completed_at'] as const;
-export const MUSE_ASSIGNEE = 'muse';
+
+/** Agents served by the sheet bridge. The value is also the row's assigned_to. */
+export const BridgeAgent = z.enum(['muse', 'instinct']);
+export type BridgeAgent = z.infer<typeof BridgeAgent>;
+export function agentLabel(agent: BridgeAgent): string {
+  return agent === 'instinct' ? 'Instinct' : 'Muse';
+}
 
 /** SOMI-YYYYMMDD-XXXXXXXX (Crockford-ish alphabet, no ambiguous chars). */
 export const MuseTaskId = z.string().regex(/^SOMI-\d{8}-[0-9A-HJKMNP-TV-Z]{8}$/);
@@ -38,6 +44,11 @@ export function museSettingsComplete(s: MuseSettings): s is MuseSettings & {
   spreadsheetId: string; sheetName: string; museEmail: string; senderEmail: string;
 } {
   return Boolean(s.spreadsheetId && s.sheetName && s.museEmail && s.senderEmail);
+}
+
+/** Instinct needs only the shared sheet (no email addresses). */
+export function sheetSettingsComplete(s: MuseSettings): s is MuseSettings & { spreadsheetId: string; sheetName: string } {
+  return Boolean(s.spreadsheetId && s.sheetName);
 }
 
 /** Accepts a full Google Sheets URL or a bare ID. */

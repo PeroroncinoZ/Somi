@@ -180,7 +180,15 @@ function MuseSection({ state }: { state: AppState }) {
         <button disabled={!live} onClick={() => void window.somi.sendChat('Test Muse connection')} data-testid="muse-test">
           Prepare connection test
         </button>
+        <button disabled={!live} onClick={() => void window.somi.sendChat('Test Instinct connection')} data-testid="instinct-test">
+          Prepare Instinct test
+        </button>
       </div>
+      <p className="muted">
+        Instinct uses the same sheet and tab (rows assigned to “instinct”); it needs only the spreadsheet and tab, not the email fields. Somi never messages
+        Instinct: after you approve, the task shows a short message for you to send Instinct yourself, and Somi starts checking the row when you choose “I sent
+        it”. Somi never asks for your NetID password or Duo codes.
+      </p>
       {check && (
         <div className={`alert ${check.headerOk ? 'ok-box' : 'warn'}`}>
           {check.headerOk ? `“${check.title}” → tab “${check.sheetName}” has the expected header. Save to use it.` : `“${check.title}”: ${check.problems.join(' ')} Tabs: ${check.tabs.join(', ')}`}

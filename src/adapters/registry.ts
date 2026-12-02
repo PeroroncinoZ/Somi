@@ -1,4 +1,4 @@
-import { museSettingsComplete, type MuseSettings } from '../shared/muse';
+import { museSettingsComplete, sheetSettingsComplete, type MuseSettings } from '../shared/muse';
 import type { ConnectionInfo } from '../shared/schemas';
 import type { CapabilityAdapter } from './types';
 
@@ -29,14 +29,30 @@ export const STATIC_CONNECTIONS: ConnectionInfo[] = [
     reason: 'Posting and reply-monitoring access is unverified; feasibility work is scheduled for M4.',
     capabilities: [],
   },
-  {
-    id: 'instinct',
-    label: 'Instinct',
-    mode: 'unsupported',
-    reason: 'No verified inbound task API (submit/status/result). Adapter disabled.',
-    capabilities: [],
-  },
 ];
+
+/**
+ * Instinct has no verified inbound API and no verified email intake. The
+ * verified half is the shared sheet (the user's hand test, 2026-12-01). Somi
+ * writes the row; the user wakes Instinct by sending the message themselves.
+ */
+export function instinctConnection(mode: 'demo' | 'live', settings: MuseSettings): ConnectionInfo {
+  const base = { id: 'instinct', label: 'Instinct (manual message + Google Sheet)', capabilities: ['muse.create_row', 'bridge.manual_wake', 'muse.await_result'] };
+  if (mode !== 'live') {
+    return { ...base, mode: 'unconfigured', reason: 'Available in live mode (Settings → Mode). Demo mode never contacts Google or Instinct. No Instinct API is used.' };
+  }
+  if (!sheetSettingsComplete(settings)) {
+    return { ...base, mode: 'unconfigured', reason: 'Set the task sheet and tab below (shared with Muse) and connect Google.' };
+  }
+  return {
+    ...base,
+    mode: 'live',
+    reason:
+      `Each task needs your approval, then adds a row assigned to "instinct" to "${settings.sheetName}". You send Instinct the wake message yourself ` +
+      `(Somi sends no iMessage or email), then Somi checks the row every ~${settings.pollIntervalSec}s. Instinct updating a sheet row was verified by your hand test; ` +
+      `automatic waking and Instinct email intake are unverified and unused. Somi never handles your NetID password or Duo codes.`,
+  };
+}
 
 /**
  * Muse has no verified inbound API. The verified route is email from the

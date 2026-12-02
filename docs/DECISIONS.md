@@ -62,3 +62,21 @@ Settings → Mode stores `liveMode`. The runtime reads it at start, `SOMI_FORCE_
 - A step that runs out of retries while its effect is unknown goes to `waiting_user` ("review") instead of `failed`.
 - `effects.output_json` stores the step output, so a confirmed effect replays exactly after a restart.
 - `CapabilityAdapter.reconcile` now receives the job.
+
+## D-019 — Instinct reuses the Muse bridge: one sheet, `assigned_to` (2026-12-01)
+Adopts the review's [Proposed] T3 default (docs/SOMI_DESIGN_REVIEWED.md): one sheet with the existing `assigned_to` column, and "Instinct bridge = the same code with a different `assigned_to`". `MuseScope` gained `agent: 'muse' | 'instinct'` (default `muse`, so stored tasks still load). Instinct scopes carry no email addresses. Polling rejects a row whose assignee is not the dispatched agent. No forked adapter and no abstraction for other agents.
+
+## D-020 — Manual doorbell for Instinct first (2026-12-01)
+Adopts the review's [Proposed] D4 default: "Manual Copy first; then iMessage from your Mac". Email was ruled out ([Verified-user]: Instinct has no inbox; it uses the user's Gmail). The doorbell is a local engine step, `bridge.manual_wake`: it shows the exact wake message and waits for "I sent it", which records the time and starts polling. It is not an external effect, so it creates no receipt; the activity log records `manual_wake: sent`. Expiry counts from that time. Somi never repeats it.
+
+## D-021 — Instinct rules live in the row; Duo waits surface as needs_input (2026-12-01)
+Instinct gets no email, so its row instruction carries the rules: pending-only, set `in_progress` on start (so a second wake does nothing), this row only, Duo → `needs_input` "waiting for Duo", no secrets, and a finish protocol. Adopts the review's [Proposed] T5.2. **Deviation:** the review says Somi "keeps polling" while showing the Duo notice. Somi instead pauses at `waiting_user` with "I approved Duo — keep checking", which reuses the existing acknowledge-and-resume flow without engine changes. The Duo message never echoes the row's text, so a code wrongly written there is not displayed or stored by Somi.
+
+## D-022 — Connection test before real tasks, per agent (2026-12-01)
+Adopts the review's [Proposed] T2 item: give every agent the same `SOMI-ACK-…` check. "Test Instinct connection" uses the Muse test protocol without the email reply line.
+
+## D-023 — Capability IDs and preference key stay `muse.*` (2026-12-01)
+Instinct steps reuse `muse.approve_dispatch`, `muse.create_row`, and `muse.await_result`, and the shared sheet settings stay under the `muse` preference. Renaming would break stored tasks and preferences for no user-visible gain. Step titles, owners, the connection label, and messages name the agent.
+
+## D-024 — Instinct connection mode (2026-12-01)
+"Instinct (manual message + Google Sheet)" is `unconfigured` in demo mode or without a sheet, otherwise `live`. The reason states that waking is manual, the Sheet half was verified by the user's hand test, and automatic waking and email intake are unverified and unused. It replaces the static `unsupported` Instinct entry. A direct Instinct API remains unsupported.

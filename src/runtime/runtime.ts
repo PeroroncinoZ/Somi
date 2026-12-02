@@ -3,7 +3,7 @@ import { openDatabase, type Db } from '../storage/database';
 import { DemoCalendarAdapter, type DemoEventStore } from '../adapters/demo-calendar';
 import { FixtureAcademicAdapter } from '../adapters/fixture-academic';
 import { MuseBridgeAdapter, type GoogleBridge } from '../adapters/muse-bridge';
-import { STATIC_CONNECTIONS, adapterConnection, museConnection } from '../adapters/registry';
+import { STATIC_CONNECTIONS, adapterConnection, instinctConnection, museConnection } from '../adapters/registry';
 import type { DemoPacing } from '../agents/demo-planner';
 import { GoogleStatusValue } from '../shared/muse';
 import { TaskEngine, type DesktopBridge } from './engine';
@@ -81,6 +81,7 @@ export function createRuntime(opts: RuntimeOptions): Runtime {
       adapterConnection(academic, 'Academic (demo fixtures)', 'Fictional fixture course; no network or account.'),
       adapterConnection(calendar, 'Calendar (simulated)', 'Simulated calendar; receipts are labeled DEMO and nothing real changes.'),
       museConnection(m, prefs.muse),
+      instinctConnection(m, prefs.muse),
       ...STATIC_CONNECTIONS,
     ],
     museReadiness: async () => {

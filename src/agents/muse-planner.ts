@@ -1,21 +1,37 @@
 import { connectionTestInstruction, newMuseTaskId, type MuseScope } from '../adapters/muse-bridge';
-import { MAX_INSTRUCTION_LENGTH, type MuseSettings } from '../shared/muse';
+import { MAX_INSTRUCTION_LENGTH, type BridgeAgent, type MuseSettings } from '../shared/muse';
 import type { Plan } from './demo-planner';
 
 export type MuseIntent = { kind: 'connection_test' } | { kind: 'general'; instruction: string } | { kind: 'invalid'; reason: string };
+export type BridgeIntent = { agent: BridgeAgent; intent: MuseIntent };
 
 /** Deterministic intent matching for the Muse bridge (no model involved). */
 export function parseMuseIntent(text: string): MuseIntent | null {
+  return parseAgentIntent(text, 'muse', 'Muse');
+}
+
+/** "Test Instinct connection", "Ask Sera to …", "Ask Instinct to …". Sera is Instinct's presentation name. */
+export function parseInstinctIntent(text: string): MuseIntent | null {
+  return parseAgentIntent(text, '(?:instinct|sera)', 'Instinct');
+}
+
+export function parseBridgeIntent(text: string): BridgeIntent | null {
+  const muse = parseMuseIntent(text);
+  if (muse) return { agent: 'muse', intent: muse };
+  const instinct = parseInstinctIntent(text);
+  return instinct ? { agent: 'instinct', intent: instinct } : null;
+}
+
+function parseAgentIntent(text: string, name: string, label: string): MuseIntent | null {
   const t = text.trim();
-  if (/^(run |send )?(a )?(test|check)( the)? muse( connection)?( test)?[.!]?$|^muse connection test[.!]?$/i.test(t)) {
-    return { kind: 'connection_test' };
-  }
-  const m = /^(?:ask|tell)\s+muse\s+(?:to\s+)?([\s\S]+)$/i.exec(t) ?? /^muse:\s*([\s\S]+)$/i.exec(t);
+  const test = new RegExp(`^(run |send )?(a )?(test|check)( the)? ${name}( connection)?( test)?[.!]?$|^${name} connection test[.!]?$`, 'i');
+  if (test.test(t)) return { kind: 'connection_test' };
+  const m = new RegExp(`^(?:ask|tell)\\s+${name}\\s+(?:to\\s+)?([\\s\\S]+)$`, 'i').exec(t) ?? new RegExp(`^${name}:\\s*([\\s\\S]+)$`, 'i').exec(t);
   if (!m?.[1]) return null;
   const instruction = m[1].trim();
-  if (instruction.length < 3) return { kind: 'invalid', reason: 'The instruction for Muse is too short.' };
+  if (instruction.length < 3) return { kind: 'invalid', reason: `The instruction for ${label} is too short.` };
   if (instruction.length > MAX_INSTRUCTION_LENGTH) {
-    return { kind: 'invalid', reason: `Instructions for Muse are limited to ${MAX_INSTRUCTION_LENGTH} characters.` };
+    return { kind: 'invalid', reason: `Instructions for ${label} are limited to ${MAX_INSTRUCTION_LENGTH} characters.` };
   }
   return { kind: 'general', instruction };
 }
@@ -34,6 +50,7 @@ export function planMuseTask(
   const nonce = intent.kind === 'connection_test' ? `SOMI-ACK-${randomBytes(4).toString('hex').toUpperCase()}` : undefined;
   const instruction = intent.kind === 'connection_test' ? connectionTestInstruction(nonce!) : intent.instruction;
   const scope: MuseScope = {
+    agent: 'muse',
     museTaskId,
     kind: intent.kind,
     instruction,
@@ -65,6 +82,54 @@ export function planMuseTask(
   };
 }
 
-export function museResourceScope(scope: Pick<MuseScope, 'spreadsheetId' | 'sheetName' | 'museEmail' | 'senderEmail'>): string {
-  return `${scope.spreadsheetId}|${scope.sheetName}|${scope.museEmail.toLowerCase()}|${scope.senderEmail.toLowerCase()}`;
+/**
+ * Plans an Instinct task: same sheet and columns as Muse, assigned_to =
+ * "instinct", and a manual doorbell instead of email. Somi sends nothing to
+ * Instinct; the user sends the wake message and says so.
+ */
+export function planInstinctTask(
+  intent: Exclude<MuseIntent, { kind: 'invalid' }>,
+  settings: MuseSettings & { spreadsheetId: string; sheetName: string },
+  now: Date,
+  randomBytes: (n: number) => Buffer,
+): Plan {
+  const museTaskId = newMuseTaskId(now, randomBytes);
+  const nonce = intent.kind === 'connection_test' ? `SOMI-ACK-${randomBytes(4).toString('hex').toUpperCase()}` : undefined;
+  const instruction = intent.kind === 'connection_test' ? connectionTestInstruction(nonce!, 'instinct') : intent.instruction;
+  const scope: MuseScope = {
+    agent: 'instinct',
+    museTaskId,
+    kind: intent.kind,
+    instruction,
+    nonce,
+    spreadsheetId: settings.spreadsheetId,
+    sheetName: settings.sheetName,
+    pollIntervalSec: settings.pollIntervalSec,
+    expiryHours: settings.expiryHours,
+  };
+  const firstCheckMs = Math.min(settings.pollIntervalSec, 30) * 1000;
+  return {
+    kind: 'task',
+    taskKind: intent.kind === 'connection_test' ? 'instinct_connection_test' : 'instinct_task',
+    title:
+      intent.kind === 'connection_test' ? `Instinct connection test (${museTaskId})` : `Sera: ${instruction.slice(0, 60)}${instruction.length > 60 ? '…' : ''}`,
+    reply:
+      `I've prepared Instinct task ${museTaskId}. Nothing has been written yet — review it in Tasks and approve to add the row ` +
+      `to "${settings.sheetName}". Then I'll show you a short message to send Instinct yourself; I don't message Instinct.`,
+    grantScopes: [],
+    connectionMode: 'live',
+    resourceScope: museResourceScope(scope),
+    steps: [
+      { capability: 'muse.approve_dispatch', title: 'Wait for your approval to dispatch', owner: 'instinct', connectionId: 'local', input: { scope }, delayMs: 0 },
+      { capability: 'muse.create_row', title: `Add row ${museTaskId} to the task sheet`, owner: 'instinct', connectionId: 'instinct', input: { scope }, delayMs: 0 },
+      { capability: 'bridge.manual_wake', title: 'You send Instinct the wake message', owner: 'instinct', connectionId: 'local', input: { scope }, delayMs: 0 },
+      { capability: 'muse.await_result', title: 'Check the row for Instinct’s result', owner: 'instinct', connectionId: 'instinct', input: { scope }, delayMs: firstCheckMs },
+    ],
+  };
+}
+
+/** The resource an approval covers. Instinct approvals never cover email. */
+export function museResourceScope(scope: Pick<MuseScope, 'agent' | 'spreadsheetId' | 'sheetName' | 'museEmail' | 'senderEmail'>): string {
+  if (scope.agent === 'instinct') return `${scope.spreadsheetId}|${scope.sheetName}|instinct`;
+  return `${scope.spreadsheetId}|${scope.sheetName}|${(scope.museEmail ?? '').toLowerCase()}|${(scope.senderEmail ?? '').toLowerCase()}`;
 }
