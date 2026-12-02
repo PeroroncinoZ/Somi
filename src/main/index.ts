@@ -2,13 +2,14 @@
  * Electron main process: windows, menu bar, global shortcut, validated IPC,
  * desktop executors, and the task-runtime host. Holds no task state itself.
  */
-import { app, dialog, globalShortcut, ipcMain, safeStorage, screen, session, shell } from 'electron';
+import { app, dialog, globalShortcut, ipcMain, powerMonitor, safeStorage, screen, session, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { IPC_EVENT_OPEN_TAB, IPC_EVENT_STATE, UiTab } from '../shared/ipc';
+import { IPC_EVENT_FOCUS_TASK, IPC_EVENT_OPEN_TAB, IPC_EVENT_POINTER, IPC_EVENT_STATE, UiTab } from '../shared/ipc';
 import type { AppState, DisplayMode, Preferences, RuntimeSnapshot, ShellState } from '../shared/schemas';
+import { CalloutController } from './callouts';
 import { loadConfig } from './config';
 import { DesktopExecutor } from './desktop-tools';
 import { MessagesExecutor } from './messages';
@@ -20,6 +21,7 @@ import { resolveDataDir } from './paths';
 import { RuntimeHost } from './runtime-host';
 import { ShortcutManager } from './shortcut';
 import { TrayController } from './tray';
+import { TuckTracker } from './tuck';
 import { WindowManager } from './windows';
 
 const execFileAsync = promisify(execFile);
@@ -57,9 +59,25 @@ async function main(): Promise<void> {
     { allowedApps: config.desktop.allowedApps, dryRun: config.desktop.dryRun },
   );
 
-  const windows = new WindowManager({ file: rendererFile, devUrl, preload }, (tab) => {
-    if (UiTab.safeParse(tab).success) windows.chat?.webContents.send(IPC_EVENT_OPEN_TAB, tab);
-  });
+  const windows = new WindowManager(
+    { file: rendererFile, devUrl, preload },
+    (tab) => {
+      if (UiTab.safeParse(tab).success) windows.chat?.webContents.send(IPC_EVENT_OPEN_TAB, tab);
+    },
+    () => {
+      if (callouts.chatOpened()) publish();
+    },
+  );
+  const callouts = new CalloutController(
+    {
+      show: () => windows.showCallout(),
+      hide: () => {
+        windows.hideCallout();
+        publish();
+      },
+    },
+    { now: () => new Date().toISOString(), displayMode: () => windows.displayMode },
+  );
 
   let snapshot: RuntimeSnapshot | null = null;
   const forcedDemo = process.env.SOMI_FORCE_DEMO === '1';
@@ -117,10 +135,48 @@ async function main(): Promise<void> {
       const firstSnapshot = snapshot === null;
       snapshot = s;
       if (firstSnapshot) applyPreferences(s.preferences);
+      const events = callouts.onSnapshot(s.tasks);
+      // A real event brings a tucked Somi back out; otherwise re-check the tuck rule.
+      if (events.length > 0 && tuck.release(Date.now())) windows.setTucked(false);
+      else checkTuck();
       publish();
     },
     () => publish(),
   );
+
+  // Somi tucks into the screen edge after a long stretch of continuous use.
+  // Reads real OS idle time; never a model or decorative loop.
+  const tuck = new TuckTracker();
+  function checkTuck(): void {
+    if (!snapshot) return;
+    const res = tuck.tick({
+      now: Date.now(),
+      idleSeconds: powerMonitor.getSystemIdleTime(),
+      minutes: snapshot.preferences.tuckAfterMinutes,
+      displayMode: windows.displayMode,
+      needsYou: snapshot.characterState === 'needs-input',
+    });
+    if (res) {
+      windows.setTucked(res === 'tuck');
+      publish();
+    }
+  }
+  setInterval(checkTuck, 30_000).unref();
+
+  // Pointer offset for the head turn and the hover label: position only, sent
+  // only to the companion window, only while it is showing (not peeking).
+  let lastPointer = '';
+  setInterval(() => {
+    const w = windows.companion;
+    if (!w || w.isDestroyed() || !w.isVisible() || windows.peeking) return;
+    const pt = screen.getCursorScreenPoint();
+    const b = w.getBounds();
+    const msg = { dx: Math.round(pt.x - (b.x + b.width / 2)), dy: Math.round(pt.y - (b.y + b.height * 0.25)) };
+    const key = `${msg.dx},${msg.dy}`;
+    if (key === lastPointer) return;
+    lastPointer = key;
+    w.webContents.send(IPC_EVENT_POINTER, msg);
+  }, 120).unref();
 
   function shellState(): ShellState {
     const d = desktop.available;
@@ -134,6 +190,10 @@ async function main(): Promise<void> {
       effectiveMode: effectiveMode(),
       forcedDemo,
       google: googleStatus(),
+      notices: callouts.notices,
+      unseenDone: callouts.unseenDone as ShellState['unseenDone'],
+      callout: callouts.current,
+      companion: { peekSide: windows.peekSide, tucked: windows.isTucked },
     };
   }
 
@@ -148,12 +208,13 @@ async function main(): Promise<void> {
   }
 
   function applyPreferences(p: Preferences): void {
-    windows.applyDisplay(p.displayMode, p.companionAlwaysOnTop);
+    windows.applyDisplay(p.displayMode, p.companionAlwaysOnTop, p.companionStyle);
     shortcuts.apply(p.shortcut);
   }
 
   async function setDisplayMode(mode: DisplayMode): Promise<void> {
-    windows.applyDisplay(mode, snapshot?.preferences.companionAlwaysOnTop ?? true);
+    if (mode !== 'companion' && tuck.release(Date.now())) windows.setTucked(false);
+    windows.applyDisplay(mode, snapshot?.preferences.companionAlwaysOnTop ?? true, snapshot?.preferences.companionStyle);
     publish();
     await runtime.request({ method: 'prefs.update', params: { displayMode: mode } });
   }
@@ -200,7 +261,11 @@ async function main(): Promise<void> {
       'task:control': (req) => runtime.request({ method: 'task.control', params: req }),
       'prefs:update': async (req) => {
         const prefs = await runtime.request<Preferences>({ method: 'prefs.update', params: req });
-        if (req.displayMode !== undefined || req.companionAlwaysOnTop !== undefined) windows.applyDisplay(prefs.displayMode, prefs.companionAlwaysOnTop);
+        if (req.tuckAfterMinutes !== undefined && tuck.release(Date.now())) windows.setTucked(false);
+        if (req.displayMode !== undefined || req.companionAlwaysOnTop !== undefined || req.companionStyle !== undefined) {
+          windows.applyDisplay(prefs.displayMode, prefs.companionAlwaysOnTop, prefs.companionStyle);
+        }
+        publish();
         return prefs;
       },
       'display:set-mode': (req) => setDisplayMode(req.mode),
@@ -263,6 +328,31 @@ async function main(): Promise<void> {
       'app:relaunch': () => {
         app.relaunch();
         app.quit();
+      },
+      'task:open': (req) => {
+        callouts.open(req.taskId);
+        publish();
+        windows.showChat('tasks', (win) => win.webContents.send(IPC_EVENT_FOCUS_TASK, req.taskId));
+      },
+      'callout:dismiss': (req) => {
+        callouts.dismiss(req.id);
+        publish();
+      },
+      'companion:drag': (req) => {
+        const res = windows.dragCompanion(req.phase, req.x, req.y);
+        if (req.phase === 'end' && res.moved) publish(); // peek side may have changed
+        return res;
+      },
+      'companion:hit': (req) => windows.setCompanionHover(req.over),
+      'companion:jump': async (req) => {
+        if (windows.displayMode !== 'companion') return;
+        await windows.jumpToEdge(req.animate);
+        await setDisplayMode('compact');
+      },
+      'companion:untuck': () => {
+        tuck.release(Date.now());
+        windows.setTucked(false);
+        publish();
       },
     },
     isTrustedUrl,

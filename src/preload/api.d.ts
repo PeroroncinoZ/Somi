@@ -19,6 +19,20 @@ export interface SomiApi {
   relaunch(): Promise<IpcResult>;
   onState(cb: (state: unknown) => void): () => void;
   onOpenTab(cb: (tab: unknown) => void): () => void;
+  /** Opens chat on the Tasks tab with this task highlighted (callout or notice click). */
+  openTask(taskId: string): Promise<IpcResult>;
+  /** Hides the callout banner; with an id, also clears that chat notice. */
+  dismissCallout(id: string | null): Promise<IpcResult>;
+  onFocusTask(cb: (taskId: unknown) => void): () => void;
+  /** Drag the companion; resolves { moved } on 'end' (false → treat as a click). */
+  companionDrag(phase: 'start' | 'move' | 'end', x: number, y: number): Promise<IpcResult>;
+  companionHit(over: boolean): Promise<IpcResult>;
+  /** Bring Somi back out after it tucked itself into the screen edge. */
+  untuck(): Promise<IpcResult>;
+  /** Double-click: leap to the nearest screen edge and switch to Compact. Resolves after landing. */
+  jumpToEdge(animate: boolean): Promise<IpcResult>;
+  /** Pointer offset from the companion (screen px), for the head turn. Only position, nothing else. */
+  onPointer(cb: (p: unknown) => void): () => void;
 }
 
 declare global {

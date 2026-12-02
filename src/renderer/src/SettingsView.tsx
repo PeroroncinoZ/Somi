@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { AppState, DisplayMode } from '../../shared/schemas';
+import { TuckAfterMinutes, type AppState, type CompanionStyle, type DisplayMode } from '../../shared/schemas';
 import { LiveSettings } from './SettingsLive';
 
 const TIME_ZONES: string[] = (() => {
@@ -23,7 +23,6 @@ export function SettingsView({ state }: { state: AppState }) {
 
   return (
     <div className="settings">
-      <LiveSettings state={state} />
       <section>
         <h2>Character</h2>
         <div className="segmented" role="radiogroup">
@@ -37,11 +36,64 @@ export function SettingsView({ state }: { state: AppState }) {
           <input type="checkbox" checked={prefs?.companionAlwaysOnTop ?? true} onChange={(e) => void window.somi.updatePreferences({ companionAlwaysOnTop: e.target.checked })} />
           Keep companion above other windows
         </label>
+        <div className="field">
+          <label id="style-label">Look</label>
+          <div className="segmented" role="radiogroup" aria-labelledby="style-label">
+            {(
+              [
+                ['character', 'Character'],
+                ['box', 'Box'],
+              ] as [CompanionStyle, string][]
+            ).map(([v, text]) => (
+              <button
+                key={v}
+                role="radio"
+                aria-checked={prefs?.companionStyle === v}
+                className={prefs?.companionStyle === v ? 'active' : ''}
+                onClick={() => void window.somi.updatePreferences({ companionStyle: v })}
+                data-testid={`style-${v}`}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+          <span className="muted">Character stands free on your desktop; Box shows close-up faces in a frame. Compact peeks from the screen edge.</span>
+        </div>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={prefs?.reduceMotion ?? false}
+            onChange={(e) => void window.somi.updatePreferences({ reduceMotion: e.target.checked })}
+            data-testid="reduce-motion"
+          />
+          Reduce motion
+        </label>
+        <p className="muted">Still poses only: no greeting, bobbing, or sliding banners. Also on whenever macOS Reduce Motion is on.</p>
+        <div className="field">
+          <label htmlFor="tuck">Tuck away while you work</label>
+          <select
+            id="tuck"
+            value={prefs?.tuckAfterMinutes ?? 45}
+            onChange={(e) => {
+              const v = TuckAfterMinutes.safeParse(Number(e.target.value));
+              if (v.success) void window.somi.updatePreferences({ tuckAfterMinutes: v.data });
+            }}
+            data-testid="tuck-select"
+          >
+            <option value={0}>Never</option>
+            <option value={20}>After 20 min of continuous use</option>
+            <option value={45}>After 45 min of continuous use</option>
+            <option value={90}>After 90 min of continuous use</option>
+          </select>
+          <span className="muted">Somi peeks from the screen edge until you take a 2-minute break, something needs you, or you click it.</span>
+        </div>
         <p className="muted">
           Hiding the character never pauses tasks. Closing the chat window only hides it; Somi stays in the menu bar. Quit (menu bar → Quit) saves state and stops local monitoring. Tasks also
           pause while the Mac sleeps and resume on the next launch or wake.
         </p>
       </section>
+
+      <LiveSettings state={state} />
 
       <section>
         <h2>Show/hide shortcut</h2>

@@ -9,7 +9,7 @@ import type { SomiApi } from './api';
 
 const invoke = (channel: IpcChannel, payload: unknown = {}) => ipcRenderer.invoke(channel, payload) as Promise<IpcResult>;
 
-const subscribe = (channel: 'state:changed' | 'ui:open-tab', cb: (value: unknown) => void) => {
+const subscribe = (channel: 'state:changed' | 'ui:open-tab' | 'ui:focus-task' | 'companion:pointer', cb: (value: unknown) => void) => {
   const listener = (_e: IpcRendererEvent, value: unknown) => cb(value);
   ipcRenderer.on(channel, listener);
   return () => void ipcRenderer.removeListener(channel, listener);
@@ -31,6 +31,14 @@ const api: SomiApi = {
   relaunch: () => invoke('app:relaunch'),
   onState: (cb) => subscribe('state:changed', cb),
   onOpenTab: (cb) => subscribe('ui:open-tab', cb),
+  openTask: (taskId) => invoke('task:open', { taskId }),
+  dismissCallout: (id) => invoke('callout:dismiss', { id }),
+  onFocusTask: (cb) => subscribe('ui:focus-task', cb),
+  companionDrag: (phase, x, y) => invoke('companion:drag', { phase, x, y }),
+  companionHit: (over) => invoke('companion:hit', { over }),
+  untuck: () => invoke('companion:untuck'),
+  jumpToEdge: (animate) => invoke('companion:jump', { animate }),
+  onPointer: (cb) => subscribe('companion:pointer', cb),
 };
 
 contextBridge.exposeInMainWorld('somi', api);

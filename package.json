@@ -17,7 +17,8 @@
     "lint": "eslint .",
     "test": "vitest run",
     "test:e2e": "electron-vite build && vitest run --config vitest.e2e.config.mts",
-    "build": "electron-vite build"
+    "build": "electron-vite build",
+    "art:copy": "node scripts/copy-character-art.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

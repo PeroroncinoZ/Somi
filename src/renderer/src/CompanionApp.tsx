@@ -1,4 +1,14 @@
-import { Portrait } from './Portrait';
+import { useEffect, useMemo, useState } from 'react';
+import { z } from 'zod';
+import { activeConstructs, deriveExpression } from '../../shared/expression';
+import { ART } from './character/art';
+import { greetingFrames } from './character/art-map';
+import { isPointerNear } from './character/idle';
+import { Character } from './character/Character';
+import { FaceCard } from './character/FaceCard';
+import { Peek } from './character/Peek';
+import { useDragMove } from './character/useDragMove';
+import { useReducedMotion } from './character/useReducedMotion';
 import { useAppState } from './useAppState';
 
 const LABEL: Record<string, string> = {
@@ -12,23 +22,105 @@ const LABEL: Record<string, string> = {
   speaking: 'Speaking',
 };
 
+const FRAME_MS = 150;
+
 export function CompanionApp() {
   const state = useAppState();
-  const character = state?.snapshot?.characterState ?? 'idle';
-  const compact = state?.snapshot?.preferences.displayMode === 'compact';
+  const snap = state?.snapshot ?? null;
+  const prefs = snap?.preferences;
+  const reduced = useReducedMotion(prefs?.reduceMotion);
+  const character = snap?.characterState ?? 'idle';
+  const style = prefs?.companionStyle ?? 'character';
+  const tasks = useMemo(() => snap?.tasks ?? [], [snap]);
+  const expression = deriveExpression({ characterState: character, tasks, unseenDone: state?.shell.unseenDone ?? [] });
+  const constructs = activeConstructs(tasks);
+  const peekSide = state?.shell.companion.peekSide ?? null;
+  const tucked = state?.shell.companion.tucked ?? false;
+  const done = character === 'idle' && expression === 'smug';
+  const greeting = useGreeting(snap !== null, reduced || peekSide !== null);
+  const offline = state?.shell.runtimeAvailable === false;
+  const label = offline ? 'Runtime offline' : done ? 'Done' : LABEL[character];
+
+  const near = usePointerNear();
+  const [leap, setLeap] = useState<'left' | 'right' | null>(null);
+
+  const onClick = () => void (tucked ? window.somi.untuck() : window.somi.openChat());
+  // Double-click: leap to the nearest screen edge and peek (Compact).
+  const onDouble = () => {
+    if (leap) return;
+    if (reduced) return void window.somi.jumpToEdge(false);
+    setLeap(nearestSideOfWindow());
+    // Crouch first, then main flies the window along an arc to the edge.
+    setTimeout(() => void window.somi.jumpToEdge(true).finally(() => setLeap(null)), 150);
+  };
+  // Double-click the peek: jump back out (or come back when tucked).
+  const onPeekDouble = () => void (tucked ? window.somi.untuck() : window.somi.setDisplayMode('companion'));
+  const title = tucked
+    ? 'Somi tucked away while you work — click to bring it back, drag to move'
+    : 'Click to open chat · double-click to send to the screen edge · drag to move';
+  const peekTitle = tucked ? title : 'Click to open chat · double-click to jump back out · drag to move';
+  const boxDrag = useDragMove(onClick, onDouble);
+
+  if (peekSide) {
+    return <Peek art={ART} side={peekSide} state={character} done={done} reduced={reduced} onClick={onClick} onDouble={onPeekDouble} title={`${label}. ${peekTitle}`} />;
+  }
+
   return (
-    <div className={`companion ${compact ? 'compact' : ''}`}>
-      <div className="drag-handle" title="Drag to move" />
-      <button className="portrait-button" onClick={() => void window.somi.openChat()} title="Open Somi chat">
-        <Portrait state={character} size={compact ? 80 : 168} />
-      </button>
-      {!compact && (
-        <div className="companion-label">
-          <span className={`dot dot-${character}`} />
-          {state?.shell.runtimeAvailable === false ? 'Runtime offline' : LABEL[character]}
-          {state?.snapshot?.mode === 'demo' && <span className="demo-chip">DEMO</span>}
-        </div>
+    <div className={`companion style-${style} ${near && !leap ? 'near' : ''} ${leap ? `leap leap-${leap}` : ''}`}>
+      {greeting ? (
+        <img className={`greeting greeting-${style}`} src={greeting} alt="Somi says hi" data-testid="greeting" draggable={false} />
+      ) : style === 'box' ? (
+        <button className="portrait-button" title={title} {...boxDrag}>
+          <FaceCard art={ART} expression={expression} characterState={character} constructs={constructs} size={168} />
+        </button>
+      ) : (
+        <Character art={ART} state={character} expression={expression} constructs={constructs} reduced={reduced} onClick={onClick} onDouble={onDouble} title={title} />
       )}
+      <div className={`companion-label label-${character}`} data-testid="companion-label">
+        <span className={`dot dot-${character}`} />
+        {label}
+        {snap?.mode === 'demo' && <span className="demo-chip">DEMO</span>}
+      </div>
     </div>
   );
+}
+
+const Pointer = z.object({ dx: z.number().finite(), dy: z.number().finite() });
+
+/** True while the pointer is near the companion (the status label shows only then). */
+function usePointerNear(): boolean {
+  const [near, setNear] = useState(false);
+  useEffect(
+    () =>
+      window.somi.onPointer((raw) => {
+        const p = Pointer.safeParse(raw);
+        if (p.success) setNear(isPointerNear(p.data.dx, p.data.dy, window.innerWidth, window.innerHeight));
+      }),
+    [],
+  );
+  return near;
+}
+
+/** Which screen edge is closer, for the leap's lean (main computes the real target). */
+function nearestSideOfWindow(): 'left' | 'right' {
+  const s = window.screen as Screen & { availLeft?: number };
+  const left = s.availLeft ?? 0;
+  return window.screenX + window.innerWidth / 2 - left < s.availWidth / 2 ? 'left' : 'right';
+}
+
+/** Plays the launch greeting once, after state loads (so the Reduce Motion setting is known). */
+function useGreeting(ready: boolean, disabled: boolean): string | null {
+  const [frames, setFrames] = useState<string[] | null>(null);
+  const [i, setI] = useState(0);
+  // Decide once, on the first render with state (setState during render is React's derived-state pattern).
+  if (ready && frames === null) setFrames(disabled ? [] : greetingFrames(ART, false));
+  const list = frames ?? [];
+  const active = !disabled && i < list.length;
+  useEffect(() => {
+    if (!active) return;
+    // Hold the last frame a little longer before settling into the live pose.
+    const id = setTimeout(() => setI((n) => n + 1), i === list.length - 1 ? 700 : FRAME_MS);
+    return () => clearTimeout(id);
+  }, [active, i, list.length]);
+  return active ? (list[i] ?? null) : null;
 }

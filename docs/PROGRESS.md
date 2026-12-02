@@ -9,6 +9,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | Muse email/Sheets bridge (user-requested, outside the milestone order) | complete; **live connection test passed 2026-12-02** |
 | Instinct bridge (manual doorbell) (user-requested, outside the milestone order) | complete; **live connection test passed 2026-12-01** |
 | Instinct automatic doorbell (iMessage from this Mac) (user-requested) | complete; **live test passed hands-off 2026-12-02** (after fixes D-032, D-033) |
+| Companion and UI pass (user-requested) | complete (manual Mac checks listed in its section are still pending) |
 | M2–M7 | pending |
 
 ## M0 — Repository, contracts, and fixtures (complete)
@@ -221,3 +222,59 @@ Source: `~/Library/Application Support/Somi Dev/somi.db` (read-only; tasks, step
 1. The user runs one read-only "Ask Sera to …" task through the automatic doorbell, to check D-025 (a check time later than task creation) and the doorbell on a real task.
 2. The agent confirms it from the local records and updates INTEGRATIONS.md and PROGRESS.md.
 
+
+## Companion and UI pass — 2026-12-01 (user-requested; UI only)
+
+Scope: interface only. No new integrations, no live model, and no voice. Design: D-034 and D-035, revised by D-036, D-037 and D-038 after user feedback (rounds 2–4).
+
+### What works
+- **Character art, local only.** `npm run art:copy` copies 20 downscaled images into the gitignored `src/renderer/src/assets/character/`. `somi_images/` is gitignored. Without the art folder, the app builds, runs, and passes every test, using the vector portrait. `SOMI_EXCLUDE_ART=1` builds bundle no art.
+- **Companion: Character look (default).** The transparent full-body Somi stands on the desktop with no box, as a puppet rig: the head and arm move on their own. It breathes, blinks, and glances toward the pointer. Each state has its own acting: planning thinks, working nods and keeps time, waiting droops, error glitches and slumps. While idle, Somi does one action every 6–14 s (look around, wave, glitch, hop, stretch, spark). It switches to the reach pose for needs-you (grab and hop) and done (wave, then happy). Seori and Sera tags float beside it while their tasks are active. A greeting plays once at launch. The empty part of the window lets clicks through.
+- **Box look (optional)** in Settings → Character → Look: the framed face card, resting on the upright capri-face. Every framed picture (box and callouts) has a pink background; the blue-filled close-ups aren't used.
+- **Dragging** works anywhere on the figure, the peek, or the card. A single click opens chat. **Double-click** leaps to the nearest screen edge (crouch, arc flight, landing) into Compact; double-click the peek to jump back.
+- **Status label** under the companion appears only when the pointer comes near.
+- **Compact = peek.** Only the head shows, leaning in from the nearest screen edge, and it snaps back to an edge after a drag.
+- **Tuck while you work** (default after 45 min of continuous use; Never/20/45/90 in Settings). Somi peeks from the edge until a 2-minute break, something needs you, a callout, or a click.
+- **Callouts.** A non-focusable cut-in banner beside the companion for task done, needs you, Duo wait, and failed. Several events share one banner. Clicking opens the task, highlighted. Hidden mode shows none. The same events appear as keyboard-reachable notices in chat.
+- **Restyle.** Chat, tasks, approval cards, agent results (construct tag plus purple-hatched UNTRUSTED), and receipts (verified = solid blue; DEMO = amber dashed, the only use of amber).
+- **Reduce Motion setting** at the top of Settings. It also follows macOS Reduce Motion. When on: still poses, no greeting, no bobbing, no slides.
+
+### How to run
+`npm run art:copy` (optional, Mac only), then `npm run demo`.
+
+### Checks actually executed (macOS 26.6, arm64), after the last code change
+- `npm run typecheck`, `npm run lint`: pass.
+- `npm test`: 190 tests pass (20 files). Companion-related:
+  - `companion-expression`: state → expression, Seori/Sera surfacing, owner-label sync.
+  - `companion-pose`: reach vs stand, distinct motions, Reduced Motion gives one still frame in every state, the in-app setting overrides macOS-off, art fallbacks, edge snapping on multiple displays.
+  - `tuck`: continuous-use threshold, 2-minute break, short pauses, needs-you, off/compact/hidden, release.
+  - `callouts`: once per event, Duo → Sera, Hidden mode → no banner, open/dismiss.
+  - `character-art`: missing art → vector, no partial greeting, every used image is produced by `art:copy`, and no blue-filled close-up is used.
+  - Idle life: actions only while idle and never under Reduced Motion, no back-to-back repeats with every action reachable, natural gaps, head-turn limits.
+  - Interaction: a single click waits out the double-click window, a double click fires only the double action, the label's near/far boundary, and the jump arc's start, end, and peak.
+  - IPC boundary rejections for `task:open` and `companion:drag`.
+- `npm run build`: pass. `SOMI_EXCLUDE_ART=1` build: 0 character images in `out/renderer/assets`.
+- `npm run test:e2e`: 5 tests pass with the art, and again with `SOMI_EXCLUDE_ART=1`. Companion test:
+  - A press without movement doesn't move the window, while a drag moves it by exactly the pointer delta.
+  - Compact gives a 120 px peek flush with a display edge, and Companion restores the earlier position.
+  - The in-app Reduce Motion gives `data-motion=reduced`, a still pose, and 0 running animations.
+  - Double-clicking the figure ends in Compact, peeking flush with an edge; double-clicking the peek returns to the exact pre-jump position.
+  - Box shows the face card.
+  - With the art present, the rig performs an idle action within 9 s; with Reduce Motion on, none happens in 6 s.
+
+  Callout test: once per event, not focusable and not focused, and clicking opens the right task. The callout e2e caught a real load race (empty banner), fixed in D-036.
+- Screenshots reviewed: greeting, idle, working, waiting, done (wave and happy), peek, box, settings, and no-art runs. Rig seam check at extreme poses (head ±10°, arm +64°/−12°, lids shut). A live 26 s idle observation saw look, wave, and spark fire.
+
+### Not yet verified (manual macOS checks, pending)
+1. Dragging with a real mouse or trackpad: the figure, the peek (it should snap to the nearest edge), and the box card. Automated tests drove the same IPC path with synthetic coordinates, not a physical pointer.
+2. Click-through: clicking the desktop or another window through the empty part of the Character window works, and the figure itself still clicks and drags.
+3. Always-on-top across Spaces and over a full-screen app, for the companion, the peek, and the callout banner.
+4. Unplugging an external display while Somi is on it: Somi re-homes (a peek stays a peek), and the next callout appears beside it.
+5. Reduce Motion, both the macOS setting and Somi's toggle: no greeting, still poses, no banner slide.
+6. No focus stealing: while typing in another app, a finished task shows the banner without taking keyboard focus.
+7. Double-click with a real mouse: the jump feels smooth across your display, and a single click still opens chat after a short pause. The label appears only as you approach.
+8. Idle life on a real display: the rig looks natural at your scaling, the glance follows your pointer, and the blinking and idle actions feel right rather than busy.
+9. Tuck while you work: with the setting at 20 min, work continuously and confirm Somi peeks from the edge, then comes back after a 2-minute break or a callout.
+
+### Exact next action
+Run the manual checks above. Next milestone per IMPLEMENTATION_PLAN.md: M2 (live model planner), when requested.

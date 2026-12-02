@@ -4,7 +4,7 @@
  * payloads before any handler runs (see src/main/ipc.ts).
  */
 import { z } from 'zod';
-import { Accelerator, DisplayMode, PreferencesPatch, TaskId } from './schemas';
+import { Accelerator, CalloutEvent, DisplayMode, PreferencesPatch, TaskId } from './schemas';
 
 export const ChatSendRequest = z.object({ text: z.string().trim().min(1).max(4000) }).strict();
 export const TaskControlRequest = z
@@ -20,6 +20,15 @@ export const CheckSheetRequest = z
   .object({ spreadsheet: z.string().trim().min(1).max(500), sheetName: z.string().trim().max(100).nullable() })
   .strict();
 
+export const TaskOpenRequest = z.object({ taskId: TaskId }).strict();
+export const CalloutDismissRequest = z.object({ id: z.string().max(200).nullable() }).strict();
+
+const ScreenCoord = z.number().int().min(-100_000).max(100_000);
+/** Moving the companion: pointer positions in screen coordinates (main moves the window). */
+export const CompanionDragRequest = z.object({ phase: z.enum(['start', 'move', 'end']), x: ScreenCoord, y: ScreenCoord }).strict();
+/** Whether the pointer is over the character (the rest of the window lets clicks through). */
+export const CompanionHitRequest = z.object({ over: z.boolean() }).strict();
+
 export const ipcRequestSchemas = {
   'state:get': EmptyRequest,
   'chat:send': ChatSendRequest,
@@ -34,6 +43,12 @@ export const ipcRequestSchemas = {
   'google:disconnect': EmptyRequest,
   'muse:check-sheet': CheckSheetRequest,
   'app:relaunch': EmptyRequest,
+  'task:open': TaskOpenRequest,
+  'callout:dismiss': CalloutDismissRequest,
+  'companion:drag': CompanionDragRequest,
+  'companion:hit': CompanionHitRequest,
+  'companion:untuck': EmptyRequest,
+  'companion:jump': z.object({ animate: z.boolean() }).strict(),
 } as const;
 
 export type IpcChannel = keyof typeof ipcRequestSchemas;
@@ -41,6 +56,13 @@ export type IpcRequest<C extends IpcChannel> = z.infer<(typeof ipcRequestSchemas
 
 export const IPC_EVENT_STATE = 'state:changed';
 export const IPC_EVENT_OPEN_TAB = 'ui:open-tab';
+/** Real events to call out (several at once → one "many" banner). */
+export const CalloutShow = z.object({ events: z.array(CalloutEvent).min(1).max(10) }).strict();
+export type CalloutShow = z.infer<typeof CalloutShow>;
+/** main → chat window: open the Tasks tab on this task. */
+export const IPC_EVENT_FOCUS_TASK = 'ui:focus-task';
+/** main → companion window: pointer offset from the companion (screen px), so Somi can glance at it. */
+export const IPC_EVENT_POINTER = 'companion:pointer';
 export const UiTab = z.enum(['chat', 'tasks', 'settings']);
 export type UiTab = z.infer<typeof UiTab>;
 

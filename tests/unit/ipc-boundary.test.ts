@@ -21,6 +21,12 @@ function setup() {
     'google:disconnect': vi.fn(() => null),
     'muse:check-sheet': vi.fn(() => null),
     'app:relaunch': vi.fn(() => null),
+    'task:open': vi.fn(() => null),
+    'callout:dismiss': vi.fn(() => null),
+    'companion:drag': vi.fn(() => null),
+    'companion:hit': vi.fn(() => null),
+    'companion:untuck': vi.fn(() => null),
+    'companion:jump': vi.fn(() => null),
   } satisfies IpcHandlers;
   const dispatch = createIpcDispatcher(handlers, makeTrustedUrlCheck(RENDERER, null));
   return { handlers, dispatch };
@@ -38,6 +44,11 @@ describe('renderer → main IPC boundary', () => {
     ['unknown channel', 'shell:exec', { cmd: 'rm -rf ~' }],
     ['prototype key as channel', '__proto__', {}],
     ['empty chat text', 'chat:send', { text: '   ' }],
+    ['task:open with a malformed task id', 'task:open', { taskId: '../../etc/passwd' }],
+    ['companion:drag with a fractional coordinate', 'companion:drag', { phase: 'move', x: 1.5, y: 2 }],
+    ['companion:drag with an unknown phase', 'companion:drag', { phase: 'teleport', x: 1, y: 2 }],
+    ['companion:drag far off any screen', 'companion:drag', { phase: 'move', x: 1e9, y: 0 }],
+    ['task:open with an extra key', 'task:open', { taskId: 'task_00000000000000000000000000', url: 'https://evil' }],
     ['oversized chat text', 'chat:send', { text: 'x'.repeat(4001) }],
     ['extra keys', 'chat:send', { text: 'hi', grant: 'calendar.create_event' }],
     ['non-object payload', 'chat:send', 'hi'],

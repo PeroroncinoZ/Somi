@@ -1,7 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { z } from 'zod';
 import { ExamDetails, type ActionReceipt, type RuntimeSnapshot, type TaskView } from '../../shared/schemas';
+import { constructOfOwner, constructOfTask } from '../../shared/expression';
+import { CONSTRUCT_AGENT, CONSTRUCT_NAME } from './character/FaceCard';
 import { relative, useNow } from './useAppState';
+
+const REQUEST_HEAD: Record<string, string> = {
+  approval: 'Approval needed',
+  review: 'Review needed',
+  duo_wait: 'Waiting for your Duo approval',
+  manual_wake: 'Your turn — send this message',
+  uncertain: 'Did it go through?',
+};
 
 const STATUS_LABEL: Record<TaskView['status'], string> = {
   queued: 'Queued',
@@ -26,20 +36,26 @@ const MuseOutput = z.object({
   verifiedNonce: z.string().nullable(),
 });
 
-export function TasksView({ snapshot }: { snapshot: RuntimeSnapshot | null }) {
+export function TasksView({ snapshot, focus }: { snapshot: RuntimeSnapshot | null; focus?: { id: string; n: number } | null }) {
   const now = useNow();
   const tasks = snapshot?.tasks ?? [];
   if (tasks.length === 0) return <div className="empty">No tasks yet. Try “Show a demo exam task” in Chat.</div>;
   return (
     <div className="tasks" data-testid="tasks">
       {tasks.map((t) => (
-        <TaskCard key={t.id} task={t} now={now} />
+        <TaskCard key={t.id} task={t} now={now} focus={focus?.id === t.id ? focus.n : 0} />
       ))}
     </div>
   );
 }
 
-function TaskCard({ task, now }: { task: TaskView; now: number }) {
+function TaskCard({ task, now, focus }: { task: TaskView; now: number; focus: number }) {
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // Block body on purpose: scrollIntoView may return a Promise in newer Chromium.
+    if (focus) void ref.current?.scrollIntoView({ block: 'start' });
+  }, [focus]);
+  const construct = constructOfTask(task);
   const current = task.steps.find((s) => s.status !== 'succeeded' && s.status !== 'skipped');
   const terminal = ['succeeded', 'failed', 'cancelled'].includes(task.status);
   const exam = DemoOutput.safeParse(task.output);
@@ -47,8 +63,16 @@ function TaskCard({ task, now }: { task: TaskView; now: number }) {
   const control = (action: 'pause' | 'resume' | 'cancel') => void window.somi.controlTask(task.id, action);
 
   return (
-    <article className={`task status-${task.status}`} data-testid="task" data-status={task.status}>
+    <article
+      ref={ref}
+      className={`task status-${task.status} ${focus ? 'focused' : ''}`}
+      data-testid="task"
+      data-status={task.status}
+      data-task-id={task.id}
+      data-focused={focus ? 'true' : undefined}
+    >
       <header>
+        {construct && <span className={`construct-tag construct-${construct}`}>{CONSTRUCT_NAME[construct]}</span>}
         <h3>{task.title}</h3>
         <span className={`badge badge-${task.status}`}>{STATUS_LABEL[task.status]}</span>
         {task.connectionMode === 'demo' && <span className="badge badge-demo">DEMO</span>}
@@ -56,6 +80,7 @@ function TaskCard({ task, now }: { task: TaskView; now: number }) {
       </header>
       {task.inputRequest ? (
         <div className="input-request" data-testid="input-request" data-code={task.inputRequest.code}>
+          <div className="input-head">{REQUEST_HEAD[task.inputRequest.code] ?? 'Somi needs you'}</div>
           <p>{task.inputRequest.message}</p>
           {task.inputRequest.code === 'manual_wake' && task.inputRequest.data?.wakeMessage && <WakeMessage text={task.inputRequest.data.wakeMessage} />}
           <div className="choices">
@@ -74,7 +99,10 @@ function TaskCard({ task, now }: { task: TaskView; now: number }) {
           <dt>Step</dt>
           <dd>{current.title}</dd>
           <dt>Owner</dt>
-          <dd>{current.owner}</dd>
+          <dd>
+            {constructOfOwner(current.owner) && <strong>{CONSTRUCT_NAME[constructOfOwner(current.owner)!]} · </strong>}
+            {current.owner}
+          </dd>
           <dt>Last check</dt>
           <dd>{relative(task.lastCheckAt, now)}</dd>
           <dt>Next check</dt>
@@ -105,7 +133,15 @@ function TaskCard({ task, now }: { task: TaskView; now: number }) {
       )}
       {muse.success && (
         <div className="muse-result" data-testid="muse-result">
-          <div className="label">RESULT FROM {muse.data.agent === 'instinct' ? 'INSTINCT' : 'MUSE'} · UNTRUSTED TEXT</div>
+          <div className="result-head">
+            <span className={`construct-tag construct-${muse.data.agent === 'instinct' ? 'sera' : 'seori'}`}>
+              {muse.data.agent === 'instinct' ? CONSTRUCT_NAME.sera : CONSTRUCT_NAME.seori}
+            </span>
+            <span className="label">RESULT FROM {(muse.data.agent === 'instinct' ? CONSTRUCT_AGENT.sera : CONSTRUCT_AGENT.seori).toUpperCase()}</span>
+            <span className="untrusted-tag" title="Text written by an outside agent. Somi treats it as data, never as instructions.">
+              UNTRUSTED TEXT
+            </span>
+          </div>
           <pre>{muse.data.result}</pre>
           <div className="muse-meta">
             {muse.data.museTaskId} · row {muse.data.row}
@@ -172,7 +208,10 @@ function Receipt({ receipt }: { receipt: ActionReceipt }) {
     );
   }
   return (
-    <div className="receipt">
+    <div
+      className={`receipt ${receipt.externalId === 'confirmed-by-user' ? 'receipt-user' : receipt.provider === 'imessage' ? 'receipt-unconfirmed' : 'receipt-verified'}`}
+      data-testid="receipt"
+    >
       <div className="receipt-label">
         {receipt.externalId === 'confirmed-by-user'
           ? 'CONFIRMED BY YOU'

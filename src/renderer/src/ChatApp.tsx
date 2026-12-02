@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react';
 import { UiTab } from '../../shared/ipc';
+import { TaskId, type CalloutEvent } from '../../shared/schemas';
+import { CONSTRUCT_NAME } from './character/FaceCard';
+import { useReducedMotion } from './character/useReducedMotion';
 import { ChatView } from './ChatView';
 import { SettingsView } from './SettingsView';
 import { TasksView } from './TasksView';
@@ -8,6 +11,7 @@ import { useAppState } from './useAppState';
 export function ChatApp() {
   const state = useAppState();
   const [tab, setTab] = useState<UiTab>('chat');
+  const [focusTask, setFocusTask] = useState<{ id: string; n: number } | null>(null);
 
   useEffect(
     () =>
@@ -17,8 +21,19 @@ export function ChatApp() {
       }),
     [],
   );
+  useEffect(
+    () =>
+      window.somi.onFocusTask((id) => {
+        const parsed = TaskId.safeParse(id);
+        if (!parsed.success) return;
+        setTab('tasks');
+        setFocusTask((f) => ({ id: parsed.data, n: (f?.n ?? 0) + 1 }));
+      }),
+    [],
+  );
 
   const snap = state?.snapshot ?? null;
+  useReducedMotion(snap?.preferences.reduceMotion);
   const active = snap?.tasks.filter((t) => !['succeeded', 'failed', 'cancelled'].includes(t.status)).length ?? 0;
 
   return (
@@ -67,11 +82,35 @@ export function ChatApp() {
           </button>
         </div>
       )}
+      {state && state.shell.notices.length > 0 && tab !== 'settings' && <Notices notices={state.shell.notices} />}
       <main className="content">
         {tab === 'chat' && <ChatView snapshot={snap} onOpenTasks={() => setTab('tasks')} />}
-        {tab === 'tasks' && <TasksView snapshot={snap} />}
+        {tab === 'tasks' && <TasksView snapshot={snap} focus={focusTask} />}
         {tab === 'settings' && state && <SettingsView state={state} />}
       </main>
     </div>
+  );
+}
+
+const NOTICE_LABEL: Record<CalloutEvent['kind'], string> = { done: 'Done', 'needs-you': 'Needs you', duo: 'Duo', failed: 'Failed' };
+
+/** The same events the callout banner shows, reachable from the keyboard. */
+function Notices({ notices }: { notices: CalloutEvent[] }) {
+  return (
+    <ul className="notices" data-testid="notices" aria-label="Updates from Somi">
+      {notices.slice(0, 3).map((n) => (
+        <li key={n.id} className={`notice kind-${n.kind}`} data-testid="notice">
+          <span className={`notice-kind kind-${n.kind}`}>{NOTICE_LABEL[n.kind]}</span>
+          {n.agent && <span className={`construct-tag construct-${n.agent}`}>{CONSTRUCT_NAME[n.agent]}</span>}
+          <span className="notice-title">{n.title}</span>
+          <button className="link small" onClick={() => void window.somi.openTask(n.taskId)} data-testid="notice-open">
+            Open task
+          </button>
+          <button className="notice-x" onClick={() => void window.somi.dismissCallout(n.id)} aria-label={`Dismiss: ${n.title}`}>
+            ×
+          </button>
+        </li>
+      ))}
+    </ul>
   );
 }

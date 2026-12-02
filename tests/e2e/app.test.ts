@@ -115,7 +115,8 @@ describe('Somi desktop shell (built app)', () => {
     await chat.getByTestId('chat-input').fill('Show a demo exam task');
     await chat.getByTestId('chat-send').click();
     await waitFor(() => state(chat), (s) => s.snapshot!.tasks.length === 1);
-    await expect.poll(() => comp.locator('svg.portrait').getAttribute('data-state'), { timeout: 10_000 }).toMatch(/working|waiting|planning/);
+    // The face (art or vector fallback) follows the derived character state.
+    await expect.poll(() => comp.getByTestId('face').getAttribute('data-state'), { timeout: 10_000 }).toMatch(/working|waiting|planning/);
 
     // Hide the companion and close chat; the runtime keeps going.
     await chat.evaluate(() => window.somi.setDisplayMode('hidden'));
@@ -131,6 +132,10 @@ describe('Somi desktop shell (built app)', () => {
     const done = await waitFor(() => state(comp), (s) => s.snapshot!.tasks[0]!.status === 'succeeded');
     expect(done.snapshot!.tasks[0]!.receipts[0]!.mode).toBe('demo');
     expect(done.snapshot!.preferences.displayMode).toBe('hidden');
+    // Hidden stays hidden: the completion is a chat notice, never a callout banner.
+    const calloutVisible = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.webContents.getURL().includes('view=callout') && w.isVisible()));
+    expect(calloutVisible).toBe(false);
+    expect((done.shell as unknown as { notices: unknown[] }).notices).toHaveLength(1);
 
     // Start another task, quit while it waits for the simulated reply.
     await comp.evaluate(() => window.somi.sendChat('Show a demo exam task'));
@@ -154,6 +159,117 @@ describe('Somi desktop shell (built app)', () => {
     await expect.poll(() => chat.getByTestId('demo-receipt').count()).toBe(2);
     await quit(app);
     expect(logs.join('')).not.toMatch(/blocked network request/);
+  });
+
+  it('a finished task is called out once, without focus, and the callout opens that task', async () => {
+    const dataDir = newDataDir();
+    const { app, chat } = await launch(dataDir);
+    await waitFor(() => state(chat), (s) => s.shell.runtimeAvailable && s.snapshot !== null);
+    await chat.getByTestId('chat-input').fill('Show a demo exam task');
+    await chat.getByTestId('chat-send').click();
+    const done = await waitFor(() => state(chat), (s) => s.snapshot!.tasks[0]?.status === 'succeeded');
+    const taskId = done.snapshot!.tasks[0]!.id;
+
+    let callout: Page | undefined;
+    for (let i = 0; i < 50 && !callout; i++) {
+      callout = app.windows().find((w) => w.url().includes('view=callout'));
+      if (!callout) await new Promise((r) => setTimeout(r, 100));
+    }
+    if (!callout) throw new Error('no callout window');
+    const banner = callout.getByTestId('callout');
+    await expect.poll(() => banner.getAttribute('data-kind')).toBe('done');
+    expect(await banner.getAttribute('data-task-id')).toBe(taskId);
+    const win = await app.evaluate(({ BrowserWindow }) => {
+      const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('view=callout'))!;
+      return { visible: w.isVisible(), focusable: w.isFocusable(), focused: w.isFocused() };
+    });
+    expect(win).toEqual({ visible: true, focusable: false, focused: false });
+
+    // Once per event: later snapshots (the task list keeps publishing) add no second notice.
+    await new Promise((r) => setTimeout(r, 1500));
+    const notices = ((await state(chat)).shell as unknown as { notices: { taskId: string; kind: string }[] }).notices;
+    expect(notices).toEqual([expect.objectContaining({ taskId, kind: 'done' })]);
+
+    await callout.getByTestId('callout-open').click();
+    await expect.poll(() => chat.locator('[data-testid=task][data-focused=true]').getAttribute('data-task-id')).toBe(taskId);
+    expect(await chat.getByTestId('tab-tasks').getAttribute('aria-selected')).toBe('true');
+    const after = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('view=callout'))!.isVisible());
+    expect(after).toBe(false);
+    await waitFor(() => state(chat), (s) => (s.shell as unknown as { notices: unknown[] }).notices.length === 0);
+    await quit(app);
+  });
+
+  it('companion: drag moves it, Compact peeks from the edge, Reduce Motion and Box apply', async () => {
+    const dataDir = newDataDir();
+    const { app, chat, companion } = await launch(dataDir);
+    if (!companion) throw new Error('companion window expected');
+    await waitFor(() => state(chat), (s) => s.snapshot !== null);
+    const bounds = () =>
+      app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('view=companion'))!.getBounds());
+    const drag = (pts: [string, number, number][]) =>
+      companion.evaluate(async (list) => {
+        let last: unknown = null;
+        for (const [phase, x, y] of list) last = await window.somi.companionDrag(phase as 'start' | 'move' | 'end', x, y);
+        return last as { ok: boolean; value: { moved: boolean } };
+      }, pts);
+
+    // The default look is the free-standing character.
+    // (after the launch greeting, which briefly replaces the figure)
+    await expect.poll(() => companion.getByTestId('face').getAttribute('data-pose'), { timeout: 8_000 }).toMatch(/stand|vector/);
+    const b0 = await bounds();
+    expect(b0.width).toBe(260);
+    // With the local art, the standing figure is a puppet rig that acts on its own while idle.
+    if ((await companion.getByTestId('face').getAttribute('data-art')) === 'image') {
+      await expect.poll(() => companion.locator('.rig').getAttribute('data-action'), { timeout: 9_000 }).toMatch(/look|wave|glitch|hop|stretch|spark/);
+    }
+    // A press without movement is a click, not a drag.
+    expect((await drag([['start', 600, 600], ['end', 601, 601]])).value.moved).toBe(false);
+    expect(await bounds()).toEqual(b0);
+    // Dragging moves the window by the pointer delta.
+    expect((await drag([['start', 600, 600], ['move', 560, 580], ['end', 500, 540]])).value.moved).toBe(true);
+    const b1 = await bounds();
+    expect([b1.x - b0.x, b1.y - b0.y]).toEqual([-100, -60]);
+
+    // Double-click: Somi leaps to the nearest edge and peeks; double-click the peek to jump back.
+    await companion.getByTestId('face').dblclick({ force: true }); // Somi never holds still, so skip the stability wait
+    await expect.poll(() => companion.getByTestId('face').getAttribute('data-peek'), { timeout: 5_000 }).toMatch(/left|right/);
+    expect((await state(chat)).snapshot!.preferences.displayMode).toBe('compact');
+    const jumped = await bounds();
+    const jumpArea = await app.evaluate(({ screen }, b) => screen.getDisplayMatching(b).workArea, jumped);
+    expect(jumped.width).toBe(120);
+    expect(jumped.x === jumpArea.x || jumped.x + jumped.width === jumpArea.x + jumpArea.width).toBe(true);
+    await companion.getByTestId('face').dblclick({ force: true }); // Somi never holds still, so skip the stability wait
+    await expect.poll(() => companion.getByTestId('face').getAttribute('data-peek'), { timeout: 5_000 }).toBeNull();
+    expect(await bounds()).toEqual(b1); // back where it jumped from
+
+    // Compact: a small peek flush against a screen edge, showing only the head.
+    await chat.evaluate(() => window.somi.setDisplayMode('compact'));
+    await expect.poll(() => companion.getByTestId('face').getAttribute('data-peek')).toMatch(/left|right/);
+    const peek = await bounds();
+    const area = await app.evaluate(({ screen }, b) => screen.getDisplayMatching(b).workArea, peek);
+    expect(peek.width).toBe(120);
+    expect(peek.x === area.x || peek.x + peek.width === area.x + area.width).toBe(true);
+    // Back to Companion: the character returns where it was.
+    await chat.evaluate(() => window.somi.setDisplayMode('companion'));
+    await expect.poll(() => companion.getByTestId('face').getAttribute('data-peek')).toBeNull();
+    expect(await bounds()).toEqual(b1);
+
+    // In-app Reduce Motion: still pose, and the page turns every animation off.
+    await chat.evaluate(() => window.somi.updatePreferences({ reduceMotion: true }));
+    await expect.poll(() => companion.evaluate(() => document.documentElement.dataset.motion)).toBe('reduced');
+    await expect.poll(() => companion.getByTestId('face').getAttribute('data-motion')).toBe('none');
+    if (await companion.locator('.rig').count()) {
+      await new Promise((r) => setTimeout(r, 6_000)); // longer than the first idle-action delay
+      expect(await companion.locator('.rig').getAttribute('data-action')).toBe('');
+    }
+    const animating = await companion.evaluate(() => document.getAnimations().filter((a) => a.playState === 'running').length);
+    expect(animating).toBe(0);
+
+    // Box look: the framed face card.
+    await chat.evaluate(() => window.somi.updatePreferences({ companionStyle: 'box' }));
+    await expect.poll(() => companion.locator('.face-card[data-testid=face]').count()).toBe(1);
+    expect((await bounds()).width).toBe(200);
+    await quit(app);
   });
 
   it('shortcut registration failure is visible and recoverable', async () => {

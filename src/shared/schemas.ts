@@ -154,6 +154,13 @@ export const Accelerator = z
     'expected an accelerator such as CommandOrControl+Shift+Space',
   );
 
+/** Free-standing character (default) or the framed face card. */
+export const CompanionStyle = z.enum(['character', 'box']);
+export type CompanionStyle = z.infer<typeof CompanionStyle>;
+/** Minutes of continuous use before Somi tucks into the screen edge; 0 = never. */
+export const TuckAfterMinutes = z.union([z.literal(0), z.literal(20), z.literal(45), z.literal(90)]);
+export type TuckAfterMinutes = z.infer<typeof TuckAfterMinutes>;
+
 export const Preferences = z.object({
   displayMode: DisplayMode,
   shortcut: Accelerator,
@@ -164,6 +171,10 @@ export const Preferences = z.object({
   muse: MuseSettings,
   /** How Somi wakes Instinct: manual Copy + "I sent it", or one iMessage from this Mac. */
   instinct: InstinctSettings,
+  companionStyle: CompanionStyle,
+  /** In-app Reduce Motion. macOS Reduce Motion also applies when this is off. */
+  reduceMotion: z.boolean(),
+  tuckAfterMinutes: TuckAfterMinutes,
 });
 export type Preferences = z.infer<typeof Preferences>;
 
@@ -175,6 +186,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
   liveMode: false,
   muse: DEFAULT_MUSE_SETTINGS,
   instinct: DEFAULT_INSTINCT_SETTINGS,
+  companionStyle: 'character',
+  reduceMotion: false,
+  tuckAfterMinutes: 45,
 };
 
 export const PreferencesPatch = Preferences.partial().strict();
@@ -249,6 +263,20 @@ export const ShortcutStatus = z.object({
 });
 export type ShortcutStatus = z.infer<typeof ShortcutStatus>;
 
+/** A real task event the companion calls out (task done, needs you, Duo wait, failed). */
+export const CalloutKind = z.enum(['done', 'needs-you', 'duo', 'failed']);
+export type CalloutKind = z.infer<typeof CalloutKind>;
+export const CalloutEvent = z.object({
+  /** taskId:status[:inputCode] — one callout per id per session. */
+  id: z.string().max(200),
+  kind: CalloutKind,
+  taskId: TaskId,
+  title: z.string(),
+  agent: z.enum(['seori', 'sera']).nullable(),
+  at: isoUtc,
+});
+export type CalloutEvent = z.infer<typeof CalloutEvent>;
+
 export const ShellState = z.object({
   platform: z.string(),
   shortcut: ShortcutStatus,
@@ -260,6 +288,18 @@ export const ShellState = z.object({
   effectiveMode: z.enum(['demo', 'live']),
   forcedDemo: z.boolean(),
   google: GoogleShellStatus,
+  /** Session callouts not yet opened or dismissed, newest first (also shown in chat for keyboard users). */
+  notices: z.array(CalloutEvent),
+  /** Tasks that succeeded this session and haven't been looked at yet (drives the "done" face). */
+  unseenDone: z.array(TaskId),
+  /** The banner currently up (seq changes per show), or null. The callout window renders from this. */
+  callout: z.object({ seq: z.number().int(), events: z.array(CalloutEvent).min(1).max(10) }).nullable(),
+  /** Companion layout: peeking from a screen edge (Compact, or tucked while you work). */
+  companion: z.object({
+    peekSide: z.enum(['left', 'right']).nullable(),
+    /** True when Somi tucked itself away (not Compact); a click brings it back out. */
+    tucked: z.boolean(),
+  }),
 });
 export type ShellState = z.infer<typeof ShellState>;
 
