@@ -6,6 +6,7 @@
  */
 import type { PlannerAgent, PlannerStep, StepEffect } from '../shared/model';
 import type { Preferences } from '../shared/schemas';
+import { calendarMatches, parseWorkflowInstruction } from '../shared/course-date';
 
 export type Tier = 'auto' | 'auto_notify' | 'ask';
 
@@ -20,6 +21,8 @@ export interface CapabilitySpec {
   readOnly?: boolean;
   /** For write_own capabilities: does this step act on a resource the user saved as theirs? */
   matchesSavedResource?: (step: PlannerStep, prefs: Preferences) => boolean;
+  /** A code-owned workflow whose write is approved later, from validated facts (course_date_to_calendar). */
+  gatesWritesLater?: boolean;
 }
 
 export const CAPABILITIES: readonly CapabilitySpec[] = [
@@ -44,6 +47,15 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
   },
   {
     agent: 'instinct',
+    capability: 'course_date_to_calendar',
+    description:
+      'Look up a course date (exam, quiz, due date) on Ed, Canvas or Gradescope with Sera, then have Seori add it to the user\'s calendar. instruction = "course=<course>; item=<which exam or assignment>", plus "; calendar=<name>" only if the user named a calendar.',
+    baseTier: 'auto',
+    gatesWritesLater: true,
+    matchesSavedResource: (step, prefs) => calendarMatches(prefs.calendarName, parseWorkflowInstruction(step.instruction)?.calendar ?? null),
+  },
+  {
+    agent: 'instinct',
     capability: 'act',
     description: 'Ask Sera (Instinct) to post, reply, submit or change anything on Ed, Canvas, Gradescope or another site that needs the user\'s UW sign-in. instruction = a self-contained request.',
     baseTier: 'ask',
@@ -63,6 +75,8 @@ const higher = (a: Tier, b: Tier): Tier => (RANK[a] >= RANK[b] ? a : b);
 
 function tierForEffect(effect: StepEffect, spec: CapabilitySpec, step: PlannerStep, prefs: Preferences): Tier {
   if (effect === 'read') return 'auto';
+  // The workflow's lookup is read-only; its calendar write gets its own tier after validation (D-046).
+  if (spec.gatesWritesLater && effect === 'write_own') return 'auto';
   if (effect === 'write_own') return spec.matchesSavedResource?.(step, prefs) ? 'auto_notify' : 'ask';
   return 'ask';
 }

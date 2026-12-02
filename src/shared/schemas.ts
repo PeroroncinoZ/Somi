@@ -179,6 +179,8 @@ export const Preferences = z.object({
   askBefore: z.enum(['important', 'every_agent_task']),
   /** Model tokens (input + output) Somi may use in any 24 h window; at the limit it pauses and explains. */
   modelDailyTokenBudget: z.number().int().min(10_000).max(5_000_000),
+  /** The Google Calendar Seori adds course dates to (by name). Unset → every calendar write asks first (D-046). */
+  calendarName: z.string().trim().min(1).max(100).nullable(),
 });
 export type Preferences = z.infer<typeof Preferences>;
 
@@ -195,6 +197,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   tuckAfterMinutes: 45,
   askBefore: 'important',
   modelDailyTokenBudget: 200_000,
+  calendarName: null,
 };
 
 export const PreferencesPatch = Preferences.partial().strict();

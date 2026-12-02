@@ -67,6 +67,24 @@ export interface EffectRow {
 
 const parseJson = (s: string | null): unknown => (s == null ? null : JSON.parse(s));
 
+/** (course, item) → the calendar event Somi had Seori create (D-046). */
+export interface CalendarWorkflowRow {
+  mode: 'demo' | 'live';
+  course_key: string;
+  item_key: string;
+  course: string;
+  item: string;
+  /** The task ID written in the event's description (stays the original one across updates). */
+  event_task_id: string;
+  event_link: string | null;
+  date: string;
+  start: string | null;
+  time_zone: string;
+  calendar: string | null;
+  last_task_id: string;
+  updated_at: string;
+}
+
 export class Repository {
   constructor(readonly db: Db) {}
 
@@ -102,6 +120,25 @@ export class Repository {
 
   modelCallsForTask(taskId: string): number {
     return (this.db.prepare('SELECT COUNT(*) AS n FROM model_usage WHERE task_id = ?').get(taskId) as { n: number }).n;
+  }
+
+  getCalendarWorkflow(mode: 'demo' | 'live', courseKey: string, itemKey: string): CalendarWorkflowRow | undefined {
+    return this.db.prepare('SELECT * FROM calendar_workflows WHERE mode = ? AND course_key = ? AND item_key = ?').get(mode, courseKey, itemKey) as
+      | CalendarWorkflowRow
+      | undefined;
+  }
+
+  upsertCalendarWorkflow(r: CalendarWorkflowRow): void {
+    this.db
+      .prepare(
+        `INSERT INTO calendar_workflows (mode, course_key, item_key, course, item, event_task_id, event_link, date, start, time_zone, calendar, last_task_id, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (mode, course_key, item_key) DO UPDATE SET
+           course = excluded.course, item = excluded.item, event_task_id = excluded.event_task_id, event_link = excluded.event_link,
+           date = excluded.date, start = excluded.start, time_zone = excluded.time_zone, calendar = excluded.calendar,
+           last_task_id = excluded.last_task_id, updated_at = excluded.updated_at`,
+      )
+      .run(r.mode, r.course_key, r.item_key, r.course, r.item, r.event_task_id, r.event_link, r.date, r.start, r.time_zone, r.calendar, r.last_task_id, r.updated_at);
   }
 
   /** The approval policy a task ran under, if it ran without asking (grant source "policy:<tier>"). */

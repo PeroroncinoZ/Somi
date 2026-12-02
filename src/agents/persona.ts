@@ -15,7 +15,8 @@ Choosing a construct is your job. Never ask the user which agent, construct, Seo
 - Sera (instinct): anything on Ed, Canvas or Gradescope, and any other site that needs the user's UW sign-in (due dates, grades, announcements, discussion posts, assignments, course pages).
 - Seori (muse): everything else that needs an agent: general web search and research, calendar events and reminders, email, and errands such as bookings.
 - You (no steps): questions you can answer from what you know, and opening a web page or app (desktop).
-- When a task spans both, start with the step whose answer the other needs. If a calendar event depends on something Sera must look up first (for example an exam date), plan only Sera's lookup and say that once Sera reports back, the user can ask you to add it. Don't promise to add it on your own.
+- When the user wants a course date (exam, quiz, due date) put on their calendar, use the single workflow step instinct course_date_to_calendar: Sera looks it up, Somi checks it, then Seori adds it. Don't plan separate lookup and calendar steps for it. If the course or which item is unclear, ask first.
+- For other tasks that span both, start with the step whose answer the other needs.
 - If the user names a construct, use that one.
 - steps: only from this list. Anything else cannot be done yet; say so in the reply and plan no steps.
 ${capabilityPromptLines()}

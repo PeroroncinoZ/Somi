@@ -3,13 +3,15 @@
  * execution, the effect journal and scheduling. Ordinary code does the
  * waiting and retrying; no model polling loops (AGENTS.md).
  */
-import { randomBytes as cryptoRandomBytes } from 'node:crypto';
+import { createHash, randomBytes as cryptoRandomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { Db } from '../storage/database';
 import { transaction } from '../storage/database';
 import { AdapterRegistry } from '../adapters/registry';
 import type { CapabilityAdapter } from '../adapters/types';
-import { CreateRowOutput, MuseScope, instinctWakeMessage } from '../adapters/muse-bridge';
+import { CreateRowOutput, MuseScope, instinctWakeMessage, newMuseTaskId } from '../adapters/muse-bridge';
+import { COURSE_CALENDAR_KIND } from '../agents/course-calendar';
+import { calendarMatches, findEventLink, parseAnswerLine, seoriInstruction, workflowKey, type ValidatedDate } from '../shared/course-date';
 import { museResourceScope, parseBridgeIntent, planInstinctTask, planMuseTask } from '../agents/muse-planner';
 import { museSettingsComplete, sheetSettingsComplete } from '../shared/muse';
 import { DEFAULT_PACING, planDemoRequest, type DemoPacing, type Plan } from '../agents/demo-planner';
@@ -344,6 +346,17 @@ export class TaskEngine {
     transaction(this.opts.db, () => {
       switch (choice) {
         case 'approve': {
+          if (step.capability === 'calendar_flow.approve') {
+            // Approves exactly the previewed event: the grant names that event's own resource (D-046).
+            const resource = request.data?.resource;
+            if (!resource) throw new Error('The calendar preview is missing its resource.');
+            this.repo.insertGrant({
+              id: this.opts.ids('grant'), taskId, source: 'user_approval',
+              toolScope: request.data?.demo === 'true' ? ['calendar.create_event'] : ['muse.create_row', 'muse.send_email'],
+              resourceScope: resource, now,
+            });
+            break;
+          }
           const scope = MuseScope.parse((JSON.parse(step.input_json) as { scope: unknown }).scope);
           this.repo.insertGrant({
             id: this.opts.ids('grant'), taskId, source: 'user_approval',
@@ -385,6 +398,17 @@ export class TaskEngine {
         case 'retry': {
           const effect = this.repo.getEffect(key);
           if (effect && effect.status !== 'confirmed') this.repo.setEffectStatus(key, 'failed', now, { reconciliation: 'user_requested_retry' });
+          break;
+        }
+        case 'all_day':
+        case 'add_another':
+        case 'update':
+        case 'confirm_added': {
+          // Course date → calendar answers: recorded on the step that asked, which then runs again.
+          const field = { all_day: 'allDay', add_another: 'decision', update: 'decision', confirm_added: 'userConfirmed' }[choice];
+          const value = choice === 'add_another' || choice === 'update' ? choice : true;
+          const input = JSON.parse(step.input_json) as Record<string, unknown>;
+          this.repo.updateStep(step.id, { input_json: JSON.stringify({ ...input, [field]: value }) }, now);
           break;
         }
         case 'recheck': {
@@ -496,8 +520,23 @@ export class TaskEngine {
   private async dispatch(task: TaskRow, step: StepRow, signal: AbortSignal): Promise<AgentResult> {
     const input = JSON.parse(step.input_json) as Record<string, unknown>;
     const upstream = this.upstreamOutputs(task.id, step.idx);
+    if (typeof input.scopeFrom === 'string') {
+      // Seori's calendar steps: scope and grant resource come from the approval step, built from validated fields only.
+      const src = z.object({ museScope: z.unknown(), resource: z.string() }).safeParse(upstream[input.scopeFrom]);
+      if (!src.success || !src.data.museScope) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'The approved calendar step is missing.' };
+      input.scope = src.data.museScope;
+      input.grantResource = src.data.resource;
+    }
 
     switch (step.capability) {
+      case 'calendar_flow.validate':
+        return this.calendarValidate(task, input, upstream);
+      case 'calendar_flow.check_duplicate':
+        return this.calendarCheckDuplicate(task, input, upstream);
+      case 'calendar_flow.approve':
+        return this.calendarApprove(task, input, upstream);
+      case 'calendar_flow.verify_event':
+        return this.calendarVerify(task, input, upstream);
       case 'calendar.preview_event': {
         const exam = ExamDetails.safeParse(upstream['academic.extract_exam_details']);
         if (!exam.success) return { kind: 'needs_input', reason: 'No validated exam details to preview.', fields: ['examDetails'] };
@@ -596,7 +635,7 @@ export class TaskEngine {
     let grantIds: string[] = [];
     if (isWrite) {
       // Revalidated on every attempt, including after restart.
-      const grant = checkGrant(this.opts.db, task.id, step.capability, this.opts.clock.now());
+      const grant = checkGrant(this.opts.db, task.id, step.capability, this.opts.clock.now(), typeof input.grantResource === 'string' ? input.grantResource : undefined);
       if (!grant.ok) return { kind: 'needs_input', reason: grant.reason, fields: ['permission'] };
       grantIds = grant.grantIds;
     }
@@ -613,6 +652,206 @@ export class TaskEngine {
     });
 
     return isWrite ? this.executeWrite(task, step, adapter, job, signal) : adapter.execute(job, signal);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Course date → calendar (D-046): code-owned checks between Sera and Seori
+  // ---------------------------------------------------------------------------
+
+  private calendarValidate(task: TaskRow, input: Record<string, unknown>, upstream: Record<string, unknown>): AgentResult {
+    const course = String(input.course ?? '');
+    const item = String(input.item ?? '');
+    if (task.connection_mode === 'demo') {
+      const exam = ExamDetails.safeParse(upstream['academic.extract_exam_details']);
+      if (!exam.success) return { kind: 'needs_input', code: 'course_date_invalid', reason: 'The fixture returned no exam details.', fields: ['date'] };
+      const e = exam.data;
+      const ev = e.evidence[0];
+      const validated: ValidatedDate = {
+        details: e,
+        date: e.start.slice(0, 10),
+        start: e.start.slice(11, 16),
+        end: e.end ? e.end.slice(11, 16) : null,
+        timeZone: e.timeZone,
+        timeZoneFromPreference: false,
+        location: e.location ?? null,
+        locationDropped: false,
+        source: ev?.sourceUrl ?? ev?.sourceId ?? 'fixture',
+        quote: ev?.excerpt ?? '',
+        authorRole: ev?.authority ?? 'unknown',
+        checkedAt: ev?.observedAt ?? this.nowIso(),
+      };
+      return { kind: 'completed', receipts: [], output: { validated, allDay: false } };
+    }
+    const sera = z.object({ result: z.string() }).safeParse(upstream['muse.await_result']);
+    if (!sera.success) return { kind: 'failed', code: 'missing_result', retryable: false, message: "Sera's result was not recorded." };
+    const raw = sera.data.result.slice(0, 1500);
+    const parsed = parseAnswerLine(sera.data.result, {
+      course,
+      item,
+      taskStartedAt: task.created_at,
+      now: this.opts.clock.now(),
+      defaultTimeZone: this.repo.getPreferences().timeZone,
+    });
+    if (!parsed.ok) {
+      return {
+        kind: 'needs_input',
+        code: 'course_date_invalid',
+        fields: ['date'],
+        data: { raw },
+        reason: `Sera's answer didn't pass Somi's checks, so nothing will be added. ${parsed.problems.join(' ')} Her raw answer is below, as untrusted text. Somi won't guess.`,
+      };
+    }
+    const v = parsed.value;
+    if (v.start === null && input.allDay !== true) {
+      return {
+        kind: 'needs_input',
+        code: 'start_unknown',
+        fields: ['start'],
+        data: { raw },
+        reason: `Sera found ${course} ${item} on ${v.date}, but the source gives no start time. Add it as an all-day event, or cancel?`,
+      };
+    }
+    return { kind: 'completed', receipts: [], output: { validated: v, allDay: v.start === null } };
+  }
+
+  private validatedFrom(upstream: Record<string, unknown>): { v: ValidatedDate; allDay: boolean } | null {
+    const out = upstream['calendar_flow.validate'] as { validated?: ValidatedDate; allDay?: boolean } | undefined;
+    return out?.validated ? { v: out.validated, allDay: out.allDay === true } : null;
+  }
+
+  private calendarCheckDuplicate(task: TaskRow, input: Record<string, unknown>, upstream: Record<string, unknown>): AgentResult {
+    const got = this.validatedFrom(upstream);
+    if (!got) return { kind: 'failed', code: 'missing_result', retryable: false, message: 'No validated date to check.' };
+    const course = String(input.course ?? '');
+    const item = String(input.item ?? '');
+    const mode = task.connection_mode === 'demo' ? 'demo' : 'live';
+    const existing = this.repo.getCalendarWorkflow(mode, workflowKey(course), workflowKey(item));
+    if (!existing || existing.last_task_id === task.id) return { kind: 'completed', receipts: [], output: { mode: 'create', originalTaskId: null, asked: false } };
+    if (input.decision === 'add_another') return { kind: 'completed', receipts: [], output: { mode: 'create', originalTaskId: null, asked: true } };
+    if (input.decision === 'update') return { kind: 'completed', receipts: [], output: { mode: 'update', originalTaskId: existing.event_task_id, asked: true } };
+    const when = (date: string, start: string | null) => `${date} ${start ?? '(all day)'}`;
+    const same = existing.date === got.v.date && (existing.start ?? null) === (got.allDay ? null : got.v.start);
+    if (same) {
+      return {
+        kind: 'needs_input',
+        code: 'duplicate',
+        fields: ['duplicate'],
+        data: { existingLink: existing.event_link ?? '' },
+        reason: `${course} ${item} is already on your calendar for ${when(existing.date, existing.start)}${existing.event_link ? `: ${existing.event_link}` : ''}. Add another event anyway?`,
+      };
+    }
+    return {
+      kind: 'needs_input',
+      code: 'date_changed',
+      fields: ['duplicate'],
+      data: { existingLink: existing.event_link ?? '' },
+      reason: `Somi added ${course} ${item} for ${when(existing.date, existing.start)}, but Sera now reports ${when(got.v.date, got.allDay ? null : got.v.start)}. Have Seori update that event (no new one is created)?`,
+    };
+  }
+
+  private calendarApprove(task: TaskRow, input: Record<string, unknown>, upstream: Record<string, unknown>): AgentResult {
+    const got = this.validatedFrom(upstream);
+    const dup = z.object({ mode: z.enum(['create', 'update']), originalTaskId: z.string().nullable(), asked: z.boolean() }).safeParse(upstream['calendar_flow.check_duplicate']);
+    if (!got || !dup.success) return { kind: 'failed', code: 'missing_result', retryable: false, message: 'Validation results are missing.' };
+    const { v, allDay } = got;
+    const prefs = this.repo.getPreferences();
+    const demo = task.connection_mode === 'demo';
+    const named = typeof input.calendar === 'string' ? input.calendar : null;
+    const calendar = named ?? prefs.calendarName ?? (demo ? 'Demo calendar (simulated)' : 'your primary calendar');
+    const title = `${String(input.course ?? '')} ${String(input.item ?? '')}`.trim();
+    const start = allDay ? null : v.start;
+
+    let museScope: MuseScope | null = null;
+    let resource = 'demo-calendar';
+    if (!demo) {
+      const s = prefs.muse;
+      if (!museSettingsComplete(s)) return { kind: 'needs_input', code: 'config_changed', fields: ['muse'], reason: "Seori (Muse) isn't set up, so the event can't be added. Set up Settings → Muse bridge, then start again." };
+      // Stable across retries and restarts: derived from this task, never random.
+      const museTaskId = newMuseTaskId(new Date(task.created_at), () => createHash('sha256').update(`${task.id}:seori`).digest().subarray(0, 8));
+      const instruction = seoriInstruction({
+        museTaskId, mode: dup.data.mode, originalTaskId: dup.data.originalTaskId, calendar, title, date: v.date, start, timeZone: v.timeZone,
+        location: v.location, source: v.source, quote: v.quote, endKnown: v.end !== null, end: v.end,
+      });
+      museScope = {
+        agent: 'muse', museTaskId, kind: 'general', instruction, spreadsheetId: s.spreadsheetId, sheetName: s.sheetName,
+        museEmail: s.museEmail, senderEmail: s.senderEmail, pollIntervalSec: s.pollIntervalSec, expiryHours: s.expiryHours,
+      };
+      resource = `calendar:${museTaskId}`;
+    }
+    const preview = {
+      title, date: v.date, start: start ?? 'all day', end: start && v.end ? v.end : start ? 'not announced' : '—', timeZone: v.timeZone, calendar,
+      location: v.location ?? '', source: v.source, authorRole: v.authorRole, quote: v.quote, mode: dup.data.mode,
+    };
+    const output = { museScope, resource, ...preview };
+    const writeCap = demo ? 'calendar.create_event' : 'muse.create_row';
+    if (checkGrant(this.opts.db, task.id, writeCap, this.opts.clock.now(), resource).ok) return { kind: 'completed', receipts: [], output };
+
+    // AUTO + NOTIFY only when every fact is settled and the calendar is the one the user saved (D-042, D-046).
+    const auto =
+      calendarMatches(prefs.calendarName, named) &&
+      (v.authorRole === 'instructor' || v.authorRole === 'ta') &&
+      start !== null &&
+      dup.data.mode === 'create' &&
+      !dup.data.asked &&
+      prefs.askBefore !== 'every_agent_task';
+    if (auto) {
+      const now = this.nowIso();
+      this.repo.insertGrant({ id: this.opts.ids('grant'), taskId: task.id, source: 'policy:auto_notify', toolScope: demo ? ['calendar.create_event'] : ['muse.create_row', 'muse.send_email'], resourceScope: resource, now });
+      this.repo.logActivity({ taskId: task.id, kind: 'policy', detail: 'Adds the event without asking (policy:auto_notify): saved calendar, instructor/TA source, known start.', now });
+      return { kind: 'completed', receipts: [], output };
+    }
+    const data: Record<string, string> = { ...Object.fromEntries(Object.entries(preview).map(([k, val]) => [k, String(val)])), resource, demo: String(demo) };
+    return {
+      kind: 'needs_input',
+      code: 'calendar_approval',
+      fields: ['approval'],
+      data,
+      reason: `Approve to have ${demo ? 'the simulated calendar' : 'Seori'} ${dup.data.mode === 'update' ? 'update' : 'add'} "${title}" on ${v.date}${start ? ` at ${start}` : ' (all day)'} (${v.timeZone}) in "${calendar}". Source: ${v.source} (${v.authorRole}).`,
+    };
+  }
+
+  private calendarVerify(task: TaskRow, input: Record<string, unknown>, upstream: Record<string, unknown>): AgentResult {
+    const got = this.validatedFrom(upstream);
+    const approved = upstream['calendar_flow.approve'] as { museScope?: MuseScope | null; calendar?: string } | undefined;
+    const dup = upstream['calendar_flow.check_duplicate'] as { mode?: 'create' | 'update'; originalTaskId?: string | null } | undefined;
+    if (!got || !approved) return { kind: 'failed', code: 'missing_result', retryable: false, message: 'Earlier workflow results are missing.' };
+    const demo = task.connection_mode === 'demo';
+    let eventLink: string | null;
+    if (demo) {
+      const made = z.object({ externalId: z.string() }).safeParse(upstream['calendar.create_event']);
+      eventLink = made.success ? `demo-event:${made.data.externalId}` : null;
+    } else {
+      const seori = z.object({ result: z.string() }).safeParse(upstream['muse.await_result']);
+      const result = seori.success ? seori.data.result : '';
+      eventLink = findEventLink(result);
+      if (!eventLink && input.userConfirmed !== true) {
+        // Never re-dispatched: the user checks their calendar.
+        return {
+          kind: 'needs_input',
+          code: 'check_calendar',
+          fields: ['event_link'],
+          data: { raw: result.slice(0, 1500) },
+          reason: "Seori finished, but her result has no Google Calendar event link, so Somi can't verify the event. Check your calendar. Somi won't ask Seori again on its own.",
+        };
+      }
+    }
+    const course = String(input.course ?? '');
+    const item = String(input.item ?? '');
+    const start = got.allDay ? null : got.v.start;
+    const eventTaskId = dup?.mode === 'update' && dup.originalTaskId ? dup.originalTaskId : (approved.museScope?.museTaskId ?? task.id);
+    this.repo.upsertCalendarWorkflow({
+      mode: demo ? 'demo' : 'live', course_key: workflowKey(course), item_key: workflowKey(item), course, item, event_task_id: eventTaskId,
+      event_link: eventLink, date: got.v.date, start, time_zone: got.v.timeZone, calendar: approved.calendar ?? null, last_task_id: task.id, updated_at: this.nowIso(),
+    });
+    return {
+      kind: 'completed',
+      receipts: [],
+      output: {
+        course, item, title: `${course} ${item}`, date: got.v.date, start, startIso: got.v.details.start, endIso: got.v.details.end ?? null, allDay: got.allDay,
+        timeZone: got.v.timeZone, calendar: approved.calendar ?? null, eventLink, userConfirmed: !eventLink, source: got.v.source,
+        authorRole: got.v.authorRole, mode: dup?.mode ?? 'create', demo, endAnnounced: got.v.end !== null,
+      },
+    };
   }
 
   /** Manual doorbell: Somi shows the wake message; the user sends it and says so. Never repeated automatically. */
@@ -782,7 +1021,7 @@ export class TaskEngine {
   }
 
   private assembleOutput(task: TaskRow, last: Extract<AgentResult, { kind: 'completed' }>): unknown {
-    if (['muse_task', 'muse_connection_test', 'instinct_task', 'instinct_connection_test'].includes(task.kind)) return last.output;
+    if (['muse_task', 'muse_connection_test', 'instinct_task', 'instinct_connection_test', COURSE_CALENDAR_KIND].includes(task.kind)) return last.output;
     if (task.kind === 'demo_exam') {
       const up = this.upstreamOutputs(task.id, Number.MAX_SAFE_INTEGER);
       return {
@@ -795,6 +1034,25 @@ export class TaskEngine {
   }
 
   private completionMessage(task: TaskRow, output: unknown): string {
+    if (task.kind === COURSE_CALENDAR_KIND) {
+      const o = z
+        .object({
+          title: z.string(), date: z.string(), startIso: z.string(), endIso: z.string().nullable(), allDay: z.boolean(), timeZone: z.string(), calendar: z.string().nullable(),
+          eventLink: z.string().nullable(), userConfirmed: z.boolean(), source: z.string(), authorRole: z.string(), mode: z.string(), demo: z.boolean(), endAnnounced: z.boolean(),
+        })
+        .safeParse(output);
+      if (o.success) {
+        const e = o.data;
+        const when = e.allDay ? `${e.date} (all day, ${e.timeZone})` : formatRange(e.startIso, e.endIso ?? undefined, e.timeZone);
+        const verb = e.mode === 'update' ? 'Updated' : 'Added';
+        const link = e.eventLink ? (e.demo ? `DEMO RECEIPT ${e.eventLink} — simulated; no real calendar was changed.` : `Event: ${e.eventLink}`) : 'You confirmed it is on your calendar (Seori gave no link).';
+        return [
+          `${e.demo ? 'DEMO — ' : ''}${verb} "${e.title}" on ${e.calendar ? `"${e.calendar}"` : 'your calendar'}: ${when}.${!e.allDay && !e.endAnnounced ? ' End time not announced.' : ''}`,
+          `Source: ${e.source} (${e.authorRole}).`,
+          link,
+        ].join('\n');
+      }
+    }
     const muse = z
       .object({
         agent: z.enum(['muse', 'instinct']).default('muse'),
@@ -865,7 +1123,18 @@ export function choicesFor(code: string, capability: string, data?: Record<strin
       }
       return [{ id: 'retry', label: 'Retry (Somi checks for an existing result first)' }, CANCEL];
     case 'config_changed':
+    case 'course_date_invalid':
       return [CANCEL];
+    case 'start_unknown':
+      return [{ id: 'all_day', label: 'Add it as an all-day event' }, CANCEL];
+    case 'duplicate':
+      return [{ id: 'add_another', label: 'Add another event anyway' }, CANCEL];
+    case 'date_changed':
+      return [{ id: 'update', label: 'Update the existing event' }, CANCEL];
+    case 'calendar_approval':
+      return [{ id: 'approve', label: data?.mode === 'update' ? 'Approve and update the event' : 'Approve and add to calendar' }, CANCEL];
+    case 'check_calendar':
+      return [{ id: 'confirm_added', label: 'I see it in my calendar' }, CANCEL];
     default:
       return [{ id: 'recheck', label: 'Check again' }, CANCEL];
   }

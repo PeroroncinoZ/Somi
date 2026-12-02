@@ -8,16 +8,19 @@ export type GrantCheck = { ok: true; grantIds: string[] } | { ok: false; reason:
  * capability and whose task scope matches. Grants are created by the runtime
  * from user requests, never by model output or retrieved content.
  */
-export function checkGrant(db: Db, taskId: string, capability: string, now: Date): GrantCheck {
+export function checkGrant(db: Db, taskId: string, capability: string, now: Date, resourceScope?: string): GrantCheck {
   const rows = db
     .prepare(
-      `SELECT id, tool_scope, valid_until FROM grants
+      `SELECT id, tool_scope, resource_scope, valid_until FROM grants
        WHERE (task_id = ? OR task_id IS NULL) AND revoked_at IS NULL`,
     )
-    .all(taskId) as { id: string; tool_scope: string; valid_until: string | null }[];
+    .all(taskId) as { id: string; tool_scope: string; resource_scope: string; valid_until: string | null }[];
   const nowIso = now.toISOString();
   const matching = rows.filter((g) => {
     if (g.valid_until && g.valid_until <= nowIso) return false;
+    // A step that names its resource needs a grant for exactly that resource, so one step's grant
+    // can't authorize another step's write in the same task (D-046: Sera's read-only lookup vs Seori's event).
+    if (resourceScope !== undefined && g.resource_scope !== resourceScope) return false;
     const scopes = JSON.parse(g.tool_scope) as string[];
     return scopes.includes(capability);
   });

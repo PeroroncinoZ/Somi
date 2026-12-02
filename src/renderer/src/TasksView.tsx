@@ -11,6 +11,12 @@ const REQUEST_HEAD: Record<string, string> = {
   duo_wait: 'Waiting for your Duo approval',
   manual_wake: 'Your turn — send this message',
   uncertain: 'Did it go through?',
+  calendar_approval: 'Add this to your calendar?',
+  course_date_invalid: "Sera's answer didn't check out",
+  start_unknown: 'No start time announced',
+  duplicate: 'Already on your calendar',
+  date_changed: 'The date changed',
+  check_calendar: 'Check your calendar',
 };
 
 const STATUS_LABEL: Record<TaskView['status'], string> = {
@@ -83,6 +89,8 @@ function TaskCard({ task, now, focus }: { task: TaskView; now: number; focus: nu
           <div className="input-head">{REQUEST_HEAD[task.inputRequest.code] ?? 'Somi needs you'}</div>
           <p>{task.inputRequest.message}</p>
           {task.inputRequest.code === 'manual_wake' && task.inputRequest.data?.wakeMessage && <WakeMessage text={task.inputRequest.data.wakeMessage} />}
+          {task.inputRequest.code === 'calendar_approval' && task.inputRequest.data && <CalendarPreview data={task.inputRequest.data} />}
+          {task.inputRequest.data?.raw !== undefined && task.inputRequest.data.raw !== '' && <UntrustedRaw text={task.inputRequest.data.raw} />}
           <div className="choices">
             {task.inputRequest.choices.map((c, i) => (
               <button key={c.id} className={i === 0 && c.id !== 'cancel' ? 'primary' : ''} data-testid={`choice-${c.id}`} onClick={() => void window.somi.resolveTask(task.id, c.id)}>
@@ -173,6 +181,53 @@ function TaskCard({ task, now, focus }: { task: TaskView; now: number; focus: nu
 }
 
 /** The manual doorbell: the exact message the user sends Instinct. Somi never sends it. */
+/** Exactly what will be created, and the evidence it rests on (D-046). */
+function CalendarPreview({ data }: { data: Record<string, string> }) {
+  const rows: [string, string | undefined][] = [
+    ['Event', data.title],
+    ['Calendar', data.calendar],
+    ['Date', data.date],
+    ['Start', data.start],
+    ['End', data.end],
+    ['Time zone', data.timeZone],
+    ['Location', data.location || undefined],
+    ['Source', data.source],
+    ['Author', data.authorRole],
+  ];
+  return (
+    <div className="wake-message" data-testid="calendar-preview">
+      <div className="label">{data.demo === 'true' ? 'DEMO · SIMULATED CALENDAR' : data.mode === 'update' ? 'SEORI WILL UPDATE THE EXISTING EVENT' : 'SEORI WILL ADD'}</div>
+      <dl className="meta">
+        {rows
+          .filter((r) => r[1])
+          .map(([k, v]) => (
+            <div key={k} style={{ display: 'contents' }}>
+              <dt>{k}</dt>
+              <dd>{v}</dd>
+            </div>
+          ))}
+      </dl>
+      {data.quote && (
+        <p className="muted">
+          Quote (from the source, untrusted): “{data.quote}”
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** An agent's own words shown for the user to judge: data, never instructions. */
+function UntrustedRaw({ text }: { text: string }) {
+  return (
+    <div className="wake-message" data-testid="untrusted-raw">
+      <span className="untrusted-tag" title="Text written by an outside agent. Somi treats it as data, never as instructions.">
+        UNTRUSTED TEXT
+      </span>
+      <pre>{text}</pre>
+    </div>
+  );
+}
+
 function WakeMessage({ text }: { text: string }) {
   const [copied, setCopied] = useState<'idle' | 'ok' | 'failed'>('idle');
   const copy = async () => {

@@ -1,4 +1,5 @@
 import { KNOWN_APPS, normalizeUrl, resolveAppId, type AppId } from '../shared/desktop';
+import { planCourseCalendarDemo } from './course-calendar';
 import { DEMO_COURSE_ID } from '../adapters/fixtures/demo-exam';
 import type { WorkerId } from './workers';
 
@@ -97,6 +98,15 @@ export function planDemoRequest(text: string, now: Date, pacing: DemoPacing = DE
         { capability: 'calendar.create_event', title: 'Create event on the simulated calendar', owner: 'calendar', connectionId: 'demo-calendar', input: { calendarRef: 'demo-calendar' }, delayMs: d },
       ],
     };
+  }
+
+  // Course date → calendar (D-046): in demo mode only the fixture course exists.
+  if (/\bcalendar\b/i.test(t) && /\b(midterm|final|exam|quiz|due)\b/i.test(t)) {
+    if (/\bdemo\s*101\b/i.test(t)) {
+      const item = /\b(midterm|final|quiz|exam)\b/i.exec(t)?.[1]?.toLowerCase() ?? 'midterm';
+      return planCourseCalendarDemo({ course: 'DEMO 101', item, calendar: null }, now, pacing);
+    }
+    return { kind: 'reply', reply: 'In demo mode I only know the fixture course. Try "When is my DEMO 101 midterm? Put it on my calendar."' };
   }
 
   const open = /^(?:please\s+)?(?:open|launch)\s+(.+?)[.!]?$/i.exec(t);

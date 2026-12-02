@@ -115,6 +115,8 @@ Acceptance:
 
 ## M3 — Google Calendar integration
 
+> **Replaced (2026-12-02, D-026, D-046):** calendar events go through Seori (Muse) in the milestone "Course date → calendar" below. A direct Calendar API is not planned; the items here stay as background only.
+
 Deliver:
 
 - Desktop OAuth, secure credential persistence, disconnect/revoke flow, calendar selection.
@@ -131,6 +133,8 @@ Acceptance:
 
 ## M4 — Academic integration feasibility and first adapter
 
+> **Mostly superseded (2026-12-02, D-046):** Ed, Canvas and Gradescope are read through Sera (Instinct), signed in as the user ([Verified-user]), with read-only lookups. No direct Ed adapter is planned. Posting stays an ASK action through Instinct.
+
 Deliver:
 
 - Verify Ed authentication, course selection, source retrieval, posting, reply access, authority metadata, and supported polling limits.
@@ -146,6 +150,8 @@ Acceptance:
 - If safe supported posting is unavailable, the manual bridge can complete its declared narrower flow; full automatic Ed support stays blocked.
 
 ## M5 — Durable Ed-to-calendar workflow
+
+> **Covered for course dates (2026-12-02, D-046):** the milestone "Course date → calendar" delivers the lookup → validate → event chain with persisted steps, a workflow-to-event mapping, cancel and restart behavior, and DST-safe times. Posting a question on Ed and watching for a reply is not built; it would be a separate, later request.
 
 Deliver:
 
@@ -166,6 +172,20 @@ Acceptance:
 8. Jump the clock across sleep/DST; process overdue work once and preserve intended event time.
 
 Fixture acceptance can complete the engine milestone. The fully automatic live scenario remains blocked until both M3 and the necessary M4 operations have passed live checks.
+
+## Course date → calendar (Sera finds it, Seori adds it) — built 2026-12-02
+
+Replaces M3 per D-026, and covers the Ed/Canvas/Gradescope part of M4/M5 through Instinct. Scope: Muse and Instinct only.
+
+Deliver (as built, D-046):
+- One code-defined workflow capability, `course_date_to_calendar` (`course`, `item`, optional `calendar`), and planner routing to it.
+- Sera's read-only lookup with a fixed answer line, parsed into `ExamDetails`/`Evidence`. Every validation problem waits for the user, with the raw answer shown as untrusted text.
+- Seori's event built by code from validated fields only, with the D-026/T4 guards. A Google Calendar event link is required.
+- Tiers: AUTO + NOTIFY for the saved calendar + an instructor/TA source + a known start; otherwise ASK with a preview. Grants are resource-scoped.
+- Duplicate and date-change handling through a persisted `(course, item) → event` mapping and an update path.
+- Restart and cancel between steps; a demo-mode version on fixtures.
+
+Acceptance: the fixture and fake tests in `tests/unit/course-date.test.ts` and `tests/integration/course-calendar.test.ts`; typecheck, lint, test, build and test:e2e pass; a live run with a separate test calendar by the user (docs/CALENDAR_SETUP.md).
 
 ## M6 — Voice and companion polish
 

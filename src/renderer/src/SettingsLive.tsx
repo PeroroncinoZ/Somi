@@ -12,6 +12,7 @@ export function LiveSettings({ state }: { state: AppState }) {
       <GoogleSection state={state} />
       <MuseSection state={state} />
       <InstinctSection state={state} />
+      <CalendarSection state={state} />
     </>
   );
 }
@@ -172,6 +173,37 @@ function GoogleSection({ state }: { state: AppState }) {
       {!live && <p className="muted">Connecting requires live mode.</p>}
       <p className="muted">Requested access: your email address, Google Sheets (to add and read task rows), and Gmail send-only (no reading mail). Calendar is not requested.</p>
       {g.error && <div className="alert warn">{g.error}</div>}
+      {msg && <div className="alert warn">{msg}</div>}
+    </section>
+  );
+}
+
+/** The calendar Seori adds course dates to (D-046). Unset → every calendar write asks first. */
+function CalendarSection({ state }: { state: AppState }) {
+  const saved = state.snapshot?.preferences.calendarName ?? '';
+  const [name, setName] = useState(saved);
+  const [msg, setMsg] = useState<string | null>(null);
+  async function save() {
+    const value = name.trim();
+    const res = await window.somi.updatePreferences({ calendarName: value ? value : null });
+    setMsg(res.ok ? (value ? `Saved. Course dates from an instructor or TA go to "${value}" without asking; anything else asks first.` : 'Cleared. Every calendar event will ask first.') : res.error);
+  }
+  return (
+    <section>
+      <h2>Calendar for Seori's events</h2>
+      <p className="muted">
+        When you ask for a course date on your calendar, Sera looks it up, Somi checks it, and Seori adds it to this Google Calendar (by its name). With a calendar saved here,
+        an event from an instructor or TA post with a known start time is added without asking, and you get a callout with the link. Everything else shows a preview first.
+      </p>
+      <div className="field">
+        <label htmlFor="calendar-name">Calendar name (exactly as it appears in Google Calendar)</label>
+        <div className="row">
+          <input id="calendar-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Somi Test" data-testid="calendar-name" />
+          <button onClick={() => void save()} data-testid="calendar-save">
+            Save
+          </button>
+        </div>
+      </div>
       {msg && <div className="alert warn">{msg}</div>}
     </section>
   );

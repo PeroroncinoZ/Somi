@@ -40,6 +40,8 @@ Status: **verified-live (automatic doorbell)** for a harmless connection test. N
 
 Remaining blocker and next useful action: the user runs the automatic-doorbell live test. Real Instinct tasks ("Ask Sera to …") are usable with approval; keep them read-only until a posting flow with exact-text preview exists. Results are untrusted and may be stale; spot-check time-sensitive answers. Automatic doorbell (iMessage from the Mac via Messages scripting) remains unbuilt and needs separate authorization.
 
+**Course-date lookups (course date → calendar, D-046):** implemented; live test pending. Sera gets a read-only row asking for exactly one answer line (SOMI_DESIGN.md §9). Somi parses it in code; anything malformed, stale (CHECKED_AT before the task), past or conflicting waits for the user. Unverified: whether Instinct follows the one-line format reliably on real Ed, Canvas and Gradescope pages. Test performed: automated only (fakes). Live: pending (docs/CALENDAR_SETUP.md).
+
 ## Muse
 Product / account type: Muse (https://muse.ai/), the user's existing account, with the user's personal email address verified with Muse.
 Required capability: dispatch a task, observe its status, retrieve a structured result.
@@ -69,7 +71,13 @@ Test performed and observed result:
 - Automated: fixture tests only (`tests/integration/muse-bridge.test.ts`, fake Google, no network).
 - Live: **passed 2026-12-02** (user ran docs/MUSE_BRIDGE_SETUP.md; the agent read the local task record, which holds no credentials). Task `SOMI-20261202-T45Y5RR0` (`muse_connection_test`): approved 01:44:15Z → row 7 appended and read back 01:44:16Z (one `muse.create_row` effect, confirmed, no reconciliation) → one email sent 01:44:17Z (one `muse.send_email` effect, confirmed, Gmail message ID recorded) → Muse set completed with result `SOMI-ACK-048458A5` (the expected one-time code), completed_at 2026-12-02T01:45:26Z → Somi verified it on the second check, 01:45:49Z. Two earlier connection tests (2026-12-02 00:50Z) were cancelled at the approval card and wrote or sent nothing.
 Status: **verified-live (Route B)**. What this proves: email from the user's verified address → Muse → sheet → Somi works for a harmless task. It does not prove Muse's behavior on real tasks or calendar actions.
-Remaining blocker and next useful action: none for the bridge itself. Calendar actions through Muse are deliberately deferred to a later, separately authorized test.
+Remaining blocker and next useful action: none for the bridge itself.
+
+**Calendar events through Seori (course date → calendar, D-046):** implemented; live test pending.
+- Interface: the same row plus email, with a code-built instruction. Seori must search the calendar for the task ID first, create (or update) exactly one event without guests, and put the Google Calendar event link in result.
+- Proof: a link matching `https://www.google.com/calendar/event?eid=…` or `https://calendar.google.com/calendar/…/event?eid=…`. Without it, the task waits for the user. Somi can't read the calendar itself (no Calendar scope).
+- Unverified: whether Muse reliably searches by task ID and returns the event link, and how it handles "leave the calendar's default end" when no end time is announced.
+- Test performed: automated only (fakes). Live: pending; the user runs docs/CALENDAR_SETUP.md with a separate "Somi Test" calendar.
 
 ### Google (for the Muse bridge)
 Official documentation (verified 2026-11-28):

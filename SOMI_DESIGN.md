@@ -59,9 +59,9 @@ An assistant being able to use Google Calendar does not establish that Somi can 
 | --- | --- | --- |
 | Instinct | No verified inbound API or email intake. **Sheet route verified by the user** (2026-12-01): when messaged by iMessage, Instinct opened the task sheet and completed a row. It signs in to Ed/Canvas/Gradescope as the user (UW NetID + Duo) | Use only the Instinct sheet bridge (§4b): Somi writes the row and wakes Instinct either manually (the user sends the wake message) or, if enabled, with one iMessage sent through the Messages app on this Mac. No Instinct API, no email to Instinct, never reads Messages |
 | Muse | No verified inbound API. **Email + Google Sheet route verified by the user** (2026-11-28): Muse acts on email from the user's verified address, updates a sheet row, replies by email | Use only the email/Sheets bridge (§4a). Do not infer an API from connectors; no Muse API key, no browser automation |
-| Google Calendar | Official API documents event creation | Implement OAuth and scoped event operations; test with a user-selected test calendar |
-| Ed | Posting and reply-access route not verified for this account | Run feasibility work before enabling live posts or watchers |
-| Canvas / Gradescope | Future integration targets | No claimed support or simulated success in live mode |
+| Google Calendar | Reached through Seori (Muse), per the user's decision D-026; Somi has no Calendar API scope | Course dates go through the §9 workflow: Somi validates, Seori creates or updates the event, and a Google Calendar event link in Seori's result is the proof. Live checks use a separate test calendar. |
+| Ed | No Somi adapter; Sera (Instinct) reads it signed in as the user ([Verified-user]) | Reading goes through Sera's read-only lookups (§9). Posting stays an ASK action through Instinct; no direct Ed adapter |
+| Canvas / Gradescope | Read through Sera (Instinct), signed in as the user | Same as Ed: read-only lookups through the Instinct bridge; any write is ASK |
 
 Every adapter declares `demo`, `live`, `unconfigured`, or `unsupported`, plus a reason. Display that status in Connections. A demo adapter must never be presented as a live connection.
 
@@ -263,24 +263,39 @@ interface CapabilityAdapter {
 
 Pending third-party jobs may additionally implement `getStatus`, `getResult`, and `cancel` through a specialized external-agent adapter. Their polling cadence and cancellation support must be explicit.
 
-## 9. First workflow: Ed reply to Calendar
+## 9. First workflow: course date → calendar (Sera finds it, Seori adds it)
 
-User request: “Ask on Ed when the CSE 311 midterm is, and add it to my Google Calendar when an instructor replies.” This is an illustrative request, not an instruction to send a real post during development.
+User request: "When is my CSE 311 midterm? Put it on my calendar" (or a quiz, a final, a Gradescope due date). It replaces the original "post on Ed, wait for a reply" flow. Sera reads the course sites as the user, and the calendar goes through Seori (D-026). Built in the milestone "Course date → calendar" (D-046).
 
-1. Resolve the course, connected account, selected calendar, timezone, and authorization scope.
-2. Check accessible course sources for an existing authoritative answer. If found, use that evidence and avoid an unnecessary post.
-3. Otherwise draft the question. Publish only through a verified live adapter and under a grant covering this specific post. If the user has not authorized publication, show the exact draft for approval.
-4. Persist the confirmed thread ID and URL, reply cursor, workflow deadline, and next check time before marking the task waiting_external.
-5. Run a supported notification mechanism or scheduled polling. Use provider constraints; a proposed polling default is five minutes with jitter, not more frequent than the provider allows. No model calls when nothing changed.
-6. Deduplicate replies by stable source IDs/revision. Determine whether the answer applies to the requested exam. Prefer instructor/TA identity from trusted metadata. Do not infer authority from writing style.
-7. Extract ExamDetails and evidence. Resolve relative dates using source timestamp, course context, and the course timezone. Missing end time, conflicting dates, or an unverified answer moves to waiting_user when other available authoritative sources cannot resolve it.
-8. Produce a calendar action preview: title, calendar, account, start/end, timezone, location, source. Reuse existing authorization where applicable.
-9. Check the operation journal and workflow-to-event mapping, then create or update the appropriate calendar event. Retain the event ID and link.
-10. Verify the result using the provider response and a read-back where needed. Only then mark succeeded and notify once.
+The planner picks one workflow capability, `instinct.course_date_to_calendar`, with `course=…; item=…` and an optional `calendar=…`. Code owns the chain as one task with fixed steps:
 
-A task-scoped permission can authorize both the post now and the later event creation without repeated approval when the resulting event matches the authorized scope. A material change, ambiguous date, new recipient, or different calendar requires resolution.
+1. **Sera's lookup (A).** The existing Instinct bridge writes a read-only row (with the read-only clause) and the doorbell wakes Instinct. The row asks for exactly one answer line:
+   `DATE=YYYY-MM-DD; START=HH:MM or unknown; END=HH:MM or unknown; TZ=<IANA zone> or unknown; LOCATION=<text> or unknown; SOURCE=<https URL>; AUTHOR_ROLE=instructor|ta|student|unknown; QUOTE=<one sentence>; CHECKED_AT=<ISO time>`
+   Starting the lookup follows the normal tier: AUTO, or ASK under "Every agent task".
+2. **Validate** (code, `src/shared/course-date.ts`). The line is parsed into `ExamDetails` and `Evidence`.
+   - **Becomes a question for the user** (`waiting_user`, with the raw answer shown as untrusted text; never guessed): no line or a malformed field, conflicting dates, a past date, `CHECKED_AT` before the task started or in the future, a non-https source, or a local time that doesn't exist (DST gap).
+   - `TZ=unknown` uses the saved time zone. `START=unknown` asks: an all-day event, or cancel. `END=unknown` sends no end time, and the description says "End time not announced" (D-027).
+   - A location that isn't a plain place name is left out.
+3. **Check for an existing event.** The mapping `(course, item) → event` is persisted (migration 0004).
+   - Same date: show the existing event and ask before adding another.
+   - New date: ask, then have Seori update the event whose description holds the original task ID.
+4. **Approve** (code decides the tier from validated facts).
+   - AUTO + NOTIFY needs all of: the calendar saved in Settings (or named and equal to it), `AUTHOR_ROLE` instructor or ta, a known start, no question answered along the way, and not "Every agent task".
+   - Otherwise a preview card shows exactly what will be created and the evidence.
+   - The grant names this event's own resource (`calendar:<task id>`), so the lookup's grant can never authorize the write.
+5. **Seori adds it (B).** The existing Muse bridge (row plus email) gets an instruction built by code from validated fields only.
+   - The event: title, date, start or all-day, time zone, a plain location, and the calendar.
+   - The description: "End time not announced" when it applies, the source link and quote marked as quoted data, and the task ID.
+   - Guards: do nothing unless the row is pending; search the calendar for the task ID first and never create a duplicate; put the event link in the result.
+6. **Verify.**
+   - Seori's result must contain a Google Calendar event link. If it doesn't, the task waits for the user ("check your calendar") and Seori is never asked again automatically.
+   - On success, the mapping is recorded and the chat message (and companion callout) gives the date, the source and its author role, and the link.
 
-After the first success, this prototype ends monitoring. Continued tracking of instructor corrections is a later opt-in feature. If an update is processed within an active workflow, update its linked event instead of creating a new one. Never silently watch completed threads forever.
+Restart resumes at the persisted step. Cancel between A and B means B never runs; a late Sera answer is never read. The never-resend rules hold for both rows and both wakes.
+
+**Demo mode:** "When is my DEMO 101 midterm? Put it on my calendar" runs the same validate, duplicate and approval steps on the fixture academic adapter, then writes to the simulated demo calendar (labeled DEMO, no network).
+
+**Limits:** Somi can't read the calendar itself (no Calendar scope), so an event exists only as far as Seori's link shows. Instinct and Muse may ignore instructions, because they hold the user's logins (D-042).
 
 ## 10. Persistence, recovery, and scheduling
 

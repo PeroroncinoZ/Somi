@@ -11,6 +11,8 @@
 import { DEFAULT_PACING, planDemoRequest, planOpenApp, planOpenUrl, type DemoPacing, type Plan } from './demo-planner';
 import { findCapability, tierFor, type Tier } from './capabilities';
 import { planInstinctTask, planMuseTask } from './muse-planner';
+import { COURSE_CALENDAR_KIND, planCourseCalendarLive } from './course-calendar';
+import { parseWorkflowInstruction } from '../shared/course-date';
 import { normalizeUrl, resolveAppId } from '../shared/desktop';
 import { MAX_INSTRUCTION_LENGTH, museSettingsComplete, sheetSettingsComplete } from '../shared/muse';
 import { PlannerOutput, redactForModel, type ModelBridge, type ModelErrorCode, type ModelResult, type ModelUsage, type PlannerStep } from '../shared/model';
@@ -139,6 +141,19 @@ export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ 
   }
 
   const settings = ctx.prefs.muse;
+  if (step.capability === 'course_date_to_calendar') {
+    const req = parseWorkflowInstruction(instruction);
+    if (!req) return { problem: 'I need the course and which exam or assignment (for example "CSE 311 midterm 1") before I can look it up.' };
+    if (!museSettingsComplete(settings)) return { problem: "Seori (Muse) isn't set up yet, so I can't add calendar events: Settings → Muse bridge." };
+    const doorbell = ctx.prefs.instinct;
+    if (doorbell.doorbell === 'imessage' && !doorbell.handle) return { problem: "Sera's iMessage handle isn't set (Settings → Instinct doorbell)." };
+    const ready = await ctx.bridgeReady();
+    if (!ready.ok) return { problem: `I can't reach Sera and Seori yet: ${ready.reason}` };
+    const plan = planCourseCalendarLive(req, settings as typeof settings & { spreadsheetId: string; sheetName: string }, doorbell, ctx.now, ctx.randomBytes);
+    const scopes = BRIDGE_SCOPES.instinct(doorbell.doorbell === 'imessage' && doorbell.handle !== null);
+    // The tier here covers Sera's read-only lookup only; the calendar write is decided after validation.
+    return tier === 'ask' ? { plan, tier } : { plan: { ...plan, grantScopes: scopes, grantSource: `policy:${tier}` }, tier };
+  }
   const readOnly = spec.readOnly === true;
   const intent =
     step.capability === 'connection_test'
@@ -173,6 +188,7 @@ export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ 
 /** What happens to a created task, as code knows it: running now, or waiting for approval. */
 export function statusLine(plan: TaskPlan, tier: Tier, readOnly: boolean): string {
   if (tier === 'ask') return `• ${plan.title}: waiting for your approval in Tasks.`;
+  if (plan.taskKind === COURSE_CALENDAR_KIND) return `• ${plan.title}: running now. Sera looks it up first (read-only); Somi checks the answer before anything is added.`;
   if (plan.taskKind === 'desktop') return `• ${plan.title}: running now (local action).`;
   return `• ${plan.title}: running now${readOnly ? ', read-only' : ''}, no approval needed.`;
 }

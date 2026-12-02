@@ -11,7 +11,8 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | Instinct automatic doorbell (iMessage from this Mac) (user-requested) | complete; **live test passed hands-off 2026-12-02** (after fixes D-032, D-033) |
 | Companion and UI pass (user-requested) | complete (manual Mac checks listed in its section are still pending) |
 | M2 — Live model planner and approval policy (user-scoped) | complete; **live test passed 2026-12-02** (wording bug found live, fixed in D-044) |
-| M3–M7 | pending |
+| Course date → calendar (Sera finds it, Seori adds it) (user-scoped; replaces M3, covers M4/M5 course-date parts) | complete for automated acceptance; **live test pending (user runs docs/CALENDAR_SETUP.md)** |
+| M6–M7 | pending (M3/M4/M5 reconciled in IMPLEMENTATION_PLAN.md) |
 
 ## M0 — Repository, contracts, and fixtures (complete)
 
@@ -328,3 +329,35 @@ Scope (user): Somi's own LLM, planning and routing to the existing Muse/Instinct
 2. The agent confirms it from the local records (tasks, grants, `model_usage`; no prompt text or key stored) and records it in INTEGRATIONS.md.
 3. Next milestone candidate: the calendar step through Muse (D-026), which would use the AUTO + NOTIFY tier with a saved calendar.
 
+## Step 0 (2026-12-02): routing change committed
+`a9fdb48` holds only `src/agents/persona.ts`, `src/agents/capabilities.ts` and the D-045 entry. The other session's uncommitted D-040 lines, `DashFx.tsx` and `styles.css` were left untouched.
+
+## Course date → calendar (Sera finds it, Seori adds it) — 2026-12-02
+
+### What works
+- **"When is my CSE 311 midterm? Put it on my calendar"** plans one workflow task (`course_calendar`). Steps: Sera's read-only lookup (row, doorbell, poll) → validate → check for an existing event → approve → Seori's row, email and poll → verify the event link.
+- **Validation** (`parseAnswerLine`): the fixed answer line; every problem waits for the user with Sera's raw text shown as untrusted. TZ unknown → the saved zone; START unknown → all-day or cancel; END unknown → no end, plus "End time not announced"; DST-safe times.
+- **Seori's instruction** is built by code from validated fields only, with the guards (pending-only, search by task ID, no duplicate, event link in result). There's an update path for a changed date.
+- **Tiers:** AUTO + NOTIFY for the saved calendar + an instructor/TA source + a known start; otherwise a preview card (exact event and evidence). Grants are resource-scoped, so Sera's lookup grant can't authorize Seori's write.
+- **Duplicate handling:** the `(course, item) → event` mapping (migration 0004). The same date asks before adding another; a new date asks, then updates the original event.
+- **Restart** resumes at the persisted step. Cancel between A and B means B never runs. A missing event link → `waiting_user`, never re-dispatched.
+- **Settings** gets "Calendar for Seori's events". The Tasks view gets a calendar preview card and an untrusted raw-text block.
+- **Demo:** "When is my DEMO 101 midterm? Put it on my calendar" runs on fixtures with the demo calendar, labeled DEMO.
+- **Docs:** SOMI_DESIGN.md §9 rewritten and §4 rows; IMPLEMENTATION_PLAN.md (M3/M4/M5 reconciled, plus this milestone); DECISIONS D-046; INTEGRATIONS.md (Instinct and Muse calendar records); docs/CALENDAR_SETUP.md.
+
+### Checks actually executed (macOS 26.6, arm64)
+- `npm run typecheck`, `npm run lint`, `npm run build`: pass.
+- `npm test`: 247 tests pass (225 existing, all passing, plus 22 new):
+  - `tests/unit/course-date.test.ts` (13): a valid line; each field missing or malformed; injected instructions in QUOTE (kept in one quoted line) and LOCATION (dropped); a past date, stale and future CHECKED_AT, conflicting dates; TZ unknown → preference; START unknown; END unknown → no end; DST days (2027-03-13/14, 2027-11-07; a gap time rejected; a repeated time → the earlier instant); Seori's instruction (task ID, guards, no invented end, Sera's text only as quoted data); the update path; Sera's answer-line request; event-link recognition; workflow input parsing and `matchesSavedResource`.
+  - `tests/integration/course-calendar.test.ts` (9, real engine, fake Google, Messages and model): AUTO + NOTIFY end to end; Sera's grant can't authorize Seori's write; student author, no saved calendar, or a different calendar → preview; invalid answer → `waiting_user` with raw text; START unknown → all-day → preview; no event link → `waiting_user` with no re-dispatch; restart between A and B and while waiting on B; cancel between A and B; the same item twice → asks; a changed date → the update path; demo mode on fixtures.
+- Mutation check: removing the grant-resource filter (7 failures), ignoring the author role (1), and skipping the event-link check (1) were all caught, then restored.
+- `npm run test:e2e`: 5 GUI tests pass.
+
+### Not yet verified
+- **The live run:** not run, by instruction. The user follows docs/CALENDAR_SETUP.md with a separate "Somi Test" calendar and a real upcoming date.
+- Whether Instinct follows the one-line format and Muse returns an event link on real pages.
+- The calendar preview card and the Settings field are covered by typecheck and build, not by a GUI test.
+
+### Exact next action
+1. The user runs docs/CALENDAR_SETUP.md.
+2. The agent confirms it from the local records (task steps, grants, `calendar_workflows`) and updates INTEGRATIONS.md.

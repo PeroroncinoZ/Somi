@@ -15,5 +15,10 @@ export const WORKERS = {
     label: 'Instinct (external, via your message + sheet)',
     capabilities: ['muse.approve_dispatch', 'muse.create_row', 'bridge.manual_wake', 'bridge.send_imessage', 'muse.await_result'],
   },
+  /** Code-owned checks between agent steps (course date → calendar, D-046). No model, no network. */
+  somi: {
+    label: 'Somi (checks and approvals)',
+    capabilities: ['calendar_flow.validate', 'calendar_flow.check_duplicate', 'calendar_flow.approve', 'calendar_flow.verify_event'],
+  },
 } as const;
 export type WorkerId = keyof typeof WORKERS;
