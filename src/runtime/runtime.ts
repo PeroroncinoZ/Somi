@@ -6,6 +6,7 @@ import { MuseBridgeAdapter, type GoogleBridge } from '../adapters/muse-bridge';
 import { STATIC_CONNECTIONS, adapterConnection, instinctConnection, museConnection } from '../adapters/registry';
 import type { DemoPacing } from '../agents/demo-planner';
 import { GoogleStatusValue } from '../shared/muse';
+import type { MessagesBridge } from '../shared/messages';
 import { TaskEngine, type DesktopBridge } from './engine';
 import { systemClock, type Clock } from './clock';
 import { randomIds, type IdGenerator } from './ids';
@@ -18,6 +19,8 @@ export interface RuntimeOptions {
   desktop: DesktopBridge;
   /** Google operations executed by main (credential broker). */
   google?: GoogleBridge;
+  /** iMessage sends executed by main (automatic Instinct doorbell). */
+  messages?: MessagesBridge;
   /** Force demo mode regardless of the saved preference (npm run demo, tests). */
   forceDemo?: boolean;
   /** Explicit mode override (tests). */
@@ -37,6 +40,10 @@ export interface Runtime {
   calendar: DemoCalendarAdapter;
   close(): Promise<void>;
 }
+
+const NO_MESSAGES: MessagesBridge = {
+  send: async () => ({ ok: false, code: 'demo_mode', message: 'Demo mode never sends messages.' }),
+};
 
 /** Bridge used when main provides none: refuses everything without any network. */
 const NO_GOOGLE: GoogleBridge = {
@@ -70,7 +77,8 @@ export function createRuntime(opts: RuntimeOptions): Runtime {
 
   const academic = new FixtureAcademicAdapter(clock);
   const calendar = new DemoCalendarAdapter(sqliteDemoEventStore(db), clock);
-  const muse = new MuseBridgeAdapter(google, () => prefsRepo.getPreferences().muse, clock, opts.random);
+  const messages = mode === 'live' ? (opts.messages ?? NO_MESSAGES) : NO_MESSAGES;
+  const muse = new MuseBridgeAdapter(google, () => prefsRepo.getPreferences().muse, clock, opts.random, messages, () => prefsRepo.getPreferences().instinct);
   const engine = new TaskEngine({
     db,
     clock,
@@ -81,7 +89,7 @@ export function createRuntime(opts: RuntimeOptions): Runtime {
       adapterConnection(academic, 'Academic (demo fixtures)', 'Fictional fixture course; no network or account.'),
       adapterConnection(calendar, 'Calendar (simulated)', 'Simulated calendar; receipts are labeled DEMO and nothing real changes.'),
       museConnection(m, prefs.muse),
-      instinctConnection(m, prefs.muse),
+      instinctConnection(m, prefs.muse, prefs.instinct),
       ...STATIC_CONNECTIONS,
     ],
     museReadiness: async () => {

@@ -1,5 +1,6 @@
 import { connectionTestInstruction, newMuseTaskId, type MuseScope } from '../adapters/muse-bridge';
 import { MAX_INSTRUCTION_LENGTH, type BridgeAgent, type MuseSettings } from '../shared/muse';
+import type { InstinctSettings } from '../shared/messages';
 import type { Plan } from './demo-planner';
 
 export type MuseIntent = { kind: 'connection_test' } | { kind: 'general'; instruction: string } | { kind: 'invalid'; reason: string };
@@ -84,15 +85,17 @@ export function planMuseTask(
 
 /**
  * Plans an Instinct task: same sheet and columns as Muse, assigned_to =
- * "instinct", and a manual doorbell instead of email. Somi sends nothing to
- * Instinct; the user sends the wake message and says so.
+ * "instinct", no email. The doorbell is frozen into the scope: manual (the
+ * user sends the wake message and says so) or one iMessage from this Mac.
  */
 export function planInstinctTask(
   intent: Exclude<MuseIntent, { kind: 'invalid' }>,
   settings: MuseSettings & { spreadsheetId: string; sheetName: string },
   now: Date,
   randomBytes: (n: number) => Buffer,
+  doorbell: InstinctSettings = { doorbell: 'manual', handle: null },
 ): Plan {
+  const imessageTo = doorbell.doorbell === 'imessage' && doorbell.handle ? doorbell.handle : undefined;
   const museTaskId = newMuseTaskId(now, randomBytes);
   const nonce = intent.kind === 'connection_test' ? `SOMI-ACK-${randomBytes(4).toString('hex').toUpperCase()}` : undefined;
   const instruction = intent.kind === 'connection_test' ? connectionTestInstruction(nonce!, 'instinct') : intent.instruction;
@@ -104,32 +107,38 @@ export function planInstinctTask(
     nonce,
     spreadsheetId: settings.spreadsheetId,
     sheetName: settings.sheetName,
+    ...(imessageTo ? { imessageTo } : {}),
     pollIntervalSec: settings.pollIntervalSec,
     expiryHours: settings.expiryHours,
   };
   const firstCheckMs = Math.min(settings.pollIntervalSec, 30) * 1000;
+  const wakeStep = imessageTo
+    ? { capability: 'bridge.send_imessage', title: `Send Instinct the wake iMessage (${imessageTo})`, owner: 'instinct' as const, connectionId: 'instinct', input: { scope }, delayMs: 0 }
+    : { capability: 'bridge.manual_wake', title: 'You send Instinct the wake message', owner: 'instinct' as const, connectionId: 'local', input: { scope }, delayMs: 0 };
   return {
     kind: 'task',
     taskKind: intent.kind === 'connection_test' ? 'instinct_connection_test' : 'instinct_task',
     title:
       intent.kind === 'connection_test' ? `Instinct connection test (${museTaskId})` : `Sera: ${instruction.slice(0, 60)}${instruction.length > 60 ? '…' : ''}`,
-    reply:
-      `I've prepared Instinct task ${museTaskId}. Nothing has been written yet — review it in Tasks and approve to add the row ` +
-      `to "${settings.sheetName}". Then I'll show you a short message to send Instinct yourself; I don't message Instinct.`,
+    reply: imessageTo
+      ? `I've prepared Instinct task ${museTaskId}. Nothing has been written or sent yet — review it in Tasks and approve to add the row ` +
+        `to "${settings.sheetName}" and send ${imessageTo} one iMessage (task ID + row link) from your Messages account.`
+      : `I've prepared Instinct task ${museTaskId}. Nothing has been written yet — review it in Tasks and approve to add the row ` +
+        `to "${settings.sheetName}". Then I'll show you a short message to send Instinct yourself; I don't message Instinct.`,
     grantScopes: [],
     connectionMode: 'live',
     resourceScope: museResourceScope(scope),
     steps: [
       { capability: 'muse.approve_dispatch', title: 'Wait for your approval to dispatch', owner: 'instinct', connectionId: 'local', input: { scope }, delayMs: 0 },
       { capability: 'muse.create_row', title: `Add row ${museTaskId} to the task sheet`, owner: 'instinct', connectionId: 'instinct', input: { scope }, delayMs: 0 },
-      { capability: 'bridge.manual_wake', title: 'You send Instinct the wake message', owner: 'instinct', connectionId: 'local', input: { scope }, delayMs: 0 },
+      wakeStep,
       { capability: 'muse.await_result', title: 'Check the row for Instinct’s result', owner: 'instinct', connectionId: 'instinct', input: { scope }, delayMs: firstCheckMs },
     ],
   };
 }
 
 /** The resource an approval covers. Instinct approvals never cover email. */
-export function museResourceScope(scope: Pick<MuseScope, 'agent' | 'spreadsheetId' | 'sheetName' | 'museEmail' | 'senderEmail'>): string {
-  if (scope.agent === 'instinct') return `${scope.spreadsheetId}|${scope.sheetName}|instinct`;
+export function museResourceScope(scope: Pick<MuseScope, 'agent' | 'spreadsheetId' | 'sheetName' | 'museEmail' | 'senderEmail' | 'imessageTo'>): string {
+  if (scope.agent === 'instinct') return `${scope.spreadsheetId}|${scope.sheetName}|instinct${scope.imessageTo ? `|imessage:${scope.imessageTo}` : ''}`;
   return `${scope.spreadsheetId}|${scope.sheetName}|${(scope.museEmail ?? '').toLowerCase()}|${(scope.senderEmail ?? '').toLowerCase()}`;
 }

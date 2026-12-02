@@ -11,6 +11,7 @@ import { IPC_EVENT_OPEN_TAB, IPC_EVENT_STATE, UiTab } from '../shared/ipc';
 import type { AppState, DisplayMode, Preferences, RuntimeSnapshot, ShellState } from '../shared/schemas';
 import { loadConfig } from './config';
 import { DesktopExecutor } from './desktop-tools';
+import { MessagesExecutor } from './messages';
 import { GoogleAuth, GoogleAuthError } from './google/oauth';
 import { GoogleService } from './google/service';
 import { SafeStorageSecretStore } from './secret-store';
@@ -86,11 +87,32 @@ async function main(): Promise<void> {
     quit: () => app.quit(),
   });
 
+  // iMessage doorbell: osascript via execFile (no shell), fixed script, argv only.
+  const messages = new MessagesExecutor(
+    {
+      platform: process.platform,
+      run: (file, args, timeoutMs) =>
+        new Promise((resolve) => {
+          execFile(file, args, { timeout: timeoutMs, maxBuffer: 64 * 1024 }, (err, stdout, stderr) => {
+            const e = err as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;
+            resolve({
+              exitCode: e ? (typeof e.code === 'number' ? e.code : null) : 0,
+              stdout: String(stdout),
+              stderr: String(stderr),
+              timedOut: Boolean(e?.killed),
+            });
+          });
+        }),
+    },
+    { dryRun: config.desktop.dryRun, live: () => effectiveMode() === 'live' },
+  );
+
   const runtime = new RuntimeHost(
     join(__dirname, 'runtime.js'),
     dataDir,
     desktop,
     google,
+    messages,
     (s) => {
       const firstSnapshot = snapshot === null;
       snapshot = s;

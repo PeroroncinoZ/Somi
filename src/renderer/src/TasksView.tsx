@@ -173,7 +173,13 @@ function Receipt({ receipt }: { receipt: ActionReceipt }) {
   }
   return (
     <div className="receipt">
-      <div className="receipt-label">{receipt.externalId === 'confirmed-by-user' ? 'CONFIRMED BY YOU' : 'VERIFIED RECEIPT'}</div>
+      <div className="receipt-label">
+        {receipt.externalId === 'confirmed-by-user'
+          ? 'CONFIRMED BY YOU'
+          : receipt.provider === 'imessage'
+            ? 'SENT VIA MESSAGES · DELIVERY NOT CONFIRMED'
+            : 'VERIFIED RECEIPT'}
+      </div>
       <div>
         {receipt.provider} ·{' '}
         {receipt.url ? (

@@ -8,6 +8,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | M1 — macOS shell and companion | complete (manual Mac checks listed below are still pending) |
 | Muse email/Sheets bridge (user-requested, outside the milestone order) | complete; **live connection test passed 2026-12-02** |
 | Instinct bridge (manual doorbell) (user-requested, outside the milestone order) | complete; **live connection test passed 2026-12-01** |
+| Instinct automatic doorbell (iMessage from this Mac) (user-requested) | complete for automated acceptance; **live send pending (user runs it)** |
 | M2–M7 | pending |
 
 ## M0 — Repository, contracts, and fixtures (complete)
@@ -182,3 +183,34 @@ Source: `~/Library/Application Support/Somi Dev/somi.db` (read-only; tasks, step
 - **Instinct: another connection test passed** (`SOMI-20261202-X7N03DWJ`, manual doorbell, row 8, expected `SOMI-ACK-D83D5F4A`). This was not a read-only real task, so **D-025 (a fresh check time later than task creation) is still unverified**. A connection test's result is the code alone.
 - A first look (before these runs) found only two Muse connection tests cancelled at the approval card. The runs above happened afterwards, in a Somi started at 17:43 PST.
 - The user's decisions D2 (calendar events through Muse) and D5 (no invented end time) from docs/SOMI_DESIGN_REVIEWED.md are recorded as D-026 and D-027. D-026 changes the M3 plan, which must be reconciled before M3 starts.
+
+## Instinct automatic doorbell (iMessage from this Mac) — 2026-12-02
+
+### What works
+- **Settings → Instinct doorbell:** Manual (default) or iMessage from this Mac, plus Instinct's handle (a phone number or email, normalized and validated in the renderer, the runtime, and main).
+- **Plan:** approve → create row → `bridge.send_imessage` → poll. The approval card names the handle and says the message is sent from your Messages account. The grant covers the row and the one send. The handle is frozen in the scope; a change after approval blocks the send.
+- **Executor (main, `src/main/messages.ts`):** `/usr/bin/osascript` via `execFile`, a fixed `on run argv` script, and the handle and text as the last two argv only. It revalidates the handle and the exact wake template, and refuses in demo mode, in dry-run, and off macOS. Timeout 90 s.
+- **Outcomes:**
+  - success → receipt "SENT VIA MESSAGES · DELIVERY NOT CONFIRMED", then polling
+  - precheck failures (Automation denied, no connected iMessage account, unknown handle) and dry-run → the manual doorbell with the reason, the effect recorded as not sent
+  - anything else → uncertain → `waiting_user` with "It was sent — start checking", "It was not sent — send again", "Copy and send manually", or Cancel
+  - never an automatic resend, including after a restart
+- Somi never reads Messages. The sheet is the only reply channel.
+
+### Checks actually executed (macOS 26.6, arm64)
+- `npm run typecheck`, `npm run lint`, `npm run build`: pass.
+- `npm test`: 133 tests pass (116 existing, unchanged and passing, plus 17 new):
+  - `tests/unit/messages-executor.test.ts`, 6 tests: exact argv (constant script lines, then handle and text); 7 injection or out-of-template inputs rejected before running; an unvalidated hostile value stays a single inert argv element; no run in dry-run, demo mode, or on Linux; exit-code classification; handle normalization; template pattern.
+  - `tests/integration/instinct-imessage.test.ts`, 11 tests: approval gate naming the recipient; exactly one send with the fixed text, then polling, with no resend after restart; uncertain → review → restart without resend → "it was sent"; "send again" sends exactly once more; "copy and send manually" switches to the manual doorbell; permission denied, not signed in, and dry-run → manual fallback; recipient change blocked; manual setting and missing handle; demo mode sends nothing.
+- Mutation check: treating an uncertain send as not sent (3 failures), ignoring the manual takeover (4), and classifying unknown osascript errors as definite (1) were all caught. All were restored.
+- `npm run test:e2e`: 3 GUI tests pass. The live-without-credentials test also asserts that the doorbell defaults to Manual in Settings.
+- The fixed AppleScript compiles against this Mac's Messages dictionary (`osacompile` to a scratch file, without running it). Dictionary contents were checked with `sdef` (read-only). See INTEGRATIONS.md.
+
+### Not yet verified
+- **A live send:** not run, by instruction. Also unverified: the Automation prompt (which app it names), whether `participant <handle> of <account>` resolves Instinct, and delivery. Procedure: docs/INSTINCT_BRIDGE_SETUP.md → "Automatic doorbell".
+- The Settings doorbell controls were checked in e2e only for their default value. Saving a handle and the full task flow were exercised through the runtime, not the GUI.
+
+### Exact next action
+1. The user runs the automatic-doorbell live test (docs/INSTINCT_BRIDGE_SETUP.md → "Automatic doorbell") and one read-only "Ask Sera to …" task, to check D-025.
+2. The agent confirms both from the local records and updates INTEGRATIONS.md and PROGRESS.md.
+

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { DEFAULT_MUSE_SETTINGS, parseSpreadsheetId, SheetCheckResult, type MuseSettings } from '../../shared/muse';
+import { DEFAULT_INSTINCT_SETTINGS, normalizeHandle, type InstinctDoorbell } from '../../shared/messages';
 import type { AppState } from '../../shared/schemas';
 
 /** Mode, Google account and Muse bridge settings. No credential ever passes through this view. */
@@ -9,6 +10,7 @@ export function LiveSettings({ state }: { state: AppState }) {
       <ModeSection state={state} />
       <GoogleSection state={state} />
       <MuseSection state={state} />
+      <InstinctSection state={state} />
     </>
   );
 }
@@ -90,6 +92,52 @@ function GoogleSection({ state }: { state: AppState }) {
       {!live && <p className="muted">Connecting requires live mode.</p>}
       <p className="muted">Requested access: your email address, Google Sheets (to add and read task rows), and Gmail send-only (no reading mail). Calendar is not requested.</p>
       {g.error && <div className="alert warn">{g.error}</div>}
+      {msg && <div className="alert warn">{msg}</div>}
+    </section>
+  );
+}
+
+/** How Somi wakes Instinct. The handle is a setting, never a secret; Somi never reads Messages. */
+function InstinctSection({ state }: { state: AppState }) {
+  const saved = state.snapshot?.preferences.instinct ?? DEFAULT_INSTINCT_SETTINGS;
+  const [doorbell, setDoorbell] = useState<InstinctDoorbell>(saved.doorbell);
+  const [handle, setHandle] = useState(saved.handle ?? '');
+  const [msg, setMsg] = useState<string | null>(null);
+
+  async function save() {
+    setMsg(null);
+    const normalized = handle.trim() ? normalizeHandle(handle) : null;
+    if (handle.trim() && !normalized) return setMsg('Enter a phone number (for example +12065550123) or an email address.');
+    if (doorbell === 'imessage' && !normalized) return setMsg("The automatic doorbell needs Instinct's iMessage handle.");
+    const res = await window.somi.updatePreferences({ instinct: { doorbell, handle: normalized } });
+    if (res.ok && normalized) setHandle(normalized);
+    setMsg(res.ok ? 'Saved.' : res.error);
+  }
+
+  return (
+    <section>
+      <h2>Instinct doorbell</h2>
+      <p className="muted">
+        How Somi wakes Instinct after adding its row. Manual: the task shows a message for you to copy and send. iMessage: after your approval, Somi asks the Messages app on
+        this Mac to send that same message (task ID + row link only) from your account. macOS asks once for permission to control Messages. Somi never reads Messages; results
+        come back only through the sheet.
+      </p>
+      <div className="field">
+        <label htmlFor="instinct-doorbell">Doorbell</label>
+        <select id="instinct-doorbell" value={doorbell} onChange={(e) => setDoorbell(e.target.value as InstinctDoorbell)} data-testid="instinct-doorbell">
+          <option value="manual">Manual (copy and send it yourself)</option>
+          <option value="imessage">iMessage from this Mac</option>
+        </select>
+      </div>
+      <div className="field">
+        <label htmlFor="instinct-handle">Instinct’s iMessage handle (phone number or Apple ID email)</label>
+        <input id="instinct-handle" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="+12065550123" data-testid="instinct-handle" />
+      </div>
+      <div className="button-row">
+        <button className="primary" onClick={() => void save()} data-testid="instinct-save">
+          Save
+        </button>
+      </div>
       {msg && <div className="alert warn">{msg}</div>}
     </section>
   );

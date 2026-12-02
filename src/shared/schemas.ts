@@ -6,6 +6,7 @@
  */
 import { z } from 'zod';
 import { DEFAULT_MUSE_SETTINGS, GoogleShellStatus, MuseSettings } from './muse';
+import { DEFAULT_INSTINCT_SETTINGS, InstinctSettings } from './messages';
 
 // ---------------------------------------------------------------------------
 // Identifiers
@@ -161,6 +162,8 @@ export const Preferences = z.object({
   /** Live mode enables live adapters (Muse bridge). Applied at launch. */
   liveMode: z.boolean(),
   muse: MuseSettings,
+  /** How Somi wakes Instinct: manual Copy + "I sent it", or one iMessage from this Mac. */
+  instinct: InstinctSettings,
 });
 export type Preferences = z.infer<typeof Preferences>;
 
@@ -171,6 +174,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   timeZone: 'America/Los_Angeles',
   liveMode: false,
   muse: DEFAULT_MUSE_SETTINGS,
+  instinct: DEFAULT_INSTINCT_SETTINGS,
 };
 
 export const PreferencesPatch = Preferences.partial().strict();

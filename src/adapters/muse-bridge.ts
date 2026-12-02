@@ -37,6 +37,7 @@ import {
   type MuseRow,
   type MuseSettings,
 } from '../shared/muse';
+import { DEFAULT_INSTINCT_SETTINGS, ImessageHandle, type InstinctSettings, type MessagesBridge } from '../shared/messages';
 import type { ActionReceipt, AgentJob, AgentResult } from '../shared/schemas';
 import type { Clock } from '../runtime/clock';
 import { UncertainOutcomeError, type CapabilityAdapter, type ReconcileResult } from './types';
@@ -61,15 +62,18 @@ export const MuseScope = z
     sheetName: z.string(),
     museEmail: z.email().optional(),
     senderEmail: z.email().optional(),
+    /** Instinct only: the handle Somi sends the wake iMessage to (automatic doorbell). Absent = manual doorbell. */
+    imessageTo: ImessageHandle.optional(),
     pollIntervalSec: z.number().int(),
     expiryHours: z.number().int(),
   })
   .refine((s) => s.agent !== 'muse' || (s.museEmail !== undefined && s.senderEmail !== undefined), 'Muse tasks need both email addresses.')
-  .refine((s) => s.agent !== 'instinct' || (s.museEmail === undefined && s.senderEmail === undefined), 'Instinct tasks never send email.');
+  .refine((s) => s.agent !== 'instinct' || (s.museEmail === undefined && s.senderEmail === undefined), 'Instinct tasks never send email.')
+  .refine((s) => s.agent === 'instinct' || s.imessageTo === undefined, 'Only Instinct tasks send an iMessage.');
 export type MuseScope = z.infer<typeof MuseScope>;
 
 export const CreateRowOutput = z.object({ row: z.number().int(), gid: z.number().int().nullable(), sheetUrl: z.string() });
-/** Output of the step that woke the agent: muse.send_email or bridge.manual_wake. Expiry counts from sentAt. */
+/** Output of the step that woke the agent: muse.send_email, bridge.send_imessage, or bridge.manual_wake. Expiry counts from sentAt. */
 const WokenOutput = z.object({ sentAt: z.string() });
 
 class BridgeError extends Error {
@@ -85,14 +89,16 @@ class BridgeError extends Error {
 export class MuseBridgeAdapter implements CapabilityAdapter {
   readonly id = 'muse-bridge';
   readonly mode = 'live' as const;
-  readonly capabilities = ['muse.create_row', 'muse.send_email', 'muse.await_result'];
-  readonly writeCapabilities = ['muse.create_row', 'muse.send_email'];
+  readonly capabilities = ['muse.create_row', 'muse.send_email', 'bridge.send_imessage', 'muse.await_result'];
+  readonly writeCapabilities = ['muse.create_row', 'muse.send_email', 'bridge.send_imessage'];
 
   constructor(
     private readonly google: GoogleBridge,
     private readonly currentSettings: () => MuseSettings,
     private readonly clock: Clock,
     private readonly random: () => number = Math.random,
+    private readonly messages: MessagesBridge = NO_MESSAGES,
+    private readonly currentInstinct: () => InstinctSettings = () => DEFAULT_INSTINCT_SETTINGS,
   ) {}
 
   async execute(job: AgentJob, signal: AbortSignal): Promise<AgentResult> {
@@ -105,6 +111,8 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
           return await this.createRow(job, scope.data);
         case 'muse.send_email':
           return await this.sendEmail(job, scope.data);
+        case 'bridge.send_imessage':
+          return await this.sendImessage(job, scope.data);
         case 'muse.await_result':
           return await this.awaitResult(job, scope.data);
         default:
@@ -205,10 +213,43 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
     return { kind: 'completed', output: { messageId: sent.id, sentAt }, receipts: [receipt] };
   }
 
+  /**
+   * Automatic doorbell: one iMessage with the fixed wake text. A definite
+   * failure (nothing sent) falls back to the manual doorbell; an uncertain
+   * one throws so the effect journal asks the user and never resends.
+   */
+  private async sendImessage(job: AgentJob, scope: MuseScope): Promise<AgentResult> {
+    if (scope.agent !== 'instinct' || !scope.imessageTo) {
+      return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'Only Instinct tasks with a recipient send an iMessage.' };
+    }
+    const changed = this.configChanged(scope);
+    if (changed) return changed;
+    const created = CreateRowOutput.safeParse(job.input.upstream && (job.input.upstream as Record<string, unknown>)['muse.create_row']);
+    if (!created.success) return { kind: 'failed', code: 'missing_row', retryable: false, message: 'The task row was not recorded.' };
+    const wakeMessage = instinctWakeMessage(scope.museTaskId, created.data.sheetUrl);
+
+    const res = await this.messages.send({ to: scope.imessageTo, text: wakeMessage });
+    if (res.ok) {
+      const sentAt = this.clock.now().toISOString();
+      const receipt: ActionReceipt = { operationId: job.idempotencyKey, provider: 'imessage', externalId: 'accepted-by-messages', verifiedAt: sentAt, mode: 'live' };
+      return { kind: 'completed', output: { sentAt, via: 'imessage', wakeMessage }, receipts: [receipt] };
+    }
+    if (res.code === 'uncertain') throw new UncertainOutcomeError(`The iMessage to Instinct may or may not have been sent: ${res.message}`);
+    // Definitely not sent: hand the user the same message to send themselves.
+    return {
+      kind: 'needs_input',
+      code: 'manual_wake',
+      fields: ['manual_wake'],
+      data: { wakeMessage },
+      reason: `Somi did not send the iMessage: ${res.message} Send Instinct this message yourself, then choose “I sent it”. Somi will not check the row until you do.`,
+    };
+  }
+
   private async awaitResult(job: AgentJob, scope: MuseScope): Promise<AgentResult> {
     const upstream = (job.input.upstream ?? {}) as Record<string, unknown>;
     const created = CreateRowOutput.safeParse(upstream['muse.create_row']);
-    const sent = WokenOutput.safeParse(upstream[scope.agent === 'instinct' ? 'bridge.manual_wake' : 'muse.send_email']);
+    const wokenBy = scope.agent === 'muse' ? 'muse.send_email' : scope.imessageTo ? 'bridge.send_imessage' : 'bridge.manual_wake';
+    const sent = WokenOutput.safeParse(upstream[wokenBy]);
     if (!created.success) return { kind: 'failed', code: 'missing_row', retryable: false, message: 'The task row was not recorded.' };
     const label = agentLabel(scope.agent);
 
@@ -310,16 +351,25 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
 
   // -------------------------------------------------------------------------
 
-  /** Revalidates scope, connection and (for Muse) the sender before any write. */
-  private async preflight(scope: MuseScope): Promise<AgentResult | null> {
+  /** Blocks a write if anything the user approved (sheet, addresses, recipient) changed since. */
+  private configChanged(scope: MuseScope): AgentResult | null {
     const current = this.currentSettings();
     const sheetChanged = current.spreadsheetId !== scope.spreadsheetId || current.sheetName !== scope.sheetName;
     const emailChanged =
       scope.agent === 'muse' &&
       (current.museEmail?.toLowerCase() !== scope.museEmail?.toLowerCase() || current.senderEmail?.toLowerCase() !== scope.senderEmail?.toLowerCase());
-    if (sheetChanged || emailChanged) {
+    const instinct = this.currentInstinct();
+    const recipientChanged = scope.imessageTo !== undefined && (instinct.doorbell !== 'imessage' || instinct.handle !== scope.imessageTo);
+    if (sheetChanged || emailChanged || recipientChanged) {
       return needs('config_changed', 'The bridge settings changed after you approved this task. Cancel it and start a new one so Somi only acts on what you approved.');
     }
+    return null;
+  }
+
+  /** Revalidates scope, connection and (for Muse) the sender before any Google write. */
+  private async preflight(scope: MuseScope): Promise<AgentResult | null> {
+    const changed = this.configChanged(scope);
+    if (changed) return changed;
     const status = await this.call({ op: 'status' }, GoogleStatusValue);
     if (!status.connected) return needs('reconnect', 'Google is not connected. Connect it in Settings, then retry.');
     if (!status.scopesOk) return needs('reconnect', 'Google access is missing Sheets or Gmail-send permission. Reconnect and allow both.');
@@ -406,6 +456,10 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
     return new Date(this.clock.now().getTime() + ms).toISOString();
   }
 }
+
+const NO_MESSAGES: MessagesBridge = {
+  send: async () => ({ ok: false, code: 'demo_mode', message: 'Message sending is not available.' }),
+};
 
 function needs(code: string, reason: string, data?: Record<string, string>): AgentResult {
   return { kind: 'needs_input', code, reason, fields: [code], ...(data ? { data } : {}) };

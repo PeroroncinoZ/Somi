@@ -215,7 +215,13 @@ export class TaskEngine {
     const ready = (await this.opts.museReadiness?.()) ?? { ok: false as const, reason: 'Google connection status is unavailable.' };
     if (!ready.ok) return { kind: 'reply', reply: `I can't prepare a ${label} task yet: ${ready.reason}` };
     const random = this.opts.randomBytes ?? cryptoRandomBytes;
-    if (agent === 'instinct') return planInstinctTask(intent, settings as typeof settings & { spreadsheetId: string; sheetName: string }, this.opts.clock.now(), random);
+    if (agent === 'instinct') {
+      const doorbell = this.repo.getPreferences().instinct;
+      if (doorbell.doorbell === 'imessage' && !doorbell.handle) {
+        return { kind: 'reply', reply: "The automatic Instinct doorbell is on, but Instinct's iMessage handle isn't set. Set it in Settings, or switch back to the manual doorbell." };
+      }
+      return planInstinctTask(intent, settings as typeof settings & { spreadsheetId: string; sheetName: string }, this.opts.clock.now(), random, doorbell);
+    }
     return planMuseTask(intent, settings as Parameters<typeof planMuseTask>[1], this.opts.clock.now(), random);
   }
 
@@ -241,23 +247,36 @@ export class TaskEngine {
           const scope = MuseScope.parse((JSON.parse(step.input_json) as { scope: unknown }).scope);
           this.repo.insertGrant({
             id: this.opts.ids('grant'), taskId, source: 'user_approval',
-            // Instinct approvals cover only the sheet row; Somi never messages Instinct.
-            toolScope: scope.agent === 'instinct' ? ['muse.create_row'] : ['muse.create_row', 'muse.send_email'],
+            // Instinct approvals cover the sheet row, plus one wake iMessage only when the automatic doorbell was approved.
+            toolScope:
+              scope.agent === 'instinct'
+                ? ['muse.create_row', ...(scope.imessageTo ? ['bridge.send_imessage'] : [])]
+                : ['muse.create_row', 'muse.send_email'],
             resourceScope: museResourceScope(scope), now,
           });
           break;
         }
         case 'sent': {
-          // The user reports sending the wake message. Somi sent nothing; this only starts polling.
-          if (step.capability !== 'bridge.manual_wake') throw new Error('There is no wake message waiting to be sent.');
+          // The user reports sending the wake message themselves. This only starts polling.
+          if (step.capability !== 'bridge.manual_wake' && step.capability !== 'bridge.send_imessage') throw new Error('There is no wake message waiting to be sent.');
           const input = JSON.parse(step.input_json) as Record<string, unknown>;
-          this.repo.updateStep(step.id, { input_json: JSON.stringify({ ...input, sentAt: now }) }, now);
+          this.repo.updateStep(step.id, { input_json: JSON.stringify({ ...input, sentAt: now, manual: true }) }, now);
+          break;
+        }
+        case 'manual': {
+          // After an uncertain iMessage: the user takes over with the manual doorbell. Somi sends nothing more.
+          if (step.capability !== 'bridge.send_imessage') throw new Error('There is no automatic message to replace.');
+          const effect = this.repo.getEffect(key);
+          if (effect && effect.status !== 'confirmed') this.repo.setEffectStatus(key, effect.status, now, { reconciliation: 'user_switched_to_manual' });
+          const input = JSON.parse(step.input_json) as Record<string, unknown>;
+          this.repo.updateStep(step.id, { input_json: JSON.stringify({ ...input, manual: true }) }, now);
           break;
         }
         case 'confirm_done': {
           const effect = this.repo.getEffect(key);
           if (!effect || !['unknown', 'in_flight'].includes(effect.status)) throw new Error('There is no uncertain action to confirm.');
-          const receipt: ActionReceipt = { operationId: key, provider: step.capability === 'muse.send_email' ? 'gmail' : effect.provider, externalId: 'confirmed-by-user', verifiedAt: now, mode: 'live' };
+          const provider = step.capability === 'muse.send_email' ? 'gmail' : step.capability === 'bridge.send_imessage' ? 'imessage' : effect.provider;
+          const receipt: ActionReceipt = { operationId: key, provider, externalId: 'confirmed-by-user', verifiedAt: now, mode: 'live' };
           this.repo.setEffectStatus(key, 'confirmed', now, {
             externalId: receipt.externalId, receipt, reconciliation: 'user_confirmed', output: { messageId: 'confirmed-by-user', sentAt: now },
           });
@@ -402,6 +421,19 @@ export class TaskEngine {
         const scope = MuseScope.safeParse(input.scope);
         if (!scope.success) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'Invalid bridge task scope.' };
         const sc = scope.data;
+        if (sc.agent === 'instinct' && sc.imessageTo) {
+          return {
+            kind: 'needs_input',
+            code: 'approval',
+            fields: ['approval'],
+            data: { agent: 'instinct', doorbell: 'imessage' },
+            reason:
+              `Approve to add row ${sc.museTaskId} (assigned to instinct) to "${sc.sheetName}", then send ${sc.imessageTo} one iMessage from your Messages account ` +
+              `on this Mac. The message contains only the task ID and the row link. If the send can't be confirmed, Somi asks you and never resends on its own. ` +
+              `The row also tells Instinct to act only while the row is pending, to report a Duo wait as needs_input, and never to write passwords or Duo codes. ` +
+              `Task: ${sc.instruction}`,
+          };
+        }
         if (sc.agent === 'instinct') {
           return {
             kind: 'needs_input',
@@ -423,24 +455,12 @@ export class TaskEngine {
             `Instruction: ${sc.instruction}`,
         };
       }
-      case 'bridge.manual_wake': {
-        // Manual doorbell: Somi shows the wake message; the user sends it and says so. Never repeated automatically.
-        if (this.mode !== 'live') return { kind: 'failed', code: 'demo_mode', retryable: false, message: 'Bridge tasks need live mode.' };
-        const scope = MuseScope.safeParse(input.scope);
-        const created = CreateRowOutput.safeParse(upstream['muse.create_row']);
-        if (!scope.success || !created.success) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'The task row was not recorded.' };
-        const wakeMessage = instinctWakeMessage(scope.data.museTaskId, created.data.sheetUrl);
-        if (typeof input.sentAt === 'string') {
-          return { kind: 'completed', output: { sentAt: input.sentAt, wakeMessage, confirmedBy: 'user' }, receipts: [] };
-        }
-        return {
-          kind: 'needs_input',
-          code: 'manual_wake',
-          fields: ['manual_wake'],
-          data: { wakeMessage },
-          reason: `Row ${created.data.row} is in the sheet. Send Instinct this message yourself (for example by iMessage), then choose “I sent it”. Somi does not send it and will not check the row until you do.`,
-        };
-      }
+      case 'bridge.send_imessage':
+        // The automatic doorbell runs through the adapter and effect journal, unless the user took over manually.
+        if (input.manual === true) return this.manualWake(input, upstream);
+        break;
+      case 'bridge.manual_wake':
+        return this.manualWake(input, upstream);
       case 'desktop.open_url':
       case 'desktop.open_app': {
         const req = DesktopRequest.safeParse(
@@ -465,7 +485,7 @@ export class TaskEngine {
     let jobInput: Record<string, unknown> = input;
     if (step.capability === 'calendar.create_event') {
       jobInput = { ...input, event: upstream['academic.extract_exam_details'] };
-    } else if (step.capability.startsWith('muse.')) {
+    } else if (step.capability.startsWith('muse.') || step.capability === 'bridge.send_imessage') {
       jobInput = { ...input, upstream };
     }
 
@@ -491,6 +511,25 @@ export class TaskEngine {
     });
 
     return isWrite ? this.executeWrite(task, step, adapter, job, signal) : adapter.execute(job, signal);
+  }
+
+  /** Manual doorbell: Somi shows the wake message; the user sends it and says so. Never repeated automatically. */
+  private manualWake(input: Record<string, unknown>, upstream: Record<string, unknown>): AgentResult {
+    if (this.mode !== 'live') return { kind: 'failed', code: 'demo_mode', retryable: false, message: 'Bridge tasks need live mode.' };
+    const scope = MuseScope.safeParse(input.scope);
+    const created = CreateRowOutput.safeParse(upstream['muse.create_row']);
+    if (!scope.success || !created.success) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'The task row was not recorded.' };
+    const wakeMessage = instinctWakeMessage(scope.data.museTaskId, created.data.sheetUrl);
+    if (typeof input.sentAt === 'string') {
+      return { kind: 'completed', output: { sentAt: input.sentAt, wakeMessage, confirmedBy: 'user' }, receipts: [] };
+    }
+    return {
+      kind: 'needs_input',
+      code: 'manual_wake',
+      fields: ['manual_wake'],
+      data: { wakeMessage },
+      reason: `Row ${created.data.row} is in the sheet. Send Instinct this message yourself (for example by iMessage), then choose “I sent it”. Somi does not send it and will not check the row until you do.`,
+    };
   }
 
   /**
@@ -695,15 +734,27 @@ const CANCEL = { id: 'cancel', label: 'Cancel task' };
 export function choicesFor(code: string, capability: string, data?: Record<string, string>): { id: string; label: string }[] {
   switch (code) {
     case 'approval':
-      return [{ id: 'approve', label: data?.agent === 'instinct' ? 'Approve and add the row' : 'Approve and send' }, CANCEL];
+      return [
+        { id: 'approve', label: data?.doorbell === 'imessage' ? 'Approve, add the row and send' : data?.agent === 'instinct' ? 'Approve and add the row' : 'Approve and send' },
+        CANCEL,
+      ];
     case 'manual_wake':
       return [{ id: 'sent', label: 'I sent it — start checking' }, CANCEL];
     case 'duo_wait':
       return [{ id: 'recheck', label: 'I approved Duo — keep checking' }, CANCEL];
     case 'review':
-      return capability === 'muse.send_email'
-        ? [{ id: 'confirm_done', label: 'I see it in Sent — keep watching' }, { id: 'retry', label: 'It was not sent — send again' }, CANCEL]
-        : [{ id: 'retry', label: 'Retry (Somi checks for an existing result first)' }, CANCEL];
+      if (capability === 'muse.send_email') {
+        return [{ id: 'confirm_done', label: 'I see it in Sent — keep watching' }, { id: 'retry', label: 'It was not sent — send again' }, CANCEL];
+      }
+      if (capability === 'bridge.send_imessage') {
+        return [
+          { id: 'confirm_done', label: 'It was sent — start checking' },
+          { id: 'retry', label: 'It was not sent — send again' },
+          { id: 'manual', label: 'Copy and send manually' },
+          CANCEL,
+        ];
+      }
+      return [{ id: 'retry', label: 'Retry (Somi checks for an existing result first)' }, CANCEL];
     case 'config_changed':
       return [CANCEL];
     default:
@@ -714,6 +765,9 @@ export function choicesFor(code: string, capability: string, data?: Record<strin
 function uncertainMessage(capability: string): string {
   if (capability === 'muse.send_email') {
     return 'Somi could not confirm whether the email to Muse was sent, and it will not resend on its own. Check your Gmail Sent folder.';
+  }
+  if (capability === 'bridge.send_imessage') {
+    return 'Somi could not confirm whether the iMessage to Instinct was sent, and it will not resend on its own. Check your Messages conversation with Instinct.';
   }
   return 'An earlier attempt has an uncertain outcome and could not be reconciled. Review before retrying.';
 }

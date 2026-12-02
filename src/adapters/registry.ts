@@ -1,4 +1,5 @@
 import { museSettingsComplete, sheetSettingsComplete, type MuseSettings } from '../shared/muse';
+import { DEFAULT_INSTINCT_SETTINGS, type InstinctSettings } from '../shared/messages';
 import type { ConnectionInfo } from '../shared/schemas';
 import type { CapabilityAdapter } from './types';
 
@@ -36,13 +37,31 @@ export const STATIC_CONNECTIONS: ConnectionInfo[] = [
  * verified half is the shared sheet (the user's hand test, 2026-12-01). Somi
  * writes the row; the user wakes Instinct by sending the message themselves.
  */
-export function instinctConnection(mode: 'demo' | 'live', settings: MuseSettings): ConnectionInfo {
-  const base = { id: 'instinct', label: 'Instinct (manual message + Google Sheet)', capabilities: ['muse.create_row', 'bridge.manual_wake', 'muse.await_result'] };
+export function instinctConnection(mode: 'demo' | 'live', settings: MuseSettings, instinct: InstinctSettings = DEFAULT_INSTINCT_SETTINGS): ConnectionInfo {
+  const auto = instinct.doorbell === 'imessage';
+  const base = {
+    id: 'instinct',
+    label: auto ? 'Instinct (iMessage + Google Sheet)' : 'Instinct (manual message + Google Sheet)',
+    capabilities: ['muse.create_row', auto ? 'bridge.send_imessage' : 'bridge.manual_wake', 'muse.await_result'],
+  };
   if (mode !== 'live') {
     return { ...base, mode: 'unconfigured', reason: 'Available in live mode (Settings → Mode). Demo mode never contacts Google or Instinct. No Instinct API is used.' };
   }
   if (!sheetSettingsComplete(settings)) {
     return { ...base, mode: 'unconfigured', reason: 'Set the task sheet and tab below (shared with Muse) and connect Google.' };
+  }
+  if (auto && !instinct.handle) {
+    return { ...base, mode: 'unconfigured', reason: "Automatic doorbell selected: set Instinct's iMessage handle below, or switch back to the manual doorbell." };
+  }
+  if (auto) {
+    return {
+      ...base,
+      mode: 'live',
+      reason:
+        `Each task needs your approval, then adds a row assigned to "instinct" to "${settings.sheetName}" and sends ${instinct.handle} one iMessage ` +
+        `(task ID + row link only) from your Messages account. Messages accepting the send does not confirm delivery; an uncertain send is never repeated ` +
+        `automatically. The sheet is the only reply channel; Somi never reads Messages. Somi never handles your NetID password or Duo codes.`,
+    };
   }
   return {
     ...base,

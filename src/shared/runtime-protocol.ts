@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { DesktopRequest, DesktopResult } from './desktop';
 import { GoogleOp, GoogleOpResult } from './muse';
+import { WakeSendRequest, WakeSendResult } from './messages';
 import { PreferencesPatch, RuntimeSnapshot, TaskId } from './schemas';
 
 export const RuntimeRequest = z.discriminatedUnion('method', [
@@ -20,6 +21,7 @@ export const MainToRuntime = z.discriminatedUnion('type', [
   z.object({ type: z.literal('request'), id: z.number().int().nonnegative(), request: RuntimeRequest }),
   z.object({ type: z.literal('desktop.response'), id: z.number().int().nonnegative(), result: DesktopResult }),
   z.object({ type: z.literal('google.response'), id: z.number().int().nonnegative(), result: GoogleOpResult }),
+  z.object({ type: z.literal('messages.response'), id: z.number().int().nonnegative(), result: WakeSendResult }),
   z.object({ type: z.literal('shutdown') }),
 ]);
 export type MainToRuntime = z.infer<typeof MainToRuntime>;
@@ -32,5 +34,6 @@ export const RuntimeToMain = z.discriminatedUnion('type', [
   z.object({ type: z.literal('response'), id: z.number().int(), ok: z.boolean(), result: z.unknown().optional(), error: z.string().optional() }),
   z.object({ type: z.literal('desktop.request'), id: z.number().int().nonnegative(), request: DesktopRequest }),
   z.object({ type: z.literal('google.request'), id: z.number().int().nonnegative(), op: GoogleOp }),
+  z.object({ type: z.literal('messages.request'), id: z.number().int().nonnegative(), request: WakeSendRequest }),
 ]);
 export type RuntimeToMain = z.infer<typeof RuntimeToMain>;

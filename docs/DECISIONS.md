@@ -89,3 +89,16 @@ The user decided D2 in docs/SOMI_DESIGN_REVIEWED.md: Muse creates calendar event
 
 ## D-027 — Missing end time is left out (2026-12-01, user decision)
 The user decided D5: when an exam's end time is not announced, Somi sends no end time and invents none, and the event description says "End time not announced". Any duration Muse fills in is Muse's default, not Somi's.
+
+## D-028 — iMessage doorbell: definite vs uncertain send outcomes (2026-12-02)
+The fixed AppleScript separates prechecks from the `send` line. Errors raised before `send` mean nothing was sent: Automation denied (−1743), no enabled or connected iMessage account (9001/9002), or a participant that can't be resolved (9003). These fall back to the manual doorbell, and the effect stays `prepared`. Everything else is uncertain and goes through the effect journal's review: an error at `send`, a non-zero exit with any other code, a 0 exit without the `SOMI_SENT` marker, a 90 s timeout, or no answer from main within 150 s. Somi has no read access to Messages, so reconciliation always returns `unknown` and the user decides.
+
+## D-029 — Dry-run and demo fall back to manual instead of faking a send (2026-12-02)
+With `SOMI_DESKTOP_DRY_RUN` (or config `dryRun`), main returns `dry_run` without running osascript. The task drops into the manual doorbell with that reason rather than recording a simulated send, so no success appears without an actual adapter result. In demo mode the runtime holds a Messages bridge that refuses everything, and Instinct tasks can't be planned anyway.
+
+## D-030 — The automatic doorbell is opt-in and frozen per task (2026-12-02)
+The new preference `instinct: { doorbell: 'manual' | 'imessage', handle }` defaults to manual, so stored data needs no migration. At planning time the handle goes into the scope as `imessageTo`, and the approval's resource scope includes it. If the doorbell setting or handle changes before the send, the send is blocked as `config_changed`. Choosing "Copy and send manually" after an uncertain send records `user_switched_to_manual` on the effect and reuses the manual-wake step logic (`TaskEngine.manualWake`).
+
+## D-031 — 90 s send timeout (2026-12-02)
+macOS shows the Automation prompt on the first Apple event and osascript blocks until the user answers. A 90 s timeout gives the user time to read the prompt. If it expires, the outcome is uncertain, never a silent resend.
+

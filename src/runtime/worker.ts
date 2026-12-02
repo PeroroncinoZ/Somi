@@ -7,6 +7,7 @@ import type {} from 'electron'; // types for process.parentPort only
 import { MainToRuntime, type RuntimeToMain } from '../shared/runtime-protocol';
 import { DesktopResult, type DesktopRequest } from '../shared/desktop';
 import type { GoogleOp, GoogleOpResult } from '../shared/muse';
+import type { MessagesBridge, WakeSendRequest, WakeSendResult } from '../shared/messages';
 import { createRuntime, type Runtime } from './runtime';
 import { installNetworkGuard } from './network-guard';
 import { sanitizeError } from './engine';
@@ -22,6 +23,8 @@ let desktopSeq = 0;
 const pendingDesktop = new Map<number, (r: DesktopResult) => void>();
 let googleSeq = 0;
 const pendingGoogle = new Map<number, (r: GoogleOpResult) => void>();
+let messagesSeq = 0;
+const pendingMessages = new Map<number, (r: WakeSendResult) => void>();
 let snapshotQueued = false;
 
 function queueSnapshot(): void {
@@ -73,9 +76,27 @@ const google = {
   },
 };
 
+/** iMessage sends are executed by main. A missing answer is uncertain, never "not sent". */
+const messages: MessagesBridge = {
+  send(request: WakeSendRequest): Promise<WakeSendResult> {
+    const id = ++messagesSeq;
+    return new Promise<WakeSendResult>((resolve) => {
+      const timer = setTimeout(() => {
+        pendingMessages.delete(id);
+        resolve({ ok: false, code: 'uncertain', message: 'Main did not report the send result in time.' });
+      }, 150_000);
+      pendingMessages.set(id, (r) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+      send({ type: 'messages.request', id, request });
+    });
+  },
+};
+
 try {
   if (!dataDir) throw new Error('SOMI_DATA_DIR is not set');
-  runtime = createRuntime({ dataDir, desktop, google, forceDemo: process.env.SOMI_FORCE_DEMO === '1', onChange: queueSnapshot });
+  runtime = createRuntime({ dataDir, desktop, google, messages, forceDemo: process.env.SOMI_FORCE_DEMO === '1', onChange: queueSnapshot });
   runtime.engine.start();
   send({ type: 'ready' });
   queueSnapshot();
@@ -101,6 +122,11 @@ port.on('message', async (event: { data: unknown }) => {
   if (msg.type === 'google.response') {
     pendingGoogle.get(msg.id)?.(msg.result);
     pendingGoogle.delete(msg.id);
+    return;
+  }
+  if (msg.type === 'messages.response') {
+    pendingMessages.get(msg.id)?.(msg.result);
+    pendingMessages.delete(msg.id);
     return;
   }
   if (!runtime) {

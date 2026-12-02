@@ -13,7 +13,7 @@ export const WORKERS = {
   },
   instinct: {
     label: 'Instinct (external, via your message + sheet)',
-    capabilities: ['muse.approve_dispatch', 'muse.create_row', 'bridge.manual_wake', 'muse.await_result'],
+    capabilities: ['muse.approve_dispatch', 'muse.create_row', 'bridge.manual_wake', 'bridge.send_imessage', 'muse.await_result'],
   },
 } as const;
 export type WorkerId = keyof typeof WORKERS;

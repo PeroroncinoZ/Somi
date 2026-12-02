@@ -70,6 +70,24 @@ Acceptance:
 - The live-mode-without-credentials e2e test stays truthful. Nothing is resent automatically.
 - A manual live-test procedure is documented (docs/INSTINCT_BRIDGE_SETUP.md). The live test is run by the user.
 
+### Instinct automatic doorbell (iMessage from this Mac)
+
+Prerequisite: the Instinct bridge (manual doorbell).
+
+Deliver:
+
+- A main-process executor that sends exactly one iMessage through the Messages app's scripting `send` command: osascript via `execFile`, a fixed script, and the recipient and text as argv only. No interpolation into AppleScript, no shell.
+- Recipient = Instinct's handle (phone number or Apple ID email), set and validated in Settings. Text = the existing wake template only.
+- The approval card names the recipient and says the message is sent from the user's Messages account.
+- Effect-journaled send with the never-resend rule. Success → polling. Error or timeout → uncertain → `waiting_user` with "it was sent", "send again" (explicit only), or "copy and send manually".
+- Automation permission requested only on first send. Denied or not signed in → explain and fall back to the manual flow.
+- The manual doorbell stays available as a setting. Demo mode and dry-run never send.
+
+Acceptance:
+
+- Typecheck, lint, test, build, and test:e2e pass. Tests (no real Messages) cover argv-only invocation and injection attempts, the approval gate, exactly one send, no resend after restart, error → `waiting_user`, permission denied → manual fallback, and demo/dry-run sending nothing. Existing Muse and Instinct tests still pass.
+- A manual live-test procedure is documented. The user runs the live send.
+
 ## M2 — Live planning and specialist routing
 
 Deliver:

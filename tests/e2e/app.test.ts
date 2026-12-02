@@ -204,6 +204,8 @@ describe('Somi desktop shell (built app)', () => {
 
     await chat.getByTestId('tab-settings').click();
     await expect.poll(() => chat.getByTestId('google-status').textContent()).toMatch(/not imported.*not connected/);
+    // The automatic Instinct doorbell is opt-in: the default stays manual.
+    await expect.poll(() => chat.getByTestId('instinct-doorbell').inputValue()).toBe('manual');
     await quit(app);
   });
 });

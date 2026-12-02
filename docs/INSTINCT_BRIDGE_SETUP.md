@@ -35,3 +35,29 @@ Somi never sends the wake message again on its own. If Instinct didn't get it, y
 ## After the test
 
 Tell me in chat whether it passed. Don't include any secrets. I'll read the local task record (`SELECT status, output_json FROM tasks WHERE kind = 'instinct_connection_test'` in the data directory's `somi.db`, which holds no credentials) and record the outcome in docs/INTEGRATIONS.md.
+
+## Automatic doorbell (iMessage from this Mac): live test
+
+This replaces Copy + "I sent it" with Somi sending the same wake message through the Messages app on your Mac. It's opt-in. Somi never reads your messages; Instinct's answer still comes back only through the sheet.
+
+### Set it up
+1. Run the current build: quit Somi, then `npm run build && npm start`.
+2. Make sure Messages on this Mac is signed in to iMessage and you can text Instinct from it.
+3. **Settings → Instinct doorbell**: choose **iMessage from this Mac**, enter Instinct's handle (the phone number or email you text it at), and click **Save**. Connections should show **Instinct (iMessage + Google Sheet)** as `live`.
+
+### Run the test
+1. Type `Test Instinct connection` in chat (or click **Prepare Instinct test**).
+2. In **Tasks**, read the approval card. It names Instinct's handle and says the message is sent from your Messages account. Click **Approve, add the row and send**.
+3. **First time only:** macOS asks whether the app may control Messages. In development it may name "Electron" or "osascript" rather than Somi. Click **Allow**. If you take longer than 90 seconds, the task asks you whether the message went out. Check Messages and answer.
+4. Check your Messages conversation with Instinct. You should see exactly one message: `Somi task SOMI-…. Row: https://docs.google.com/… — follow the instruction in that row.`
+5. The task shows "Waiting", with a receipt reading **SENT VIA MESSAGES · DELIVERY NOT CONFIRMED**. When Instinct writes the code, it shows **Done** and the chat says "Instinct connection test passed".
+
+### If something goes differently
+
+| You see | Meaning | What to do |
+| --- | --- | --- |
+| "Somi did not send the iMessage: macOS did not allow Somi to control Messages…" plus the Copy box | You clicked Don't Allow, or permission was revoked | Send it yourself with Copy → "I sent it". To enable automatic sending later: System Settings → Privacy & Security → Automation → allow it to control Messages. |
+| "…no connected iMessage account…" or "…couldn't find Instinct's handle…" plus the Copy box | Messages isn't signed in, or the handle doesn't match | Fix it in Messages or Settings; for this task, use Copy → "I sent it". |
+| "Somi could not confirm whether the iMessage to Instinct was sent" | An error or timeout at the send itself | Look in Messages. Then choose **It was sent — start checking**, **It was not sent — send again**, or **Copy and send manually**. Somi never resends by itself. |
+
+After the test, tell me whether it passed. I'll read the task record (`SELECT status, output_json FROM tasks WHERE kind = 'instinct_connection_test' ORDER BY created_at DESC LIMIT 1`, plus that task's `bridge.send_imessage` effect) and record the outcome. To go back to manual, set the doorbell to **Manual** in Settings.

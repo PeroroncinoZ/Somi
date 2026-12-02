@@ -29,9 +29,15 @@ export function seqBytes(): (n: number) => Buffer {
   return (n) => createHash('sha256').update(String(k++)).digest().subarray(0, n);
 }
 
-export function openLiveRuntime(dir: string, clock: ManualClock, google: import('./fake-google').FakeGoogle, ids = sequentialIds()): Runtime {
+export function openLiveRuntime(
+  dir: string,
+  clock: ManualClock,
+  google: import('./fake-google').FakeGoogle,
+  ids = sequentialIds(),
+  messages?: import('./fake-messages').FakeMessages,
+): Runtime {
   return createRuntime({
-    dataDir: dir, clock, ids, desktop: new FakeDesktop(), google, mode: 'live', pacing: PACING,
+    dataDir: dir, clock, ids, desktop: new FakeDesktop(), google, messages, mode: 'live', pacing: PACING,
     autoSchedule: false, random: () => 0.5, randomBytes: seqBytes(),
   });
 }
