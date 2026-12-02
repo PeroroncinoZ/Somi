@@ -29,23 +29,23 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
   {
     agent: 'muse',
     capability: 'read',
-    description: 'Ask Seori (Muse) to look something up or summarize, changing nothing. instruction = a self-contained request.',
+    description: 'Ask Seori (Muse) to search the web, research or summarize, or check the calendar, email or reminders, changing nothing. instruction = a self-contained request.',
     baseTier: 'auto',
     readOnly: true,
   },
-  { agent: 'muse', capability: 'act', description: 'Ask Seori (Muse) to do something that changes, creates, sends or deletes anything. instruction = a self-contained request.', baseTier: 'ask' },
+  { agent: 'muse', capability: 'act', description: 'Ask Seori (Muse) to create or change calendar events and reminders, send email, or do errands such as bookings, or anything else that changes, creates, sends or deletes something outside course sites. instruction = a self-contained request.', baseTier: 'ask' },
   { agent: 'instinct', capability: 'connection_test', description: 'Check that Sera (Instinct) answers through the task sheet. instruction = "".', baseTier: 'auto' },
   {
     agent: 'instinct',
     capability: 'read',
-    description: 'Ask Sera (Instinct) to look something up on Ed, Canvas, Gradescope or the web, changing nothing. instruction = a self-contained request.',
+    description: 'Ask Sera (Instinct) to look something up on Ed, Canvas, Gradescope or another site that needs the user\'s UW sign-in, changing nothing. instruction = a self-contained request.',
     baseTier: 'auto',
     readOnly: true,
   },
   {
     agent: 'instinct',
     capability: 'act',
-    description: 'Ask Sera (Instinct) to post, reply, submit, message, book, buy, delete or change anything. instruction = a self-contained request.',
+    description: 'Ask Sera (Instinct) to post, reply, submit or change anything on Ed, Canvas, Gradescope or another site that needs the user\'s UW sign-in. instruction = a self-contained request.',
     baseTier: 'ask',
   },
 ];
