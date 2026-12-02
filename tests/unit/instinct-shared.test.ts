@@ -37,6 +37,7 @@ describe('Instinct bridge contracts', () => {
     expect(text).toMatch(/not "pending", do nothing/);
     expect(text).toMatch(/"waiting for Duo"/);
     expect(text).toMatch(/Never write passwords, Duo codes/);
+    expect(text).toMatch(/Check the live site now.*do not reuse results from earlier.*include the time you checked/);
     expect(text.endsWith('Task: check Gradescope')).toBe(true);
     expect(rowInstruction({ agent: 'muse', museTaskId: BASE.museTaskId, instruction: BASE.instruction })).toBe('check Gradescope');
     expect(instinctWakeMessage(BASE.museTaskId, 'https://docs.google.com/x')).toBe(

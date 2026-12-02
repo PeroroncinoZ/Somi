@@ -467,7 +467,8 @@ export function rowInstruction(scope: Pick<MuseScope, 'agent' | 'museTaskId' | '
     `2. When you start, set status to in_progress. Change only this row (task_id ${scope.museTaskId}); never edit other rows.`,
     `3. If Duo or another sign-in check blocks you, set status to needs_input and result to "waiting for Duo", then continue once it is approved.`,
     `4. Never write passwords, Duo codes, or any other secret in this sheet.`,
-    `5. When finished, set status to completed (result = your answer), failed (result = why), or needs_input (result = your question), and set completed_at to the current date and time (ISO 8601).`,
+    `5. Check the live site now for this task; do not reuse results from earlier checks or conversations. In result, include the time you checked.`,
+    `6. When finished, set status to completed (result = your answer), failed (result = why), or needs_input (result = your question), and set completed_at to the current date and time (ISO 8601).`,
     `Task: ${scope.instruction}`,
   ].join('\n');
 }

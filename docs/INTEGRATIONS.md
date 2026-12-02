@@ -27,7 +27,8 @@ Test performed and observed result:
 - Automated: fixture tests only (`tests/integration/instinct-bridge.test.ts`, fake Google, no network).
 - Live through Somi: **passed 2026-12-01** (user ran docs/INSTINCT_BRIDGE_SETUP.md on build `0fa39ac`; agent read the local task record, which holds no credentials). Task `SOMI-20261202-CYFQ4KH1` (`instinct_connection_test`): approved 00:40:20Z → row 5 appended and read back 00:40:22Z (one `muse.create_row` effect, confirmed, no reconciliation) → user chose "I sent it" 00:41:59Z after messaging Instinct by iMessage → Instinct set status completed with result `SOMI-ACK-B03C8905` (the expected one-time code) and completed_at 2026-12-01T16:42:44-08:00 → Somi observed it on the second check at 00:43:30Z. No email or other message was sent by Somi.
 Status: **verified-live (manual doorbell)**. What this proves: Somi → sheet row → user-sent wake message → Instinct → sheet → Somi works end to end for a harmless task. It does not prove Instinct's behavior on real course-site tasks, Duo handling through the row, or any automatic doorbell.
-Remaining blocker and next useful action: real Instinct tasks ("Ask Sera to …") are usable with approval; the first course-site task should be read-only. Automatic doorbell (iMessage from the Mac via Messages scripting) remains unbuilt and needs separate authorization.
+- First real task through Somi, **completed 2026-12-01** (read-only): "Ask Sera to list my Gradescope due dates this week." Task `SOMI-20261202-Q625YB2Z`: row 6 written once; the user chose "I sent it" at 16:55:02 PST; Instinct completed at 16:55:12 with a plausible per-course list; Somi observed it at 16:55:32. **Freshness caveat:** the result said "Verified live on Gradescope … 4:19 PM", before the task existed (16:51), so Instinct probably reused an earlier check. Response: D-025 adds a fresh-check rule to the row. Duo did not come up (Instinct's session was already signed in), so the Duo-through-the-row path is still unexercised.
+Remaining blocker and next useful action: real Instinct tasks ("Ask Sera to …") are usable with approval; keep them read-only until a posting flow with exact-text preview exists. Results are untrusted and may be stale; spot-check time-sensitive answers. Automatic doorbell (iMessage from the Mac via Messages scripting) remains unbuilt and needs separate authorization.
 
 ## Muse
 Product / account type: Muse (https://muse.ai/), the user's existing account, with the user's personal email address verified with Muse.
@@ -66,6 +67,11 @@ Official documentation (verified 2026-11-28):
 - Sheets `values.append` and `UpdateValuesResponse.updatedRange`: https://developers.google.com/workspace/sheets/api/reference/rest/v4/spreadsheets.values/append
 - Gmail `users.messages.send` (gmail.send scope suffices; raw base64url RFC 2822): https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send
 - 7-day refresh-token expiry for apps in Testing: https://developers.google.com/identity/protocols/oauth2/production-readiness/overview
+
+Live observations (2026-12-01, the user's own Desktop OAuth client in Testing status):
+- The first sign-in failed with "Error 403: access_denied" until the user added their own account under Google Auth Platform → Audience → Test users. After that, the loopback + PKCE flow connected.
+- Sheets `status`, `sheets.meta`, `sheets.get`, and `sheets.append` all worked live in the two Instinct tasks.
+- `gmail.send` has not been exercised live yet (the Muse test is pending).
 
 ## Ed Discussion
 Product / account type: student account on Ed (course-specific).

@@ -162,12 +162,16 @@ Scope: Muse and Instinct integration only (user instruction). Checkpoint first: 
 ### Live check (run by the user, 2026-12-01)
 - The user ran docs/INSTINCT_BRIDGE_SETUP.md on build `0fa39ac`, signed in with their own Google OAuth client (Testing status; they had to add themselves as a test user first). Task `SOMI-20261202-CYFQ4KH1` **succeeded**: one row written (row 5), the user copied and sent the wake message by iMessage, Instinct wrote the expected `SOMI-ACK-B03C8905`, and Somi verified it about 90 s after "I sent it". The agent confirmed this from the local task record (task, steps, effect journal, activity). The Copy button and wake-message card were used in this run. Details: docs/INTEGRATIONS.md → Instinct.
 
+- First real read-only task (Gradescope due dates this week), 2026-12-01: completed through the full path. The result claimed a check time before the task existed, so Instinct probably reused an earlier check. The row rules now require a fresh check plus its time (D-025; `tests/unit/instinct-shared.test.ts` asserts the rule). Details: docs/INTEGRATIONS.md → Instinct.
+
 ### Not yet verified
-- Instinct on a real course-site task, Duo handling through the row, and an Instinct result containing anything other than the test code.
+- Duo handling through the row: it didn't trigger, because Instinct's session was already signed in.
+- Whether Instinct follows the new fresh-check rule (the next real task will show it).
+- Any write action by Instinct (posting, submitting) through Somi. Nothing like that has been attempted.
 - Muse's own live test is still pending (see above).
 
 ### Exact next action
-1. Optional: a first real, read-only Instinct task (for example "Ask Sera to list my Gradescope due dates this week").
+1. Optional: another read-only Instinct task, to see whether the result now includes a fresh check time.
 2. The Muse live connection test (docs/MUSE_BRIDGE_SETUP.md) is still pending; it now needs only the Muse email fields, since Google is connected.
 3. Candidate next milestone, needing the user's authorization: an automatic doorbell via Messages scripting, behind the same approval and with a never-resend rule.
 

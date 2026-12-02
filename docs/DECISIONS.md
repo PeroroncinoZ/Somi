@@ -80,3 +80,7 @@ Instinct steps reuse `muse.approve_dispatch`, `muse.create_row`, and `muse.await
 
 ## D-024 — Instinct connection mode (2026-12-01)
 "Instinct (manual message + Google Sheet)" is `unconfigured` in demo mode or without a sheet, otherwise `live`. The reason states that waking is manual, the Sheet half was verified by the user's hand test, and automatic waking and email intake are unverified and unused. It replaces the static `unsupported` Instinct entry. A direct Instinct API remains unsupported.
+
+## D-025 — Instinct row asks for a fresh check and its time (2026-12-01)
+In the first real Instinct task (read-only Gradescope due dates), the result said "Verified live on Gradescope … 4:19 PM". The task was created at 4:51 PM, and Instinct finished 10 s after the user sent the wake message. Instinct most likely reused an earlier check. The row rules now say: check the live site now, don't reuse earlier results, and include the check time in result. Somi still can't verify freshness or accuracy. A result is validated for form only and shown as untrusted text, so the user spot-checks time-sensitive answers. Parsing the check time to flag stale results was rejected for now, because the result is free text.
+

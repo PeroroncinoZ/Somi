@@ -10,6 +10,12 @@ Review date: 2026-12-01 · Scope: the "Proposed design" and "Technical design" s
 
 **Revision 4 (2026-12-01):** Instinct uses Muse by operating Muse's website in a browser, signed in to your account. It creates the task or reminder, then checks the page to confirm it saved.
 
+**Status update (2026-12-01, after implementation; supersedes the status tags below where they conflict):**
+- The **Instinct bridge is [Implemented] and verified live** with the manual doorbell (Copy → you send by iMessage → "I sent it"). The `SOMI-ACK` connection test passed through Somi, and a real read-only Gradescope task completed. So "Somi → Instinct leg [Unknown]" (§P2 table, T5 item 5b, step 4 of the workflow table) is now verified for the manual doorbell. Email intake is still unused, and the automatic iMessage doorbell is still unbuilt.
+- Adopted from this review: one sheet with `assigned_to` (T3), manual doorbell first (D4), Duo → `needs_input` (T5.2, with a small deviation), a connection test per agent (T2), and "status ≠ pending → ignore" in the row. See docs/DECISIONS.md D-019–D-025.
+- The **Muse bridge** is still [Implemented] with its live test pending.
+- Current status lives in docs/PROGRESS.md and docs/INTEGRATIONS.md. This review is not kept in sync beyond this note.
+
 The review labels every claim with one of these tags:
 
 | Tag | Meaning |
