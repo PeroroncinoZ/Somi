@@ -9,15 +9,15 @@ export interface Dash {
   width: number;
 }
 
-// Streak bars: vertical position within the figure (%), thickness (px), colour, start delay (ms).
-const STREAKS: Array<[number, number, 'red' | 'green' | 'pale', number]> = [
-  [18, 3, 'red', 0], [27, 8, 'red', 25], [36, 4, 'green', 55], [45, 12, 'red', 10],
-  [52, 3, 'pale', 70], [60, 6, 'red', 35], [71, 4, 'red', 85], [83, 7, 'red', 45], [64, 2, 'green', 100],
+// Streak bars: vertical position within the figure (%), thickness (px), colour (pink main / blue alt / pale), start delay (ms).
+const STREAKS: Array<[number, number, 'main' | 'alt' | 'pale', number]> = [
+  [18, 3, 'main', 0], [27, 8, 'main', 25], [36, 4, 'alt', 55], [45, 12, 'main', 10],
+  [52, 3, 'pale', 70], [60, 6, 'main', 35], [71, 4, 'main', 85], [83, 7, 'main', 45], [64, 2, 'alt', 100],
 ];
 
 /**
  * The double-click dash, after the reference clip: Somi smears sideways into
- * red speed streaks (a little green) that shoot across the stretched window to
+ * speed streaks in Somi's colours (pink, a little blue) that shoot across the stretched window to
  * the landing spot at the screen edge. Main plays it for DASH_MS, then Compact.
  */
 export function DashFx({ dash, art }: { dash: Dash; art: ArtMap }) {

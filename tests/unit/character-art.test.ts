@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { BLUE_FILLED, CUTIN_ART, FACE_ART, GREETING, faceArt, greetingFrames, toArtMap } from '../../src/renderer/src/character/art-map';
+import { AGENT_ART, BLUE_FILLED, CUTIN_ART, FACE_ART, GREETING, faceArt, greetingFrames, toArtMap } from '../../src/renderer/src/character/art-map';
 import { FaceCard } from '../../src/renderer/src/character/FaceCard';
 import { derivePose } from '../../src/renderer/src/character/pose';
 import { CharacterState } from '../../src/shared/schemas';
@@ -43,14 +43,15 @@ describe('character art', () => {
   });
 
   it('every framed picture has a pink background: close-ups whose face fills the frame are not used', () => {
-    for (const stem of [...Object.values(FACE_ART), ...Object.values(CUTIN_ART)]) expect(BLUE_FILLED as readonly string[]).not.toContain(stem);
+    const agentHeads = Object.values(AGENT_ART).map((a) => a.fallback.stem);
+    for (const stem of [...Object.values(FACE_ART), ...Object.values(CUTIN_ART), ...agentHeads]) expect(BLUE_FILLED as readonly string[]).not.toContain(stem);
   });
 
   it('every image the UI asks for is produced by `npm run art:copy`', () => {
     const script = readFileSync(join(__dirname, '../../scripts/copy-character-art.mjs'), 'utf8');
     const poseFrames = CharacterState.options.flatMap((s) => [...derivePose(s, 'calm', false).frames, ...derivePose(s, 'smug', false).frames]);
-    for (const stem of new Set([...Object.values(FACE_ART), ...Object.values(CUTIN_ART), ...GREETING, ...poseFrames])) {
-      expect(script, stem).toContain(`'${stem}'`);
+    for (const stem of new Set([...Object.values(FACE_ART), ...Object.values(CUTIN_ART), ...GREETING, ...poseFrames, ...Object.values(AGENT_ART).flatMap((a) => [a.stem, a.fallback.stem])])) {
+      expect(script, stem).toMatch(new RegExp(`'${stem}(\\.png)?'`));
     }
   });
 });

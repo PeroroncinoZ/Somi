@@ -43,4 +43,18 @@ for (const [stem, size] of Object.entries(FILES)) {
   execFileSync('/usr/bin/sips', ['-Z', String(size), from, '--out', join(dest, `${stem}.png`)], { stdio: 'ignore' });
   copied++;
 }
+// Construct designs from images/ (also gitignored): Sera is already a cutout;
+// Seori sits on a flat dark background with a caption, so her copy is keyed
+// to transparency and cropped (the original is only read).
+const constructs = join(root, 'images');
+const sera = join(constructs, 'Ice-blue ponytail geometric character.png');
+const seori = join(constructs, 'Seori’s Flowing Ice-Blue Melody.png');
+if (existsSync(sera)) {
+  execFileSync('/usr/bin/sips', ['-Z', '900', sera, '--out', join(dest, 'sera-cutout.png')], { stdio: 'ignore' });
+  copied++;
+} else console.warn('images/: Sera design not found — the board uses a recoloured face');
+if (existsSync(seori)) {
+  execFileSync('/usr/bin/swift', [join(root, 'scripts/key-background.swift'), seori, join(dest, 'seori-cutout.png'), '900', '0.86'], { stdio: 'ignore' });
+  copied++;
+} else console.warn('images/: Seori design not found — the board uses a recoloured face');
 console.log(`Copied ${copied} images to ${dest} (gitignored).`);

@@ -167,6 +167,9 @@ The user supplied a screen recording (kept in gitignored `somi_images/video_refe
 - **Glitch timing (around 15.7–16.5 s, 65–66 s).** Red shapes blink on alternate frames, and green slashes cut through. The glitch idle action and the error state are now red-dominant with a little green, and blink speed-streak bars. **New "flicker" idle action**: a stepped sideways glitch-step and back, with red streaks blinking.
 - The rest of the design is unchanged: idle actions run only in the idle state and never under Reduce Motion.
 
+## D-040 — Motion effects in Somi's colours (2026-12-01, user request)
+The streaks, glitch splits, afterimages, wind-up, dash, and arrival effects modelled on the reference clip (D-039) used the clip's red and green. They now use Somi's palette through three tokens: `--fx-main` hot pink (255 92 180), the lead colour, taken from the body; `--fx-alt` pastel blue (120 210 255), the accent, taken from the hair; and `--fx-pale` (#ffe0f1). The eye glow in the wind-up and claw is blue, and the peek arrival flash is blue. The timing and shapes from the clip are unchanged. Error states keep their magenta shards, so a failure still looks different from an idle glitch.
+
 ## D-041 — Somi's model: Claude Haiku 5.5, brokered by main (2026-12-02, user decision D1)
 - **Model:** the user chose Claude Haiku 5.5 (`claude-haiku-5-5`) for its low cost. It's defined once (`src/shared/model.ts`), with no picker.
 - **SDK:** official `@anthropic-ai/sdk` 1.16.0; there are no shims or raw fetch.
@@ -203,6 +206,7 @@ The user supplied a screen recording (kept in gitignored `somi_images/video_refe
 ## D-044 — Approval status in the reply is written by code (2026-12-02, live finding)
 In the first live M2 run, the planner's reply said "Nothing's sent yet, so you can review it in Tasks first" for a read-only Sera task that ran automatically: its iMessage went out at once. The model replies before code assigns the tier, so it can't know. Now, after the model's reply, code appends one line per created task: "• <title>: running now, read-only, no approval needed.", "• <title>: running now (local action).", or "• <title>: waiting for your approval in Tasks." The planning prompt tells the model not to describe approval state, whether anything was sent, or completion. Tests cover all three lines and the live wording that triggered the fix.
 
+
 ## D-045 — Somi routes to a construct itself (2026-12-02, user request)
 In live use the planner asked the user which agent to use. Cause: overlapping capability descriptions (both could "look something up"; Instinct also listed "the web") and no routing rule. The planning prompt (`src/agents/persona.ts`) now forbids asking which construct to use and routes by rule: Ed, Canvas, Gradescope and other UW sign-in sites → Sera (Instinct); general web search, calendar and reminders, email and errands → Seori (Muse, per D-026); answerable questions and desktop opens → Somi itself. A cross-agent task starts with the lookup the other step depends on; for a calendar event that needs Sera's answer, Somi plans only the lookup and tells the user they can ask for the event once Sera reports back, without promising to add it itself (automatic chaining is the next milestone). A construct the user names wins. Capability descriptions in `src/agents/capabilities.ts` were narrowed to match. Approval tiers are unchanged: both `act` capabilities stay `ask`. Routing is model judgment guided by the prompt, not enforced by code.
 
@@ -218,3 +222,22 @@ In live use the planner asked the user which agent to use. Cause: overlapping ca
 - **Duplicates:** `calendar_workflows` (migration 0004) maps (mode, course, item) to the task ID in the event's description, the link, date and start. The same date asks before adding another; a new date asks, then updates the event that holds the original task ID (the mapping keeps that ID).
 - **Demo mode** uses the fixture academic adapter and the demo calendar, with the same checks. Demo mappings are kept separate from live ones.
 - **The completion message** is deterministic (date, source, author role, link) and not phrased by the model, so the facts can't drift.
+
+
+## D-047 — Agents control board (2026-12-02, user request)
+A new **Agents** tab in the chat window (also in the menu bar menu) shows the parts of Somi under the hood and which one holds each task right now.
+- **Model** (`src/shared/board.ts`, `buildBoard`), derived only from runtime state. Each active task goes to the lane that owns its *current step*: **Somi's core** (planner plus the built-in Academic, Calendar, and Desktop workers), **Seori** (the Muse worker), or **Sera** (the Instinct worker). Each construct also shows its latest finished task and its real connection state (`muse-bridge` / `instinct`: demo, live, not set up, or unsupported, with the reason). Lanes on task are listed most recent first.
+- **View** (`AgentsView.tsx`): Somi's card on top, Seori and Sera below, with links from Somi to each. The lane on task gets a lit card, a glowing, pulsing head, an "ON TASK" chip, its status (working / waiting, with the next check / needs your approval / waiting for Duo), the task and step, and a link that opens it in Tasks. The link line to it carries moving pink and blue dashes. Idle constructs are dimmed and show "Last: …" with a link, plus a Settings link when not set up. The view is read-only apart from opening a task or Settings; there are no fake controls.
+- **Heads.** The user's designs in `images/` (now gitignored like `somi_images/`): "Seori's Flowing Ice-Blue Melody" is Seori, and "Ice-blue ponytail geometric character" was taken to be Sera (the file name doesn't say). `npm run art:copy` copies Sera's cutout. It copies Seori with her flat dark background keyed to transparency by `scripts/key-background.swift` (a flood fill from the borders that stops at outlines) and the caption cropped off; the original is only read. Each head is a close crop of the full cutout on the pink frame, as is Somi's. Without those copies, a palette-swapped face stands in (Seori face-laugh in pink, Sera face-look in violet), then the vector portrait.
+- In demo mode, tasks always run on Somi's core, so Seori and Sera show as idle and "not set up". Their on-task state was checked with sample data in a rendered preview, and their mapping is covered by unit tests.
+
+## D-048 — Chat shows one live line per task, then only the result
+**Date:** 2026-12-02 · **Status:** accepted (user request)
+
+The user wants the chat to read like a messaging app: no hand-off notes ("I'll ask Seori…"), no approval details, and no "✓ Verified by Somi" line. Just a single "working on it" line that updates while the task runs and is replaced by the result.
+- **View only.** `src/shared/chat-timeline.ts` (`buildTimeline`) turns stored messages and tasks into what the chat shows. The runtime still writes every message, and Tasks still shows the full detail, approvals, receipts and the verified evidence. The engine is untouched.
+- **While a task is open**, all of its messages collapse into one live line at the point the task started. The line's status comes from real task state: getting started, working (step *i* of *n*), retrying, waiting for the result with the next check time, paused, or "Needs your OK". The last one has a "Review in Tasks →" link that opens the task. The approval itself stays in Tasks, where the recipient and scope are shown. The task title loses its "Muse:" / "Instinct:" prefix; who runs the task is shown on the Agents board.
+- **When it finishes**, only its last message shows (the result), at the point it arrived. The code-written "✓ Verified by Somi" line is hidden from the chat. DEMO and untrusted labels and failure reasons are kept. A cancelled task shows "Stopped: …".
+- **Thinking…** shows only while a send is in flight. No timers drive any status text.
+- Replies without a task (help, setup errors) show as they are.
+

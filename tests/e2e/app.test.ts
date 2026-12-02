@@ -167,6 +167,11 @@ describe('Somi desktop shell (built app)', () => {
     await waitFor(() => state(chat), (s) => s.shell.runtimeAvailable && s.snapshot !== null);
     await chat.getByTestId('chat-input').fill('Show a demo exam task');
     await chat.getByTestId('chat-send').click();
+    // The control board shows the demo task on Somi's core (built-in workers), not on Seori or Sera.
+    await chat.getByTestId('tab-agents').click();
+    await expect.poll(() => chat.getByTestId('agent-core').getAttribute('data-on-task'), { timeout: 10_000 }).toBe('true');
+    expect(await chat.getByTestId('agent-seori').getAttribute('data-on-task')).toBe('false');
+    expect(await chat.getByTestId('agent-sera').getAttribute('data-on-task')).toBe('false');
     const done = await waitFor(() => state(chat), (s) => s.snapshot!.tasks[0]?.status === 'succeeded');
     const taskId = done.snapshot!.tasks[0]!.id;
 

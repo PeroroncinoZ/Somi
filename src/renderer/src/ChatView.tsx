@@ -1,30 +1,38 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RuntimeSnapshot } from '../../shared/schemas';
+import { buildTimeline } from '../../shared/chat-timeline';
 
 const SUGGESTIONS = ['Show a demo exam task', 'Help', 'Open example.com'];
 
-export function ChatView({ snapshot, onOpenTasks }: { snapshot: RuntimeSnapshot | null; onOpenTasks: () => void }) {
+export function ChatView({ snapshot }: { snapshot: RuntimeSnapshot | null }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const messages = snapshot?.messages ?? [];
+  const timeline = buildTimeline(messages, snapshot?.tasks ?? [], sending);
 
   useEffect(() => {
     // Block body on purpose: newer Chromium returns a Promise from
     // scrollIntoView, which React would mistake for a cleanup function.
     void endRef.current?.scrollIntoView({ block: 'end' });
-  }, [messages.length]);
+  }, [timeline.length]);
 
   async function send(value: string) {
     const trimmed = value.trim();
     if (!trimmed || sending) return;
+    // Clear the composer at once, like a messaging app; the runtime shows the
+    // sent message right away. On failure, give the text back unless the user
+    // has already started typing something new.
+    setText('');
     setSending(true);
     setError(null);
     const res = await window.somi.sendChat(trimmed);
     setSending(false);
-    if (res.ok) setText('');
-    else setError(res.error);
+    if (!res.ok) {
+      setError(res.error);
+      setText((current) => (current === '' ? value : current));
+    }
   }
 
   return (
@@ -42,16 +50,39 @@ export function ChatView({ snapshot, onOpenTasks }: { snapshot: RuntimeSnapshot 
             </div>
           </div>
         )}
-        {messages.map((m) => (
-          <div key={m.id} className={`msg msg-${m.role}`} data-testid={`msg-${m.role}`}>
-            <div className="bubble">{m.content}</div>
-            {m.taskId && m.role === 'somi' && (
-              <button className="link small" onClick={onOpenTasks}>
-                View task →
-              </button>
-            )}
-          </div>
-        ))}
+        {timeline.map((item) => {
+          if (item.kind === 'thinking') {
+            return (
+              <div key={item.key} className="msg msg-somi" data-testid="msg-thinking">
+                <div className="bubble working-bubble">
+                  <span className="working-dot" aria-hidden="true" />
+                  <span className="working-status">Thinking…</span>
+                </div>
+              </div>
+            );
+          }
+          if (item.kind === 'working') {
+            return (
+              <div key={item.key} className="msg msg-somi" data-testid="msg-working" aria-live="polite">
+                <div className={`bubble working-bubble${item.needsYou ? ' needs-you' : ''}`}>
+                  <span className="working-dot" aria-hidden="true" />
+                  <span className="working-status">{item.status}</span>
+                  <span className="working-detail">{item.detail}</span>
+                </div>
+                {item.needsYou && (
+                  <button className="link small" onClick={() => void window.somi.openTask(item.taskId)}>
+                    Review in Tasks →
+                  </button>
+                )}
+              </div>
+            );
+          }
+          return (
+            <div key={item.key} className={`msg msg-${item.role}`} data-testid={`msg-${item.role}`}>
+              <div className="bubble">{item.text}</div>
+            </div>
+          );
+        })}
         <div ref={endRef} />
       </div>
       {error && <div className="alert error">{error}</div>}

@@ -282,6 +282,17 @@ Scope: interface only. No new integrations, no live model, and no voice. Design:
 ### Exact next action
 Run the manual checks above. Next milestone per IMPLEMENTATION_PLAN.md: M2 (live model planner), when requested.
 
+### Agents control board (2026-12-02, D-047)
+- A new **Agents** tab (also in the menu bar menu) shows Somi's core, Seori (Muse), and Sera (Instinct) with heads from the user's designs. It highlights which one holds each active task (ON TASK, glowing head, status, step, open-task link, lit link line), each construct's last task, and its real connection state.
+- Checks: `npm run typecheck`, `npm run lint`, `npm test` (252 tests, including 5 new `board` tests: lane by current step, approval on a Muse dispatch shows Seori, on-task ordering, last finished task per construct, connection state and planning), `npm run build`, and `npm run test:e2e` (5 pass, with and without the art; the demo task shows Somi's core on task and both constructs off task). Screenshots: idle board, core on task (demo), and a sample-data preview with Sera on task.
+- Manual: in live mode, start a real Instinct or Muse task and confirm the right construct lights up and returns to idle with "Last: …" afterwards.
+
+### Chat: live working line, result only (2026-12-02, D-048)
+- The composer clears as soon as a message is sent; the text comes back only if the send fails and nothing new was typed.
+- Each task shows as one live line in the chat ("Working on it… · step 2 of 5", "Waiting for the result · checking again at 12:47 PM", "Needs your OK" → Review in Tasks). When it finishes, the result replaces the line. Hand-off notes, approval details and the "✓ Verified by Somi" line stay in Tasks only.
+- Checks: `npm run typecheck`, `npm run lint`, `npm test` (258, including 6 new `chat-timeline` tests), `npm run build`, and `npm run test:e2e` (5 pass). Screenshots of the demo task show the live line changing and then only the DEMO result.
+- Manual: in live mode, send a Muse request and confirm the chat shows only the live line and then "Done …".
+
 ## M2 — Live model planner and approval policy — 2026-12-02
 
 Scope (user): Somi's own LLM, planning and routing to the existing Muse/Instinct bridges and desktop tools, and the approval policy. Out of scope: voice, the Ed-to-calendar workflow, new integrations, other agents.
@@ -361,3 +372,4 @@ Scope (user): Somi's own LLM, planning and routing to the existing Muse/Instinct
 ### Exact next action
 1. The user runs docs/CALENDAR_SETUP.md.
 2. The agent confirms it from the local records (task steps, grants, `calendar_workflows`) and updates INTEGRATIONS.md.
+

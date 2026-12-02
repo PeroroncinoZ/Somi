@@ -57,6 +57,7 @@ export class TrayController {
       { type: 'separator' },
       { label: 'Open Chat', accelerator: shortcut.registered ? shortcut.accelerator : undefined, click: () => this.actions.openChat('chat') },
       { label: 'Tasks', click: () => this.actions.openChat('tasks') },
+      { label: 'Agents', click: () => this.actions.openChat('agents') },
       {
         label: 'Character',
         submenu: (['companion', 'compact', 'hidden'] as DisplayMode[]).map((m) => ({

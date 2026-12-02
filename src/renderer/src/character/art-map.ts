@@ -32,6 +32,18 @@ export const FACE_ART: Record<Expression, string> = {
   listening: 'face-look',
 };
 
+/**
+ * Control-board heads: a close crop of each one's full-body cutout (the user's
+ * designs in images/ for Sera and Seori), on a pink frame. `crop` sizes and
+ * places the cutout inside the frame (% of the frame). Without those copies,
+ * a palette-swapped face stands in: Seori pink, Sera violet.
+ */
+export const AGENT_ART = {
+  core: { stem: 'capri-cutout', crop: { width: 200, left: -56, top: -34 }, fallback: { stem: 'capri-face', tint: null } },
+  seori: { stem: 'seori-cutout', crop: { width: 430, left: -160, top: -22 }, fallback: { stem: 'face-laugh', tint: '#ff5cb4' } },
+  sera: { stem: 'sera-cutout', crop: { width: 200, left: -54, top: -32 }, fallback: { stem: 'face-look', tint: '#9b6bff' } },
+} as const;
+
 export type CutinKind = CalloutKind | 'many';
 
 /** Callout art, all with pink backgrounds. "failed" uses the shocked face. */

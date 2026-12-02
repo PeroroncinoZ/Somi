@@ -3,6 +3,7 @@ import { UiTab } from '../../shared/ipc';
 import { TaskId, type CalloutEvent } from '../../shared/schemas';
 import { CONSTRUCT_NAME } from './character/FaceCard';
 import { useReducedMotion } from './character/useReducedMotion';
+import { AgentsView } from './AgentsView';
 import { ChatView } from './ChatView';
 import { SettingsView } from './SettingsView';
 import { TasksView } from './TasksView';
@@ -55,9 +56,9 @@ export function ChatApp() {
         )}
       </header>
       <nav className="tabs" role="tablist">
-        {(['chat', 'tasks', 'settings'] as const).map((t) => (
+        {(['chat', 'tasks', 'agents', 'settings'] as const).map((t) => (
           <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)} data-testid={`tab-${t}`}>
-            {t === 'chat' ? 'Chat' : t === 'tasks' ? `Tasks${active ? ` (${active})` : ''}` : 'Settings'}
+            {t === 'chat' ? 'Chat' : t === 'tasks' ? `Tasks${active ? ` (${active})` : ''}` : t === 'agents' ? 'Agents' : 'Settings'}
           </button>
         ))}
       </nav>
@@ -84,8 +85,9 @@ export function ChatApp() {
       )}
       {state && state.shell.notices.length > 0 && tab !== 'settings' && <Notices notices={state.shell.notices} />}
       <main className="content">
-        {tab === 'chat' && <ChatView snapshot={snap} onOpenTasks={() => setTab('tasks')} />}
+        {tab === 'chat' && <ChatView snapshot={snap} />}
         {tab === 'tasks' && <TasksView snapshot={snap} focus={focusTask} />}
+        {tab === 'agents' && <AgentsView snapshot={snap} onOpenSettings={() => setTab('settings')} />}
         {tab === 'settings' && state && <SettingsView state={state} />}
       </main>
     </div>

@@ -12,4 +12,5 @@ config/somi.local.json
 .env.*
 # Third-party character art: local use only — never commit or package
 somi_images/
+images/
 src/renderer/src/assets/character/

@@ -66,7 +66,7 @@ export type CalloutShow = z.infer<typeof CalloutShow>;
 export const IPC_EVENT_FOCUS_TASK = 'ui:focus-task';
 /** main → companion window: pointer offset from the companion (screen px), so Somi can glance at it. */
 export const IPC_EVENT_POINTER = 'companion:pointer';
-export const UiTab = z.enum(['chat', 'tasks', 'settings']);
+export const UiTab = z.enum(['chat', 'tasks', 'agents', 'settings']);
 export type UiTab = z.infer<typeof UiTab>;
 
 /** Uniform result envelope so the renderer never sees raw exceptions. */
