@@ -152,7 +152,7 @@ Responsibilities:
 - **Renderer:** presentation and user input only. No Node integration, secrets, direct database access, arbitrary filesystem access, or direct external writes.
 - **Main:** windows, menu bar, shortcut, notifications, credential broker, typed local desktop executors, validated IPC.
 - **Task runtime:** single owner of database mutations, planning, agent routing, permission checks, durable jobs, and action reconciliation. Main exposes private credential access only to trusted adapters, never the renderer or model.
-- **Model provider:** proposes structured plans and tool requests. It does not mutate workflow state directly or decide that an external write succeeded.
+- **Model provider:** proposes structured plans and tool requests. It does not mutate workflow state directly or decide that an external write succeeded. As built in M2 (D-041): Claude Haiku 5.5 (`claude-haiku-5-5`) through the official `@anthropic-ai/sdk`, called only from main (`src/main/claude.ts`) with a key held in the safeStorage secret store. The runtime sends a validated, redacted `ModelRequest` over the main ⇄ runtime protocol and stays network-free (like the Google broker, D-015). Demo mode, and live mode without a key, use the deterministic planner.
 - **Adapters:** implement typed external operations and return observed results with receipts. Built-in and third-party agents use the same boundary.
 
 No public local HTTP server is required. Prefer Electron IPC and private process messaging. Runtime implementation must not block the UI thread.
@@ -172,6 +172,26 @@ These are logical roles, not separate trained models. Do not create model calls 
 Routing order: capability exists; correct account and course access; granted permissions; live/demo compatibility; availability; recorded reliability; cost and latency. Never route just because a product is described as generally smarter.
 
 Default limits: one active write per account/resource, at most two concurrent read jobs, at most eight model turns per task execution segment, and a configurable total token limit. A resumed external event creates a new segment but still counts against the task's cumulative budget. On a limit, pause with an explanation; do not loop indefinitely. Track tokens and calls; show dollar estimates only when actual applicable pricing is known.
+
+**As built in M2:**
+- **One planning call per user turn,** with structured output (`messages.parse` plus a zod schema, effort `medium`). At most one retry, and only for unreadable output.
+- **One short phrasing call per finished agent task** (effort `low`).
+- **Limits:** at most eight model calls per task. A daily token budget (rolling 24 h, set in Settings) pauses free-form requests with an explanation. No model calls while polling.
+- **Model output is checked by code:** the model returns `{reply, steps[]}`, and code validates each step against the capability table (`src/agents/capabilities.ts`). An unknown capability or agent becomes no task, with an explanation. Valid steps become ordinary tasks through the existing planners, engine, grants and effect journal; there is no second execution path.
+- **Fixed commands** (connection tests, and "Ask Sera/Muse to …" when the model is unavailable) never need the model.
+- **What the model sees:** recent chat with emails, phone numbers, Sheets links and IDs removed, plus capability names. Agent results are sent as delimited untrusted data and can only change a chat message's wording. A code-written evidence line is always appended (T10).
+
+### 7a. Approval policy (M2)
+
+Code assigns each planned step a tier from its capability and its declared effect. The model's effect can raise a tier, never lower it (D-042).
+
+| Tier | When | What happens |
+| --- | --- | --- |
+| AUTO | Chat-only replies; desktop open URL/app (allowlist); connection tests; read-only agent tasks (`muse.read`, `instinct.read` with effect `read`) | A grant with source `policy:auto` is created with the task, so it runs without the approval card; Cancel still works. Read-only rows get the fixed read-only clause. |
+| AUTO + NOTIFY | Effect `write_own` on a resource that matches a saved preference (e.g. an event on the configured calendar, from the next milestone) | Grant `policy:auto_notify`; runs; the completion callout and chat message say what was done, with the link. No capability uses it yet. |
+| ASK | `act` capabilities; effect `write_external` (posts, replies, submissions, messages or emails to other people, purchases, bookings); deletions; account or settings changes; `write_own` without a matching saved resource; anything the planner marks with `needs_user_reason`; anything not in the table; every agent step when Settings → Ask before is "Every agent task" | The existing approval card; grant `user_approval` |
+
+Fixed commands keep their explicit approval card. The never-resend rules are unchanged in every tier.
 
 ## 8. Shared contracts
 

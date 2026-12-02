@@ -10,13 +10,6 @@ import type { CapabilityAdapter } from './types';
  */
 export const STATIC_CONNECTIONS: ConnectionInfo[] = [
   {
-    id: 'model-provider',
-    label: 'Language model',
-    mode: 'unconfigured',
-    reason: 'Live planning arrives in M2. Demo mode uses a deterministic planner and sends nothing to any provider.',
-    capabilities: [],
-  },
-  {
     id: 'google-calendar',
     label: 'Google Calendar',
     mode: 'unconfigured',

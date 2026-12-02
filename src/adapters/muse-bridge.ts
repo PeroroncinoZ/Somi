@@ -37,6 +37,7 @@ import {
   type MuseRow,
   type MuseSettings,
 } from '../shared/muse';
+import { READ_ONLY_CLAUSE } from '../agents/capabilities';
 import { DEFAULT_INSTINCT_SETTINGS, ImessageHandle, type InstinctSettings, type MessagesBridge } from '../shared/messages';
 import type { ActionReceipt, AgentJob, AgentResult } from '../shared/schemas';
 import type { Clock } from '../runtime/clock';
@@ -64,6 +65,8 @@ export const MuseScope = z
     senderEmail: z.email().optional(),
     /** Instinct only: the handle Somi sends the wake iMessage to (automatic doorbell). Absent = manual doorbell. */
     imessageTo: ImessageHandle.optional(),
+    /** M2 approval policy: a read-only task (ran without asking). The row carries the fixed read-only clause. */
+    readOnly: z.boolean().optional(),
     pollIntervalSec: z.number().int(),
     expiryHours: z.number().int(),
   })
@@ -479,7 +482,7 @@ export function composeMuseEmail(scope: Omit<MuseScope, 'agent'> & { agent?: Bri
     `Row ${row} (task_id = ${scope.museTaskId}, assigned_to = muse)`,
     '',
     "Instruction (also in the row's instruction column):",
-    scope.instruction,
+    rowInstruction({ ...scope, agent: 'muse' }),
     '',
     'When you are done, update only that row:',
     '- status: completed, failed, or needs_input',
@@ -513,8 +516,9 @@ export function connectionTestInstruction(nonce: string, agent: BridgeAgent = 'm
  * instruction as is (the email carries the rules). Instinct gets no email, so
  * its row carries the rules itself (SOMI_DESIGN.md §4b).
  */
-export function rowInstruction(scope: Pick<MuseScope, 'agent' | 'museTaskId' | 'instruction'> & { kind?: MuseScope['kind'] }): string {
-  if (scope.agent !== 'instinct') return scope.instruction;
+export function rowInstruction(scope: Pick<MuseScope, 'agent' | 'museTaskId' | 'instruction'> & { kind?: MuseScope['kind']; readOnly?: boolean }): string {
+  const task = scope.readOnly ? `${scope.instruction}\n${READ_ONLY_CLAUSE}` : scope.instruction;
+  if (scope.agent !== 'instinct') return task;
   const rules = [
     `Before you start, check this row's status. If it is not "pending", do nothing and stop.`,
     `When you start, set status to in_progress. Change only this row (task_id ${scope.museTaskId}); never edit other rows.`,
@@ -527,7 +531,7 @@ export function rowInstruction(scope: Pick<MuseScope, 'agent' | 'museTaskId' | '
       : [`If the task needs information from a website, check the live site now; do not reuse results from earlier checks or conversations. In result, include the time you checked.`]),
     `When finished, set status to completed (result = your answer), failed (result = why), or needs_input (result = your question), and set completed_at to the current date and time (ISO 8601).`,
   ];
-  return [`Somi task ${scope.museTaskId} for Instinct. Rules:`, ...rules.map((r, i) => `${i + 1}. ${r}`), `Task: ${scope.instruction}`].join('\n');
+  return [`Somi task ${scope.museTaskId} for Instinct. Rules:`, ...rules.map((r, i) => `${i + 1}. ${r}`), `Task: ${task}`].join('\n');
 }
 
 /** Instinct tends to answer in chat, which Somi never reads (observed live, D-033). */

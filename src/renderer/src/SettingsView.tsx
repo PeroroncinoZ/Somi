@@ -15,6 +15,7 @@ export function SettingsView({ state }: { state: AppState }) {
   const prefs = snap?.preferences;
   const [shortcut, setShortcut] = useState(state.shell.shortcut.accelerator || prefs?.shortcut || '');
   const [shortcutMsg, setShortcutMsg] = useState<string | null>(null);
+  const modelMode = state.shell.effectiveMode === 'live' && state.shell.model.configured ? 'live' : 'unconfigured';
 
   async function applyShortcut() {
     const res = await window.somi.setShortcut(shortcut.trim());
@@ -133,6 +134,19 @@ export function SettingsView({ state }: { state: AppState }) {
               <div className="muted">{c.reason}</div>
             </li>
           ))}
+          <li data-testid="model-connection">
+            <div className="conn-head">
+              <strong>Language model (Claude Haiku 5.5)</strong>
+              <span className={`badge badge-mode-${modelMode}`}>{modelMode}</span>
+            </div>
+            <div className="muted">
+              {state.shell.effectiveMode !== 'live'
+                ? 'Demo mode uses the deterministic planner and sends nothing to any provider.'
+                : state.shell.model.configured
+                  ? 'claude-haiku-5-5 through the Anthropic API, called from the main process with your key. One planning call per message; one short call to phrase a finished agent result.'
+                  : 'Add a Claude API key in Settings → Model. Until then Somi understands fixed commands only.'}
+            </div>
+          </li>
           <li>
             <div className="conn-head">
               <strong>Desktop tools (open URL / app)</strong>

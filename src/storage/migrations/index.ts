@@ -1,5 +1,6 @@
 import { migration0001 } from './0001_initial';
 import { migration0002 } from './0002_input_requests';
+import { migration0003 } from './0003_model_usage';
 
 export interface Migration {
   version: number;
@@ -7,4 +8,4 @@ export interface Migration {
   sql: string;
 }
 
-export const migrations: readonly Migration[] = [migration0001, migration0002];
+export const migrations: readonly Migration[] = [migration0001, migration0002, migration0003];

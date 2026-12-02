@@ -1,0 +1,229 @@
+/**
+ * Somi's planners (M2). A ModelProvider turns a user message into a reply
+ * plus tasks, and may phrase a finished agent result. Two implementations:
+ * - DeterministicProvider: the existing demo planner (demo mode, and live
+ *   mode without a key). Never calls a model.
+ * - ClaudeProvider: asks Claude (through main) for a structured plan, then
+ *   code validates every step against the capability table, assigns its
+ *   approval tier, and builds ordinary tasks with the existing planners.
+ *   The model proposes; code decides what runs and what needs approval.
+ */
+import { DEFAULT_PACING, planDemoRequest, planOpenApp, planOpenUrl, type DemoPacing, type Plan } from './demo-planner';
+import { findCapability, tierFor, type Tier } from './capabilities';
+import { planInstinctTask, planMuseTask } from './muse-planner';
+import { normalizeUrl, resolveAppId } from '../shared/desktop';
+import { MAX_INSTRUCTION_LENGTH, museSettingsComplete, sheetSettingsComplete } from '../shared/muse';
+import { PlannerOutput, redactForModel, type ModelBridge, type ModelErrorCode, type ModelResult, type ModelUsage, type PlannerStep } from '../shared/model';
+import type { Preferences } from '../shared/schemas';
+
+export type TaskPlan = Extract<Plan, { kind: 'task' }>;
+export interface TurnPlan {
+  reply: string;
+  tasks: TaskPlan[];
+  /** Set when the model couldn't be used at all (no key, demo, budget): the engine falls back to fixed commands. */
+  unavailable?: 'not_configured' | 'demo_mode' | 'budget';
+}
+
+export interface PlanContext {
+  /** The new user message. */
+  text: string;
+  /** Earlier conversation, oldest first (without the new message). */
+  history: ReadonlyArray<{ role: 'user' | 'somi' | 'system'; content: string }>;
+  prefs: Preferences;
+  now: Date;
+  randomBytes: (n: number) => Buffer;
+  pacing?: DemoPacing;
+  /** Google connected etc., for Muse/Instinct steps. */
+  bridgeReady: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** null when a model call may be made; otherwise the reason it may not (budget). */
+  modelAllowed: () => string | null;
+  recordUsage: (purpose: 'plan' | 'phrase', outcome: string, usage: ModelUsage | undefined) => void;
+}
+
+export interface PhraseInput {
+  title: string;
+  construct: 'Seori' | 'Sera';
+  outcome: 'completed' | 'failed';
+  /** The agent's own words (untrusted) or the failure reason. */
+  result: string;
+}
+
+export interface ModelProvider {
+  readonly kind: 'deterministic' | 'claude';
+  plan(ctx: PlanContext): Promise<TurnPlan>;
+  /** A short reply in Somi's voice, or null to keep the deterministic message. */
+  phrase(input: PhraseInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null>;
+}
+
+function fromPlan(plan: Plan): TurnPlan {
+  return plan.kind === 'reply' ? { reply: plan.reply, tasks: [] } : { reply: plan.reply, tasks: [plan] };
+}
+
+export class DeterministicProvider implements ModelProvider {
+  readonly kind = 'deterministic' as const;
+  async plan(ctx: PlanContext): Promise<TurnPlan> {
+    return fromPlan(planDemoRequest(ctx.text, ctx.now, ctx.pacing ?? DEFAULT_PACING));
+  }
+  async phrase(): Promise<string | null> {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+const HISTORY_TURNS = 12;
+const TURN_CHARS = 2000;
+
+/** Recent conversation as model turns: redacted, bounded, starting with a user turn, same-role turns merged. */
+export function toModelTurns(history: PlanContext['history'], text: string): { role: 'user' | 'assistant'; content: string }[] {
+  const raw = [...history.filter((m) => m.role !== 'system').slice(-HISTORY_TURNS), { role: 'user' as const, content: text }];
+  const turns: { role: 'user' | 'assistant'; content: string }[] = [];
+  for (const m of raw) {
+    const role = m.role === 'user' ? 'user' : 'assistant';
+    const content = redactForModel(m.content).slice(0, TURN_CHARS).trim();
+    if (!content) continue;
+    const last = turns[turns.length - 1];
+    if (last && last.role === role) last.content = `${last.content}\n\n${content}`.slice(-TURN_CHARS * 2);
+    else turns.push({ role, content });
+  }
+  while (turns[0]?.role === 'assistant') turns.shift();
+  return turns;
+}
+
+const ERROR_REPLY: Record<ModelErrorCode, string> = {
+  not_configured:
+    'I need a Claude API key for free-form requests (Settings → Model). Fixed commands still work: "Test Muse connection", "Test Instinct connection", "Ask Sera to …", "Open <site>".',
+  demo_mode: 'Demo mode never calls a language model.',
+  auth: 'Claude rejected my API key. Check it in Settings → Model.',
+  permission: "This API key isn't allowed to use Claude Haiku 5.5. Check the key's workspace in the Anthropic Console.",
+  rate_limited: 'Claude is rate-limiting me right now. Give it a minute and ask again. Fixed commands still work meanwhile.',
+  overloaded: 'Claude is overloaded right now. Try again in a moment. Fixed commands still work meanwhile.',
+  network: "I can't reach Claude right now (network). Fixed commands still work.",
+  refusal: 'Claude declined that request, so I won’t act on it.',
+  max_tokens: 'My plan ran too long to use. Try a shorter request?',
+  invalid_output: "I couldn't make sense of my own plan twice in a row. Try rephrasing?",
+  bad_request: 'Claude rejected the request. Nothing was started.',
+  server: 'Claude returned an error. Nothing was started; try again in a bit.',
+};
+
+export function modelErrorReply(code: ModelErrorCode): string {
+  return ERROR_REPLY[code];
+}
+
+const BRIDGE_SCOPES = {
+  muse: ['muse.create_row', 'muse.send_email'],
+  instinct: (imessage: boolean) => ['muse.create_row', ...(imessage ? ['bridge.send_imessage'] : [])],
+};
+
+/** A validated step → a task plan with its approval tier applied, or the reason it can't run. */
+export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ plan: TaskPlan; tier: Tier } | { problem: string }> {
+  const spec = findCapability(step);
+  if (!spec) return { problem: `I can't do "${step.agent} ${step.capability}" yet, so I didn't start anything for it.` };
+  const tier = tierFor(step, ctx.prefs);
+  const instruction = step.instruction.trim();
+
+  if (step.agent === 'desktop') {
+    let plan: TaskPlan;
+    if (step.capability === 'open_url') {
+      const url = normalizeUrl(instruction);
+      if (!url) return { problem: `"${instruction.slice(0, 80)}" isn't a web address I can open.` };
+      plan = planOpenUrl(url);
+    } else {
+      const app = resolveAppId(instruction);
+      if (!app) return { problem: `"${instruction.slice(0, 40)}" isn't one of the apps I'm allowed to open.` };
+      plan = planOpenApp(app);
+    }
+    // Local actions have no approval card; anything that would need one becomes an explicit fixed command.
+    if (tier !== 'auto') return { problem: `I'd rather you confirm that one yourself: type "Open ${instruction.slice(0, 80)}".` };
+    return { plan: { ...plan, grantSource: 'policy:auto' }, tier };
+  }
+
+  const settings = ctx.prefs.muse;
+  const readOnly = spec.readOnly === true;
+  const intent =
+    step.capability === 'connection_test'
+      ? ({ kind: 'connection_test' } as const)
+      : ({ kind: 'general', instruction } as const);
+  if (intent.kind === 'general' && (instruction.length < 3 || instruction.length > MAX_INSTRUCTION_LENGTH)) {
+    return { problem: 'That request for the agent was empty or too long, so I didn’t start it.' };
+  }
+
+  let plan: Plan;
+  let scopes: string[];
+  if (step.agent === 'muse') {
+    if (!museSettingsComplete(settings)) return { problem: "Seori (Muse) isn't set up yet: Settings → Muse bridge." };
+    const ready = await ctx.bridgeReady();
+    if (!ready.ok) return { problem: `I can't reach Seori yet: ${ready.reason}` };
+    plan = planMuseTask(intent, settings, ctx.now, ctx.randomBytes, { readOnly });
+    scopes = BRIDGE_SCOPES.muse;
+  } else {
+    if (!sheetSettingsComplete(settings)) return { problem: "Sera (Instinct) isn't set up yet: Settings → Muse bridge (shared sheet)." };
+    const doorbell = ctx.prefs.instinct;
+    if (doorbell.doorbell === 'imessage' && !doorbell.handle) return { problem: "Sera's iMessage handle isn't set (Settings → Instinct doorbell)." };
+    const ready = await ctx.bridgeReady();
+    if (!ready.ok) return { problem: `I can't reach Sera yet: ${ready.reason}` };
+    plan = planInstinctTask(intent, settings as typeof settings & { spreadsheetId: string; sheetName: string }, ctx.now, ctx.randomBytes, doorbell, { readOnly });
+    scopes = BRIDGE_SCOPES.instinct(doorbell.doorbell === 'imessage' && doorbell.handle !== null);
+  }
+  if (plan.kind !== 'task') return { problem: plan.reply };
+  // ASK: no grant, so the existing approval card stops the task. AUTO: a policy grant lets it run.
+  return tier === 'ask' ? { plan, tier } : { plan: { ...plan, grantScopes: scopes, grantSource: `policy:${tier}` }, tier };
+}
+
+const MAX_PLAN_ATTEMPTS = 2; // one retry for unreadable output
+
+export class ClaudeProvider implements ModelProvider {
+  readonly kind = 'claude' as const;
+  constructor(private readonly bridge: ModelBridge) {}
+
+  private async call(purpose: 'plan' | 'phrase', messages: { role: 'user' | 'assistant'; content: string }[], record: PlanContext['recordUsage']): Promise<ModelResult> {
+    const res = await this.bridge.call({ purpose, messages });
+    record(purpose, res.ok ? 'ok' : res.code, res.ok ? res.usage : res.usage);
+    return res;
+  }
+
+  async plan(ctx: PlanContext): Promise<TurnPlan> {
+    const blocked = ctx.modelAllowed();
+    if (blocked) return { reply: blocked, tasks: [], unavailable: 'budget' };
+    const messages = toModelTurns(ctx.history, ctx.text);
+    let output: PlannerOutput | null = null;
+    for (let attempt = 1; attempt <= MAX_PLAN_ATTEMPTS && !output; attempt++) {
+      const res = await this.call('plan', messages, ctx.recordUsage);
+      if (!res.ok) {
+        if (res.code === 'not_configured' || res.code === 'demo_mode') return { reply: modelErrorReply(res.code), tasks: [], unavailable: res.code };
+        // Only unreadable output is retried; rate limits, refusals etc. are reported once.
+        if (res.code === 'invalid_output' && attempt < MAX_PLAN_ATTEMPTS && !ctx.modelAllowed()) continue;
+        return { reply: modelErrorReply(res.code), tasks: [] };
+      }
+      const parsed = PlannerOutput.safeParse(res.output);
+      if (parsed.success) output = parsed.data;
+      else if (attempt >= MAX_PLAN_ATTEMPTS || ctx.modelAllowed()) return { reply: modelErrorReply('invalid_output'), tasks: [] };
+    }
+    if (!output) return { reply: modelErrorReply('invalid_output'), tasks: [] };
+
+    const tasks: TaskPlan[] = [];
+    const problems: string[] = [];
+    for (const step of output.steps) {
+      const built = await buildStep(step, ctx);
+      if ('problem' in built) problems.push(built.problem);
+      else tasks.push(built.plan);
+    }
+    const reply = problems.length ? `${output.reply}\n\n${problems.join('\n')}` : output.reply;
+    return { reply, tasks };
+  }
+
+  async phrase(input: PhraseInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null> {
+    if (ctx.modelAllowed()) return null;
+    const content = [
+      `Task: ${redactForModel(input.title).slice(0, 300)}`,
+      `Construct: ${input.construct}`,
+      `Verified status (from Somi's code): ${input.outcome}`,
+      '<agent_result>',
+      // The agent can't close the delimiter early: its own tags are neutralized.
+      redactForModel(input.result).replace(/<\/?\s*agent_result\b[^>]*>/gi, '[tag]').slice(0, 4000),
+      '</agent_result>',
+    ].join('\n');
+    const res = await this.call('phrase', [{ role: 'user', content }], ctx.recordUsage);
+    return res.ok && res.text ? res.text : null;
+  }
+}

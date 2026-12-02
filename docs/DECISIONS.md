@@ -166,3 +166,36 @@ The user supplied a screen recording (kept in gitignored `somi_images/video_refe
   - **New "claw" idle action**: hand up beside the face, snapping between three held poses, head turned toward it, green eye glow.
 - **Glitch timing (around 15.7–16.5 s, 65–66 s).** Red shapes blink on alternate frames, and green slashes cut through. The glitch idle action and the error state are now red-dominant with a little green, and blink speed-streak bars. **New "flicker" idle action**: a stepped sideways glitch-step and back, with red streaks blinking.
 - The rest of the design is unchanged: idle actions run only in the idle state and never under Reduce Motion.
+
+## D-041 — Somi's model: Claude Haiku 5.5, brokered by main (2026-12-02, user decision D1)
+- **Model:** the user chose Claude Haiku 5.5 (`claude-haiku-5-5`) for its low cost. It's defined once (`src/shared/model.ts`), with no picker.
+- **SDK:** official `@anthropic-ai/sdk` 1.16.0; there are no shims or raw fetch.
+- **Request shape, verified against the official docs:**
+  - effort is set explicitly through `output_config.effort`: `medium` for planning, `low` for phrasing
+  - no `thinking` parameter (adaptive is the default; a thinking budget is rejected)
+  - no temperature, top_p or top_k, and no assistant prefill
+  - structured plans come through `messages.parse` + `zodOutputFormat` and are re-validated with zod in the runtime
+  - `stop_reason` is checked first: `refusal` and `max_tokens` are plain errors (Haiku 5.5 has no server-side refusal fallback)
+  - errors are mapped by SDK class (`AuthenticationError`, `PermissionDeniedError`, `RateLimitError`, `OverloadedError`, `APIConnectionError`, `BadRequestError`, `InternalServerError`)
+- **No automatic retries** (`maxRetries: 0`), so a rate limit or overload produces one clear chat message.
+- **The key** comes from the clipboard into main (`model:import-key`), is stored with the safeStorage secret store (no plaintext fallback), and the clipboard is cleared. The renderer only ever sees "configured: yes/no". The key never enters prompts, logs or the database.
+- **The runtime stays network-free:** it sends a redacted `ModelRequest`, and main redacts again.
+- **Demo mode** never constructs the client, and the runtime gets no model bridge.
+- **Connections:** the language-model row is rendered from main's own state, so it never claims "live" without a stored key.
+
+## D-042 — Approval policy: AUTO / AUTO + NOTIFY / ASK, decided by code (2026-12-02, user-specified)
+- **How a tier is set:** `tierFor()` in `src/agents/capabilities.ts` takes the higher of the capability's base tier and the tier implied by the model's declared effect. `needs_user_reason` forces ASK, and so does the Settings choice "Every agent task" (for agent steps).
+- **Capability split:** agents have separate `read` (base AUTO) and `act` (base ASK) capabilities, so a model that calls a write "read" still gets ASK.
+- **Grants record the reason:** AUTO tasks get a grant with source `policy:auto` (or `policy:auto_notify`) at creation, and an activity entry explains why they ran without asking. TaskView shows it as `policy`.
+- **AUTO + NOTIFY** is implemented in the policy and unit-tested with a test-only capability. No live capability uses it until the calendar milestone adds a saved calendar.
+- **Read-only agent tasks** append the user's fixed clause to the row: "Read only: do not post, submit, send, buy, delete or change anything; if the task needs that, set needs_input and explain."
+- **Residual risk:** read-only enforcement on Instinct and Muse is an instruction they may not follow. Both hold the user's logins (UW NetID, Muse, Gmail), and Somi can't technically stop them from writing. Somi's guarantee covers only what Somi itself sends.
+- **Automatic agent tasks wake the agent automatically** (the Muse email, or the iMessage to Instinct when that doorbell is on). Both go to the user's own agents, never to other people.
+- **Unchanged:** the never-resend rules in every tier, and Cancel works on any running task.
+
+## D-043 — M2 routing details (2026-12-02)
+- **Fixed commands keep their explicit approval:** "Test Muse connection", "Test Instinct connection" and invalid bridge phrases never reach the model. "Ask Sera/Muse to …" goes to the model when it's available (so read-only requests get AUTO), and back to the fixed path when there's no key, in demo mode, or when the budget is exhausted. The existing bridge tests are unaffected.
+- **Plan size:** each planned step becomes its own task, at most three per turn. Passing one step's output into the next is M5.
+- **Desktop steps** run only at AUTO. A desktop step that would need approval becomes a suggestion to type the fixed "Open …" command, because local actions have no approval card.
+- **Budgets:** a rolling 24 h token budget (default 200,000, in Settings) and at most eight model calls per task. Usage per call (tokens only, no text) is stored in a new `model_usage` table (migration 0003) and shown in Settings.
+- **Phrasing:** the finished agent task's chat message is replaced by the phrased text plus a code-written evidence line ("✓ Verified by Somi: <task id> · row N · completed_at …"). If phrasing fails or is over budget, the deterministic message stays. Connection tests aren't phrased.

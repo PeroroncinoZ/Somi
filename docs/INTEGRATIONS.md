@@ -104,4 +104,18 @@ Status: unconfigured. The demo uses a simulated calendar (`src/adapters/demo-cal
 Remaining blocker and next useful action: M3.
 
 ## Language model provider
-Status: unconfigured. Demo mode uses a deterministic planner (`src/agents/demo-planner.ts`) and makes no model requests. A provider adapter arrives in M2.
+Product / account type: the Anthropic API with the user's own API key (console.anthropic.com).
+Model: Claude Haiku 5.5, `claude-haiku-5-5` (D-041). SDK: `@anthropic-ai/sdk` 1.16.0 (current on npm, 2026-12-02).
+Official documentation verified (2026-12-02):
+- Models overview: https://platform.claude.com/docs/en/about-claude/models/overview.md (ID without a date suffix; 1M context, 128K output)
+- Effort: https://platform.claude.com/docs/en/build-with-claude/effort.md (`output_config.effort`; low–max; Haiku 5.5 default `medium`)
+- Thinking: https://platform.claude.com/docs/en/build-with-claude/thinking.md (adaptive by default on Haiku 5.5; a thinking budget is a 400; non-default sampling values are a 400)
+- Structured outputs: https://platform.claude.com/docs/en/build-with-claude/structured-outputs.md (`output_config.format`, `zodOutputFormat`, `parsed_output`; refusal and max_tokens can still occur)
+- Errors: https://platform.claude.com/docs/en/api/errors.md (429 `rate_limit_error`, 529 `overloaded_error` → `OverloadedError` in TypeScript)
+- Refusals and fallback: https://platform.claude.com/docs/en/build-with-claude/refusals-and-fallback.md (Haiku 5.5 has no server-side fallback)
+The installed SDK was also checked locally: the exports `OverloadedError`, `APIConnectionTimeoutError` and `messages.parse` exist, and `zodOutputFormat` emits a strict JSON schema.
+Authentication mechanism: an API key in main, encrypted with safeStorage (Keychain-backed); never in the renderer, prompts, logs or the database.
+Interface: `messages.parse` (plan) and `messages.create` (phrase), non-streaming, `maxRetries: 0`, 60 s timeout.
+Data sent: recent chat with emails, phone numbers, Sheets links and IDs removed; the capability list; for phrasing, the task title and the agent's result as delimited untrusted text. No credentials, Sheet IDs, addresses or phone numbers.
+Test performed and observed result: automated only (`tests/unit/claude-service.test.ts` with a fake SDK client; `tests/unit/model-planner.test.ts` and `tests/integration/model-planner-flow.test.ts` with a fake broker; no network). **Live: pending**; the user runs docs/MODEL_SETUP.md.
+Status: implemented; live test pending.

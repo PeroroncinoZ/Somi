@@ -35,9 +35,10 @@ export function openLiveRuntime(
   google: import('./fake-google').FakeGoogle,
   ids = sequentialIds(),
   messages?: import('./fake-messages').FakeMessages,
+  model?: import('./fake-model').FakeModel,
 ): Runtime {
   return createRuntime({
-    dataDir: dir, clock, ids, desktop: new FakeDesktop(), google, messages, mode: 'live', pacing: PACING,
+    dataDir: dir, clock, ids, desktop: new FakeDesktop(), google, messages, model, mode: 'live', pacing: PACING,
     autoSchedule: false, random: () => 0.5, randomBytes: seqBytes(),
   });
 }

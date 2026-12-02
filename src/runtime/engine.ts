@@ -13,6 +13,8 @@ import { CreateRowOutput, MuseScope, instinctWakeMessage } from '../adapters/mus
 import { museResourceScope, parseBridgeIntent, planInstinctTask, planMuseTask } from '../agents/muse-planner';
 import { museSettingsComplete, sheetSettingsComplete } from '../shared/muse';
 import { DEFAULT_PACING, planDemoRequest, type DemoPacing, type Plan } from '../agents/demo-planner';
+import { ClaudeProvider, DeterministicProvider, type ModelProvider, type PlanContext, type TaskPlan, type TurnPlan } from '../agents/model-planner';
+import type { ModelBridge, ModelUsage } from '../shared/model';
 import { WORKERS, type WorkerId } from '../agents/workers';
 import { deriveCharacterState } from '../shared/character';
 import { DesktopRequest, type DesktopResult } from '../shared/desktop';
@@ -48,6 +50,8 @@ export interface EngineOptions {
   mode?: 'demo' | 'live';
   /** Live only: whether a Muse or Instinct task can be prepared now (Google connected etc.). */
   museReadiness?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Live only: Somi's model, brokered by main (M2). Without it the deterministic planner is used. */
+  model?: ModelBridge;
   randomBytes?: (n: number) => Buffer;
   desktop: DesktopBridge;
   pacing?: DemoPacing;
@@ -60,6 +64,12 @@ export interface EngineOptions {
 export type ControlAction = 'pause' | 'resume' | 'cancel';
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
+/** SOMI_DESIGN.md §7: at most eight model calls per task execution segment. */
+const MAX_MODEL_CALLS_PER_TASK = 8;
+
+function fromPlan(plan: Plan): TurnPlan {
+  return plan.kind === 'reply' ? { reply: plan.reply, tasks: [] } : { reply: plan.reply, tasks: [plan] };
+}
 
 export class TaskEngine {
   private readonly repo: Repository;
@@ -71,7 +81,11 @@ export class TaskEngine {
   private pumping: Promise<void> | null = null;
   private pumpAgain = false;
 
+  private readonly provider: ModelProvider;
+
   constructor(private readonly opts: EngineOptions) {
+    // Demo mode never constructs a model client: only live mode with a bridge uses Claude.
+    this.provider = opts.model && (opts.mode ?? 'demo') === 'live' ? new ClaudeProvider(opts.model) : new DeterministicProvider();
     this.repo = new Repository(opts.db);
     this.registry = new AdapterRegistry(opts.adapters);
     this.repo.ensureConversation(this.nowIso());
@@ -152,45 +166,131 @@ export class TaskEngine {
 
   async handleChat(text: string): Promise<{ taskId: string | null }> {
     const now = this.nowIso();
+    const history = this.repo.listMessages(40).map((m) => ({ role: m.role, content: m.content }));
     this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'user', content: text, taskId: null, now });
     this.planning = true;
     this.emit();
-    let taskId: string | null = null;
+    let firstTaskId: string | null = null;
     try {
-      const plan = await this.plan(text);
-      if (plan.kind === 'reply') {
-        this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: plan.reply, taskId: null, now });
-      } else {
-        const id = this.opts.ids('task');
-        taskId = id;
-        const startMs = this.opts.clock.now().getTime();
-        transaction(this.opts.db, () => {
-          this.repo.insertTask({ id, kind: plan.taskKind, title: plan.title, request: text, mode: plan.connectionMode ?? 'demo', now });
-          plan.steps.forEach((s, idx) => {
-            const known = (WORKERS[s.owner as WorkerId]?.capabilities as readonly string[] | undefined)?.includes(s.capability);
-            if (!known) throw new Error(`Planner produced capability ${s.capability} outside worker ${s.owner}`);
-            this.repo.insertStep({
-              id: this.opts.ids('step'), taskId: id, idx, capability: s.capability, title: s.title,
-              owner: WORKERS[s.owner].label, connectionId: s.connectionId, input: s.input,
-              runAfter: idx === 0 ? new Date(startMs + s.delayMs).toISOString() : null, delayMs: s.delayMs, now,
-            });
-          });
-          if (plan.grantScopes.length > 0) {
-            this.repo.insertGrant({
-              id: this.opts.ids('grant'), taskId: id, source: 'user_request', toolScope: plan.grantScopes,
-              resourceScope: plan.resourceScope ?? 'demo-calendar', now,
-            });
-          }
-          this.repo.logActivity({ taskId: id, kind: 'created', detail: `Task created from chat (${plan.steps.length} steps).`, now });
-          this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: plan.reply, taskId: id, now });
-        });
-      }
+      const turn = await this.planTurn(text, history);
+      transaction(this.opts.db, () => {
+        for (const plan of turn.tasks) {
+          const id = this.createTask(plan, text, now);
+          firstTaskId ??= id;
+        }
+        this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: turn.reply, taskId: firstTaskId, now });
+      });
     } finally {
       this.planning = false;
     }
     this.emit();
     this.kick();
-    return { taskId };
+    return { taskId: firstTaskId };
+  }
+
+  /** Inserts one planned task, its steps, and (for a request or a policy decision) its grant. */
+  private createTask(plan: TaskPlan, request: string, now: string): string {
+    const id = this.opts.ids('task');
+    const startMs = this.opts.clock.now().getTime();
+    this.repo.insertTask({ id, kind: plan.taskKind, title: plan.title, request, mode: plan.connectionMode ?? 'demo', now });
+    plan.steps.forEach((s, idx) => {
+      const known = (WORKERS[s.owner as WorkerId]?.capabilities as readonly string[] | undefined)?.includes(s.capability);
+      if (!known) throw new Error(`Planner produced capability ${s.capability} outside worker ${s.owner}`);
+      this.repo.insertStep({
+        id: this.opts.ids('step'), taskId: id, idx, capability: s.capability, title: s.title,
+        owner: WORKERS[s.owner].label, connectionId: s.connectionId, input: s.input,
+        runAfter: idx === 0 ? new Date(startMs + s.delayMs).toISOString() : null, delayMs: s.delayMs, now,
+      });
+    });
+    const source = plan.grantSource ?? 'user_request';
+    if (plan.grantScopes.length > 0) {
+      this.repo.insertGrant({ id: this.opts.ids('grant'), taskId: id, source, toolScope: plan.grantScopes, resourceScope: plan.resourceScope ?? 'demo-calendar', now });
+    }
+    this.repo.logActivity({ taskId: id, kind: 'created', detail: `Task created from chat (${plan.steps.length} steps).`, now });
+    if (source.startsWith('policy:')) {
+      this.repo.logActivity({ taskId: id, kind: 'policy', detail: `Runs without asking under the approval policy (${source}).`, now });
+    }
+    return id;
+  }
+
+  /**
+   * One user turn. Fixed commands (connection tests, invalid bridge phrases)
+   * never need the model. Everything else goes to the provider; if the model
+   * isn't available (no key, demo, budget), the deterministic planner answers,
+   * so fixed commands like "Ask Sera to …" keep working.
+   */
+  private async planTurn(text: string, history: PlanContext['history']): Promise<TurnPlan> {
+    const parsed = parseBridgeIntent(text);
+    const fixedOnly = parsed !== null && parsed.intent.kind !== 'general';
+    if (this.provider.kind === 'claude' && !fixedOnly) {
+      const turn = await this.provider.plan(this.planContext(text, history));
+      if (!turn.unavailable) return turn;
+      const fallback = fromPlan(await this.plan(text));
+      // Over budget and not a command the deterministic planner knows: explain the pause.
+      if (turn.unavailable === 'budget' && fallback.tasks.length === 0 && !parsed) return { reply: turn.reply, tasks: [] };
+      return fallback;
+    }
+    return fromPlan(await this.plan(text));
+  }
+
+  private planContext(text: string, history: PlanContext['history']): PlanContext {
+    return {
+      text,
+      history,
+      prefs: this.repo.getPreferences(),
+      now: this.opts.clock.now(),
+      randomBytes: this.opts.randomBytes ?? cryptoRandomBytes,
+      pacing: this.opts.pacing,
+      bridgeReady: async () => (await this.opts.museReadiness?.()) ?? { ok: false as const, reason: 'Google connection status is unavailable.' },
+      modelAllowed: () => this.modelBlockedReason(null),
+      recordUsage: (purpose, outcome, usage) => this.recordUsage(null, purpose, outcome, usage),
+    };
+  }
+
+  /** Token use in the last 24 h (the budget window). */
+  modelUsage(): { calls: number; inputTokens: number; outputTokens: number } {
+    return this.repo.modelUsageSince(new Date(this.opts.clock.now().getTime() - 24 * 3600_000).toISOString());
+  }
+
+  /** null when a model call may be made; otherwise why not (SOMI_DESIGN.md §7 limits). */
+  private modelBlockedReason(taskId: string | null): string | null {
+    const budget = this.repo.getPreferences().modelDailyTokenBudget;
+    const used = this.modelUsage();
+    const total = used.inputTokens + used.outputTokens;
+    if (total >= budget) {
+      return `I've used my model budget (${total.toLocaleString('en-US')} of ${budget.toLocaleString('en-US')} tokens in the last 24 h), so I'm pausing free-form requests. Raise it in Settings → Model; fixed commands still work.`;
+    }
+    if (taskId && this.repo.modelCallsForTask(taskId) >= MAX_MODEL_CALLS_PER_TASK) return 'This task reached its model-call limit.';
+    return null;
+  }
+
+  private recordUsage(taskId: string | null, purpose: 'plan' | 'phrase', outcome: string, usage: ModelUsage | undefined): void {
+    this.repo.recordModelUsage({ taskId, purpose, outcome, inputTokens: usage?.inputTokens ?? 0, outputTokens: usage?.outputTokens ?? 0, now: this.nowIso() });
+  }
+
+  /**
+   * After an agent task finishes, re-phrase its chat message in Somi's voice.
+   * The result goes to the model as delimited untrusted data; the reply only
+   * ever replaces message text, so it can't create steps, grants or tasks.
+   * The verified evidence line is always written by code.
+   */
+  private async phraseFinished(job: { taskId: string; messageId: string; outcome: 'completed' | 'failed' }): Promise<void> {
+    if (this.provider.kind !== 'claude') return;
+    const task = this.repo.getTask(job.taskId);
+    if (!task || (task.kind !== 'muse_task' && task.kind !== 'instinct_task')) return;
+    const output = task.output_json ? (JSON.parse(task.output_json) as Record<string, unknown>) : {};
+    const result = job.outcome === 'completed' ? String(output.result ?? '') : (task.status_reason ?? 'unknown reason');
+    const text = await this.provider.phrase(
+      { title: task.title, construct: task.kind === 'instinct_task' ? 'Sera' : 'Seori', outcome: job.outcome, result },
+      { modelAllowed: () => this.modelBlockedReason(task.id), recordUsage: (purpose, outcome, usage) => this.recordUsage(task.id, purpose, outcome, usage) },
+    );
+    if (!text) return; // keep the deterministic message
+    const evidence =
+      job.outcome === 'completed'
+        ? `✓ Verified by Somi: ${String(output.museTaskId ?? '')} · row ${String(output.row ?? '?')}${output.completedAt ? ` · completed_at ${String(output.completedAt)}` : ''}`
+        : `✗ Failed (verified): ${task.status_reason ?? 'unknown reason'}`;
+    this.repo.updateMessage(job.messageId, `${text}\n\n${evidence}`);
+    this.emit();
   }
 
   private async plan(text: string): Promise<Plan> {
@@ -342,6 +442,7 @@ export class TaskEngine {
       preferences: this.repo.getPreferences(),
       connections: typeof this.opts.connections === 'function' ? this.opts.connections(this.mode, this.repo.getPreferences()) : this.opts.connections,
       characterState: deriveCharacterState(tasks, this.planning),
+      modelUsage: { provider: this.provider.kind, ...this.modelUsage() },
     };
   }
 
@@ -379,7 +480,8 @@ export class TaskEngine {
     } finally {
       this.aborts.delete(task.id);
     }
-    this.applyResult(step.id, result);
+    const phrase = this.applyResult(step.id, result);
+    if (phrase) await this.phraseFinished(phrase);
     this.emit();
   }
 
@@ -587,13 +689,15 @@ export class TaskEngine {
     return result;
   }
 
-  private applyResult(stepId: string, result: AgentResult): void {
+  /** Records a step's result. Returns the finished task's message to re-phrase, if any. */
+  private applyResult(stepId: string, result: AgentResult): { taskId: string; messageId: string; outcome: 'completed' | 'failed' } | null {
     const now = this.nowIso();
     const step = this.repo.getStep(stepId);
-    if (!step) return;
+    if (!step) return null;
     const task = this.repo.getTask(step.task_id);
-    if (!task) return;
+    if (!task) return null;
     const maxAttempts = this.opts.maxAttempts ?? 3;
+    let phrase: { taskId: string; messageId: string; outcome: 'completed' | 'failed' } | null = null;
 
     transaction(this.opts.db, () => {
       if (task.status === 'cancelled') {
@@ -618,7 +722,9 @@ export class TaskEngine {
             if (paused) this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'completed_while_paused', detail: 'Final step finished after pause was requested.', now });
             const output = this.assembleOutput(task, result);
             this.repo.updateTask(task.id, { status: 'succeeded', output_json: JSON.stringify(output), status_reason: null, next_check_at: null }, now);
-            this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: this.completionMessage(task, output), taskId: task.id, now });
+            const messageId = this.opts.ids('msg');
+            this.repo.insertMessage({ id: messageId, role: 'somi', content: this.completionMessage(task, output), taskId: task.id, now });
+            phrase = { taskId: task.id, messageId, outcome: 'completed' };
           }
           this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'step_succeeded', detail: step.capability, now });
           break;
@@ -649,13 +755,16 @@ export class TaskEngine {
             this.repo.skipRemainingSteps(task.id, now);
             this.repo.closeWatches(task.id, 'cancelled', now);
             this.repo.updateTask(task.id, { status: 'failed', status_reason: result.message }, now);
-            this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: `"${task.title}" failed: ${result.message}`, taskId: task.id, now });
+            const messageId = this.opts.ids('msg');
+            this.repo.insertMessage({ id: messageId, role: 'somi', content: `"${task.title}" failed: ${result.message}`, taskId: task.id, now });
+            phrase = { taskId: task.id, messageId, outcome: 'failed' };
             this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'step_failed', detail: `${result.code}: ${result.message}`, now });
           }
           break;
         }
       }
     });
+    return phrase;
   }
 
   private setWaitingUser(task: TaskRow, step: StepRow, code: string, reason: string, data: Record<string, string> | undefined, paused: boolean, now: string): void {

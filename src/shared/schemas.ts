@@ -175,6 +175,10 @@ export const Preferences = z.object({
   /** In-app Reduce Motion. macOS Reduce Motion also applies when this is off. */
   reduceMotion: z.boolean(),
   tuckAfterMinutes: TuckAfterMinutes,
+  /** M2 approval policy: ask only for important actions (default), or before every agent task. */
+  askBefore: z.enum(['important', 'every_agent_task']),
+  /** Model tokens (input + output) Somi may use in any 24 h window; at the limit it pauses and explains. */
+  modelDailyTokenBudget: z.number().int().min(10_000).max(5_000_000),
 });
 export type Preferences = z.infer<typeof Preferences>;
 
@@ -189,6 +193,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   companionStyle: 'character',
   reduceMotion: false,
   tuckAfterMinutes: 45,
+  askBefore: 'important',
+  modelDailyTokenBudget: 200_000,
 };
 
 export const PreferencesPatch = Preferences.partial().strict();
@@ -243,6 +249,8 @@ export const TaskView = z.object({
   steps: z.array(StepView),
   receipts: z.array(ActionReceipt),
   output: z.unknown().nullable(),
+  /** Set when the task ran without asking under the M2 approval policy, e.g. "policy:auto". */
+  policy: z.string().nullable().optional(),
 });
 export type TaskView = z.infer<typeof TaskView>;
 
@@ -253,6 +261,15 @@ export const RuntimeSnapshot = z.object({
   preferences: Preferences,
   connections: z.array(ConnectionInfo),
   characterState: CharacterState,
+  /** M2: model use in the last 24 h and which planner is active (no prompt or reply text). */
+  modelUsage: z
+    .object({
+      provider: z.enum(['deterministic', 'claude']),
+      calls: z.number().int().nonnegative(),
+      inputTokens: z.number().int().nonnegative(),
+      outputTokens: z.number().int().nonnegative(),
+    })
+    .optional(),
 });
 export type RuntimeSnapshot = z.infer<typeof RuntimeSnapshot>;
 
@@ -288,6 +305,8 @@ export const ShellState = z.object({
   effectiveMode: z.enum(['demo', 'live']),
   forcedDemo: z.boolean(),
   google: GoogleShellStatus,
+  /** Somi's model key: only whether one is stored (the key itself never leaves main). */
+  model: z.object({ configured: z.boolean(), secureStorageAvailable: z.boolean() }),
   /** Session callouts not yet opened or dismissed, newest first (also shown in chat for keyboard users). */
   notices: z.array(CalloutEvent),
   /** Tasks that succeeded this session and haven't been looked at yet (drives the "done" face). */

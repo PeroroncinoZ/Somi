@@ -46,6 +46,7 @@ export function planMuseTask(
   settings: MuseSettings & { spreadsheetId: string; sheetName: string; museEmail: string; senderEmail: string },
   now: Date,
   randomBytes: (n: number) => Buffer,
+  opts: { readOnly?: boolean } = {},
 ): Plan {
   const museTaskId = newMuseTaskId(now, randomBytes);
   const nonce = intent.kind === 'connection_test' ? `SOMI-ACK-${randomBytes(4).toString('hex').toUpperCase()}` : undefined;
@@ -60,6 +61,7 @@ export function planMuseTask(
     sheetName: settings.sheetName,
     museEmail: settings.museEmail,
     senderEmail: settings.senderEmail,
+    ...(opts.readOnly ? { readOnly: true } : {}),
     pollIntervalSec: settings.pollIntervalSec,
     expiryHours: settings.expiryHours,
   };
@@ -94,6 +96,7 @@ export function planInstinctTask(
   now: Date,
   randomBytes: (n: number) => Buffer,
   doorbell: InstinctSettings = { doorbell: 'manual', handle: null },
+  opts: { readOnly?: boolean } = {},
 ): Plan {
   const imessageTo = doorbell.doorbell === 'imessage' && doorbell.handle ? doorbell.handle : undefined;
   const museTaskId = newMuseTaskId(now, randomBytes);
@@ -108,6 +111,7 @@ export function planInstinctTask(
     spreadsheetId: settings.spreadsheetId,
     sheetName: settings.sheetName,
     ...(imessageTo ? { imessageTo } : {}),
+    ...(opts.readOnly ? { readOnly: true } : {}),
     pollIntervalSec: settings.pollIntervalSec,
     expiryHours: settings.expiryHours,
   };

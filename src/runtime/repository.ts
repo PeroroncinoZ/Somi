@@ -82,6 +82,36 @@ export class Repository {
       .run(m.id, DEFAULT_CONVERSATION_ID, m.role, m.content, m.taskId, m.now);
   }
 
+  /** Replaces a message's text (used once, when a finished task's message is re-phrased in Somi's voice). */
+  updateMessage(id: string, content: string): void {
+    this.db.prepare('UPDATE messages SET content = ? WHERE id = ?').run(content, id);
+  }
+
+  recordModelUsage(u: { taskId: string | null; purpose: 'plan' | 'phrase'; outcome: string; inputTokens: number; outputTokens: number; now: string }): void {
+    this.db
+      .prepare('INSERT INTO model_usage (task_id, purpose, outcome, input_tokens, output_tokens, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(u.taskId, u.purpose, u.outcome, u.inputTokens, u.outputTokens, u.now);
+  }
+
+  modelUsageSince(sinceIso: string): { calls: number; inputTokens: number; outputTokens: number } {
+    const r = this.db
+      .prepare('SELECT COUNT(*) AS calls, COALESCE(SUM(input_tokens), 0) AS i, COALESCE(SUM(output_tokens), 0) AS o FROM model_usage WHERE created_at >= ?')
+      .get(sinceIso) as { calls: number; i: number; o: number };
+    return { calls: r.calls, inputTokens: r.i, outputTokens: r.o };
+  }
+
+  modelCallsForTask(taskId: string): number {
+    return (this.db.prepare('SELECT COUNT(*) AS n FROM model_usage WHERE task_id = ?').get(taskId) as { n: number }).n;
+  }
+
+  /** The approval policy a task ran under, if it ran without asking (grant source "policy:<tier>"). */
+  policyFor(taskId: string): string | null {
+    const r = this.db.prepare(`SELECT source FROM grants WHERE task_id = ? AND source LIKE 'policy:%' ORDER BY created_at LIMIT 1`).get(taskId) as
+      | { source: string }
+      | undefined;
+    return r?.source ?? null;
+  }
+
   insertTask(t: { id: string; kind: string; title: string; request: string; mode: string; now: string }): void {
     this.db
       .prepare(
@@ -305,6 +335,7 @@ export class Repository {
       steps,
       receipts,
       output: parseJson(t.output_json),
+      policy: this.policyFor(t.id),
     };
   }
 }

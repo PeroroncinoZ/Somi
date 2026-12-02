@@ -1,0 +1,86 @@
+/**
+ * What Somi's model planner may ask for (M2), and how much approval each step
+ * needs. Code owns both tables: the model picks a capability and declares an
+ * effect, code validates the pair and assigns the tier. The model's effect can
+ * raise a tier, never lower it (SOMI_DESIGN.md §7a, DECISIONS D-042).
+ */
+import type { PlannerAgent, PlannerStep, StepEffect } from '../shared/model';
+import type { Preferences } from '../shared/schemas';
+
+export type Tier = 'auto' | 'auto_notify' | 'ask';
+
+export interface CapabilitySpec {
+  agent: PlannerAgent;
+  capability: string;
+  /** Shown to the model in the planning prompt. */
+  description: string;
+  /** The least approval this capability ever gets, whatever the model says. */
+  baseTier: Tier;
+  /** Read-only agent work: the row gets the fixed read-only clause. */
+  readOnly?: boolean;
+  /** For write_own capabilities: does this step act on a resource the user saved as theirs? */
+  matchesSavedResource?: (step: PlannerStep, prefs: Preferences) => boolean;
+}
+
+export const CAPABILITIES: readonly CapabilitySpec[] = [
+  { agent: 'desktop', capability: 'open_url', description: 'Open one http(s) web page in the default browser. instruction = the URL.', baseTier: 'auto' },
+  { agent: 'desktop', capability: 'open_app', description: 'Open an allowed app on this Mac (Safari, Calendar, Notes, Finder). instruction = the app name.', baseTier: 'auto' },
+  { agent: 'muse', capability: 'connection_test', description: 'Check that Seori (Muse) answers through the task sheet. instruction = "".', baseTier: 'auto' },
+  {
+    agent: 'muse',
+    capability: 'read',
+    description: 'Ask Seori (Muse) to look something up or summarize, changing nothing. instruction = a self-contained request.',
+    baseTier: 'auto',
+    readOnly: true,
+  },
+  { agent: 'muse', capability: 'act', description: 'Ask Seori (Muse) to do something that changes, creates, sends or deletes anything. instruction = a self-contained request.', baseTier: 'ask' },
+  { agent: 'instinct', capability: 'connection_test', description: 'Check that Sera (Instinct) answers through the task sheet. instruction = "".', baseTier: 'auto' },
+  {
+    agent: 'instinct',
+    capability: 'read',
+    description: 'Ask Sera (Instinct) to look something up on Ed, Canvas, Gradescope or the web, changing nothing. instruction = a self-contained request.',
+    baseTier: 'auto',
+    readOnly: true,
+  },
+  {
+    agent: 'instinct',
+    capability: 'act',
+    description: 'Ask Sera (Instinct) to post, reply, submit, message, book, buy, delete or change anything. instruction = a self-contained request.',
+    baseTier: 'ask',
+  },
+];
+
+/** Appended to read-only agent rows (user-specified wording; Instinct and Muse may still ignore it: D-042). */
+export const READ_ONLY_CLAUSE =
+  'Read only: do not post, submit, send, buy, delete or change anything; if the task needs that, set needs_input and explain.';
+
+export function findCapability(step: Pick<PlannerStep, 'agent' | 'capability'>, table: readonly CapabilitySpec[] = CAPABILITIES): CapabilitySpec | null {
+  return table.find((c) => c.agent === step.agent && c.capability === step.capability) ?? null;
+}
+
+const RANK: Record<Tier, number> = { auto: 0, auto_notify: 1, ask: 2 };
+const higher = (a: Tier, b: Tier): Tier => (RANK[a] >= RANK[b] ? a : b);
+
+function tierForEffect(effect: StepEffect, spec: CapabilitySpec, step: PlannerStep, prefs: Preferences): Tier {
+  if (effect === 'read') return 'auto';
+  if (effect === 'write_own') return spec.matchesSavedResource?.(step, prefs) ? 'auto_notify' : 'ask';
+  return 'ask';
+}
+
+/**
+ * The approval a step needs. Unknown capabilities always ask (and the planner
+ * refuses to build them). "Every agent task" forces ask for Muse and Instinct.
+ */
+export function tierFor(step: PlannerStep, prefs: Preferences, table: readonly CapabilitySpec[] = CAPABILITIES): Tier {
+  const spec = findCapability(step, table);
+  if (!spec) return 'ask';
+  let tier = higher(spec.baseTier, tierForEffect(step.effect, spec, step, prefs));
+  if (step.needs_user_reason && step.needs_user_reason.trim()) tier = 'ask';
+  if (prefs.askBefore === 'every_agent_task' && step.agent !== 'desktop') tier = 'ask';
+  return tier;
+}
+
+/** The capability list as the planning prompt shows it. */
+export function capabilityPromptLines(table: readonly CapabilitySpec[] = CAPABILITIES): string {
+  return table.map((c) => `- agent "${c.agent}", capability "${c.capability}": ${c.description}`).join('\n');
+}

@@ -8,6 +8,7 @@ import { MainToRuntime, type RuntimeToMain } from '../shared/runtime-protocol';
 import { DesktopResult, type DesktopRequest } from '../shared/desktop';
 import type { GoogleOp, GoogleOpResult } from '../shared/muse';
 import type { MessagesBridge, WakeSendRequest, WakeSendResult } from '../shared/messages';
+import type { ModelBridge, ModelRequest, ModelResult } from '../shared/model';
 import { createRuntime, type Runtime } from './runtime';
 import { installNetworkGuard } from './network-guard';
 import { sanitizeError } from './engine';
@@ -25,6 +26,8 @@ let googleSeq = 0;
 const pendingGoogle = new Map<number, (r: GoogleOpResult) => void>();
 let messagesSeq = 0;
 const pendingMessages = new Map<number, (r: WakeSendResult) => void>();
+let modelSeq = 0;
+const pendingModel = new Map<number, (r: ModelResult) => void>();
 let snapshotQueued = false;
 
 function queueSnapshot(): void {
@@ -94,9 +97,27 @@ const messages: MessagesBridge = {
   },
 };
 
+/** Model calls are executed by main, which holds the API key. */
+const model: ModelBridge = {
+  call(request: ModelRequest): Promise<ModelResult> {
+    const id = ++modelSeq;
+    return new Promise<ModelResult>((resolve) => {
+      const timer = setTimeout(() => {
+        pendingModel.delete(id);
+        resolve({ ok: false, code: 'network', message: 'Main did not answer the model request in time.' });
+      }, 90_000);
+      pendingModel.set(id, (r) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+      send({ type: 'model.request', id, request });
+    });
+  },
+};
+
 try {
   if (!dataDir) throw new Error('SOMI_DATA_DIR is not set');
-  runtime = createRuntime({ dataDir, desktop, google, messages, forceDemo: process.env.SOMI_FORCE_DEMO === '1', onChange: queueSnapshot });
+  runtime = createRuntime({ dataDir, desktop, google, messages, model, forceDemo: process.env.SOMI_FORCE_DEMO === '1', onChange: queueSnapshot });
   runtime.engine.start();
   send({ type: 'ready' });
   queueSnapshot();
@@ -122,6 +143,11 @@ port.on('message', async (event: { data: unknown }) => {
   if (msg.type === 'google.response') {
     pendingGoogle.get(msg.id)?.(msg.result);
     pendingGoogle.delete(msg.id);
+    return;
+  }
+  if (msg.type === 'model.response') {
+    pendingModel.get(msg.id)?.(msg.result);
+    pendingModel.delete(msg.id);
     return;
   }
   if (msg.type === 'messages.response') {

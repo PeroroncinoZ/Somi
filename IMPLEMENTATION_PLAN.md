@@ -105,6 +105,14 @@ Acceptance:
 - Turn/token limits stop execution without infinite retries.
 - Fixture tests need no API key; a live smoke check is reported separately when configured and authorized.
 
+**As built (2026-12-02, user-scoped M2: "Live model planner and approval policy"):**
+- Claude Haiku 5.5 through `@anthropic-ai/sdk` 1.16.0, brokered by main. No provider picker (D-041).
+- `ModelProvider` with `DeterministicProvider` (demo mode, no key) and `ClaudeProvider` (live mode).
+- A capability table and three-tier approval policy (SOMI_DESIGN.md §7a, D-042).
+- Budgets and usage in Settings.
+- Phrasing of finished agent results, with code-written evidence.
+- Deferred to later milestones: academic/calendar worker definitions beyond the Muse/Instinct bridges (the Ed-to-calendar workflow, M5), and step chaining (each planned step is its own task).
+
 ## M3 — Google Calendar integration
 
 Deliver:

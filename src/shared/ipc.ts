@@ -43,6 +43,9 @@ export const ipcRequestSchemas = {
   'google:disconnect': EmptyRequest,
   'muse:check-sheet': CheckSheetRequest,
   'app:relaunch': EmptyRequest,
+  /** Reads an Anthropic API key from the clipboard in main and stores it encrypted (never via the renderer). */
+  'model:import-key': EmptyRequest,
+  'model:clear-key': EmptyRequest,
   'task:open': TaskOpenRequest,
   'callout:dismiss': CalloutDismissRequest,
   'companion:drag': CompanionDragRequest,

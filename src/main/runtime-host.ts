@@ -4,6 +4,7 @@ import type { RuntimeSnapshot } from '../shared/schemas';
 import type { DesktopExecutor } from './desktop-tools';
 import type { GoogleOpResult } from '../shared/muse';
 import type { WakeSendResult } from '../shared/messages';
+import type { ModelResult } from '../shared/model';
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
 
@@ -27,6 +28,7 @@ export class RuntimeHost {
     private readonly desktop: DesktopExecutor,
     private readonly google: { execute(op: unknown): Promise<GoogleOpResult> },
     private readonly messages: { send(request: unknown): Promise<WakeSendResult> },
+    private readonly model: { call(request: unknown): Promise<ModelResult> },
     private readonly onSnapshot: (s: RuntimeSnapshot) => void,
     private readonly onStatus: () => void,
   ) {}
@@ -77,6 +79,12 @@ export class RuntimeHost {
               .execute(msg.op)
               .catch((): GoogleOpResult => ({ ok: false, code: 'network', message: 'Google request failed in main.' }))
               .then((result) => this.post({ type: 'google.response', id: msg.id, result }));
+            break;
+          case 'model.request':
+            void this.model
+              .call(msg.request)
+              .catch((): ModelResult => ({ ok: false, code: 'server', message: 'The model call failed unexpectedly in main.' }))
+              .then((result) => this.post({ type: 'model.response', id: msg.id, result }));
             break;
           case 'messages.request':
             void this.messages

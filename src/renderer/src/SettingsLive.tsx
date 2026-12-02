@@ -8,10 +8,90 @@ export function LiveSettings({ state }: { state: AppState }) {
   return (
     <>
       <ModeSection state={state} />
+      <ModelSection state={state} />
       <GoogleSection state={state} />
       <MuseSection state={state} />
       <InstinctSection state={state} />
     </>
+  );
+}
+
+/** Somi's own model (M2). The key goes clipboard → main → Keychain-encrypted storage; this view never sees it. */
+function ModelSection({ state }: { state: AppState }) {
+  const prefs = state.snapshot?.preferences;
+  const usage = state.snapshot?.modelUsage;
+  const [msg, setMsg] = useState<string | null>(null);
+  const [budget, setBudget] = useState(String(prefs?.modelDailyTokenBudget ?? 200_000));
+  const configured = state.shell.model.configured;
+  const used = usage ? usage.inputTokens + usage.outputTokens : 0;
+
+  async function importKey() {
+    setMsg(null);
+    const res = await window.somi.importModelKey();
+    setMsg(res.ok ? 'Key saved (encrypted with your macOS Keychain). The clipboard was cleared.' : res.error);
+  }
+  async function clearKey() {
+    setMsg(null);
+    const res = await window.somi.clearModelKey();
+    setMsg(res.ok ? 'Key removed.' : res.error);
+  }
+  async function saveBudget() {
+    setMsg(null);
+    const n = Number(budget);
+    const res = await window.somi.updatePreferences({ modelDailyTokenBudget: n });
+    setMsg(res.ok ? 'Budget saved.' : 'Enter a whole number between 10,000 and 5,000,000.');
+  }
+
+  return (
+    <section>
+      <h2>Model (Claude Haiku 5.5)</h2>
+      <p className="muted">
+        Somi uses Claude for free-form requests in live mode: one planning call per message, plus one short call to phrase a finished agent result. Fixed commands
+        work without it. Somi sends recent chat with emails, phone numbers and sheet links removed, never your credentials.
+      </p>
+      <div className="row-status" data-testid="model-status">
+        Key: <strong>{configured ? 'saved' : 'not set'}</strong>
+        {!state.shell.model.secureStorageAvailable && ' · secure storage unavailable, so Somi will not store a key'}
+      </div>
+      <div className="button-row">
+        <button className="primary" onClick={() => void importKey()} data-testid="model-import-key" title="Copy your key from console.anthropic.com first">
+          {configured ? 'Replace key from clipboard' : 'Import key from clipboard'}
+        </button>
+        {configured && (
+          <button onClick={() => void clearKey()} data-testid="model-clear-key">
+            Remove key
+          </button>
+        )}
+      </div>
+      <div className="field">
+        <label htmlFor="model-budget">Daily token budget (input + output, rolling 24 h)</label>
+        <div className="row">
+          <input id="model-budget" value={budget} onChange={(e) => setBudget(e.target.value)} inputMode="numeric" data-testid="model-budget" />
+          <button onClick={() => void saveBudget()}>Save</button>
+        </div>
+        <div className="muted" data-testid="model-usage">
+          Last 24 h: {usage?.calls ?? 0} calls · {used.toLocaleString('en-US')} of {(prefs?.modelDailyTokenBudget ?? 0).toLocaleString('en-US')} tokens
+          {usage && ` (${usage.inputTokens.toLocaleString('en-US')} in, ${usage.outputTokens.toLocaleString('en-US')} out)`}
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="ask-before">Ask before</label>
+        <select
+          id="ask-before"
+          value={prefs?.askBefore ?? 'important'}
+          onChange={(e) => void window.somi.updatePreferences({ askBefore: e.target.value as 'important' | 'every_agent_task' })}
+          data-testid="ask-before"
+        >
+          <option value="important">Important actions only (default)</option>
+          <option value="every_agent_task">Every agent task</option>
+        </select>
+        <div className="muted">
+          Important actions: posting, replying, submitting, messaging or emailing people, buying, booking, deleting, or changing settings. Read-only lookups and
+          connection tests run without asking; read-only rows tell the agent not to change anything.
+        </div>
+      </div>
+      {msg && <div className="alert warn">{msg}</div>}
+    </section>
   );
 }
 

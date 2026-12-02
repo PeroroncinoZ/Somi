@@ -1,4 +1,4 @@
-import { KNOWN_APPS, normalizeUrl, resolveAppId } from '../shared/desktop';
+import { KNOWN_APPS, normalizeUrl, resolveAppId, type AppId } from '../shared/desktop';
 import { DEMO_COURSE_ID } from '../adapters/fixtures/demo-exam';
 import type { WorkerId } from './workers';
 
@@ -25,6 +25,8 @@ export type Plan =
       connectionMode?: 'demo' | 'live';
       /** Resource scope recorded on grants for this task. */
       resourceScope?: string;
+      /** Why the request's grant exists: 'user_request' (default) or 'policy:<tier>' (M2 approval policy). */
+      grantSource?: string;
     };
 
 /** Demo pacing; deterministic and overridable in tests. */
@@ -49,6 +51,30 @@ const HELP =
  * the runtime validates; it cannot grant permissions beyond the task scope
  * it declares, and the runtime decides whether those scopes are granted.
  */
+/** Open an allowlisted app (local action; main's executor re-checks the allowlist). */
+export function planOpenApp(appId: AppId): Extract<Plan, { kind: 'task' }> {
+  return {
+    kind: 'task',
+    taskKind: 'desktop',
+    title: `Open ${KNOWN_APPS[appId].label}`,
+    reply: `Opening ${KNOWN_APPS[appId].label}. This is a local action on this Mac.`,
+    grantScopes: [],
+    steps: [{ capability: 'desktop.open_app', title: `Open ${KNOWN_APPS[appId].label}`, owner: 'desktop', connectionId: 'local', input: { app: appId }, delayMs: 0 }],
+  };
+}
+
+/** Open a normalized http(s) URL in the default browser (local action). */
+export function planOpenUrl(url: string): Extract<Plan, { kind: 'task' }> {
+  return {
+    kind: 'task',
+    taskKind: 'desktop',
+    title: `Open ${new URL(url).hostname}`,
+    reply: `Opening ${url} in your default browser. This is a local action; Somi itself makes no request.`,
+    grantScopes: [],
+    steps: [{ capability: 'desktop.open_url', title: `Open ${url}`, owner: 'desktop', connectionId: 'local', input: { url }, delayMs: 0 }],
+  };
+}
+
 export function planDemoRequest(text: string, now: Date, pacing: DemoPacing = DEFAULT_PACING): Plan {
   const t = text.trim();
 
@@ -77,27 +103,9 @@ export function planDemoRequest(text: string, now: Date, pacing: DemoPacing = DE
   if (open?.[1]) {
     const target = open[1].trim();
     const appId = resolveAppId(target);
-    if (appId) {
-      return {
-        kind: 'task',
-        taskKind: 'desktop',
-        title: `Open ${KNOWN_APPS[appId].label}`,
-        reply: `Opening ${KNOWN_APPS[appId].label}. This is a local action on this Mac.`,
-        grantScopes: [],
-        steps: [{ capability: 'desktop.open_app', title: `Open ${KNOWN_APPS[appId].label}`, owner: 'desktop', connectionId: 'local', input: { app: appId }, delayMs: 0 }],
-      };
-    }
+    if (appId) return planOpenApp(appId);
     const url = normalizeUrl(target);
-    if (url) {
-      return {
-        kind: 'task',
-        taskKind: 'desktop',
-        title: `Open ${new URL(url).hostname}`,
-        reply: `Opening ${url} in your default browser. This is a local action; Somi itself makes no request.`,
-        grantScopes: [],
-        steps: [{ capability: 'desktop.open_url', title: `Open ${url}`, owner: 'desktop', connectionId: 'local', input: { url }, delayMs: 0 }],
-      };
-    }
+    if (url) return planOpenUrl(url);
     return {
       kind: 'reply',
       reply: `I can't open "${target}". I can open http(s) websites or these apps: ${Object.values(KNOWN_APPS).map((a) => a.label).join(', ')}.`,

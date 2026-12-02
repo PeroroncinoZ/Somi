@@ -17,6 +17,8 @@ export interface SomiApi {
   disconnectGoogle(): Promise<IpcResult>;
   checkSheet(spreadsheet: string, sheetName: string | null): Promise<IpcResult>;
   relaunch(): Promise<IpcResult>;
+  importModelKey(): Promise<IpcResult>;
+  clearModelKey(): Promise<IpcResult>;
   onState(cb: (state: unknown) => void): () => void;
   onOpenTab(cb: (tab: unknown) => void): () => void;
   /** Opens chat on the Tasks tab with this task highlighted (callout or notice click). */

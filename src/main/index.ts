@@ -2,7 +2,7 @@
  * Electron main process: windows, menu bar, global shortcut, validated IPC,
  * desktop executors, and the task-runtime host. Holds no task state itself.
  */
-import { app, dialog, globalShortcut, ipcMain, powerMonitor, safeStorage, screen, session, shell } from 'electron';
+import { app, clipboard, dialog, globalShortcut, ipcMain, powerMonitor, safeStorage, screen, session, shell } from 'electron';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -13,6 +13,7 @@ import { CalloutController } from './callouts';
 import { loadConfig } from './config';
 import { DesktopExecutor } from './desktop-tools';
 import { MessagesExecutor } from './messages';
+import { API_KEY_PATTERN, ClaudeService } from './claude';
 import { GoogleAuth, GoogleAuthError } from './google/oauth';
 import { GoogleService } from './google/service';
 import { SafeStorageSecretStore } from './secret-store';
@@ -125,12 +126,25 @@ async function main(): Promise<void> {
     { dryRun: config.desktop.dryRun, live: () => effectiveMode() === 'live' },
   );
 
+  // Somi's model (M2): the key lives only here, encrypted; the client is built lazily in live mode.
+  const claude = new ClaudeService({
+    getKey: () => {
+      try {
+        return secrets.get('anthropic-api-key');
+      } catch {
+        return null;
+      }
+    },
+    live: () => effectiveMode() === 'live',
+  });
+
   const runtime = new RuntimeHost(
     join(__dirname, 'runtime.js'),
     dataDir,
     desktop,
     google,
     messages,
+    claude,
     (s) => {
       const firstSnapshot = snapshot === null;
       snapshot = s;
@@ -190,6 +204,7 @@ async function main(): Promise<void> {
       effectiveMode: effectiveMode(),
       forcedDemo,
       google: googleStatus(),
+      model: { configured: claude.status().configured, secureStorageAvailable: secrets.available },
       notices: callouts.notices,
       unseenDone: callouts.unseenDone as ShellState['unseenDone'],
       callout: callouts.current,
@@ -280,6 +295,21 @@ async function main(): Promise<void> {
       },
       'window:open-chat': () => windows.showChat(),
       'task:resolve': (req) => runtime.request({ method: 'task.resolve', params: req }),
+      'model:import-key': async () => {
+        // The key goes clipboard → main → Keychain-encrypted file; it never enters the renderer.
+        if (!secrets.available) throw new Error('macOS secure storage is unavailable; Somi will not store the key.');
+        const text = (await clipboard.readText()).trim();
+        if (!API_KEY_PATTERN.test(text)) throw new Error('The clipboard does not hold an Anthropic API key (it starts with sk-ant-). Copy the key from console.anthropic.com, then try again.');
+        secrets.set('anthropic-api-key', text);
+        clipboard.clear(); // don't leave the key on the clipboard
+        publish();
+        return { configured: true };
+      },
+      'model:clear-key': () => {
+        secrets.delete('anthropic-api-key');
+        publish();
+        return { configured: false };
+      },
       'google:import-client': async () => {
         if (!secrets.available) throw new Error('macOS secure storage is unavailable; Somi will not store credentials.');
         const parent = windows.chat ?? undefined;

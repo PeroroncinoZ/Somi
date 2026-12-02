@@ -7,6 +7,7 @@ import { STATIC_CONNECTIONS, adapterConnection, instinctConnection, museConnecti
 import type { DemoPacing } from '../agents/demo-planner';
 import { GoogleStatusValue } from '../shared/muse';
 import type { MessagesBridge } from '../shared/messages';
+import type { ModelBridge } from '../shared/model';
 import { TaskEngine, type DesktopBridge } from './engine';
 import { systemClock, type Clock } from './clock';
 import { randomIds, type IdGenerator } from './ids';
@@ -21,6 +22,8 @@ export interface RuntimeOptions {
   google?: GoogleBridge;
   /** iMessage sends executed by main (automatic Instinct doorbell). */
   messages?: MessagesBridge;
+  /** Somi's model calls, executed by main (M2). Used only in live mode. */
+  model?: ModelBridge;
   /** Force demo mode regardless of the saved preference (npm run demo, tests). */
   forceDemo?: boolean;
   /** Explicit mode override (tests). */
@@ -101,6 +104,8 @@ export function createRuntime(opts: RuntimeOptions): Runtime {
       return { ok: true };
     },
     desktop: opts.desktop,
+    // Demo mode never gets a model bridge, so it can never construct or call a model client.
+    model: mode === 'live' ? opts.model : undefined,
     pacing: opts.pacing,
     autoSchedule: opts.autoSchedule,
     randomBytes: opts.randomBytes,

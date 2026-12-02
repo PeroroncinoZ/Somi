@@ -10,7 +10,8 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | Instinct bridge (manual doorbell) (user-requested, outside the milestone order) | complete; **live connection test passed 2026-12-01** |
 | Instinct automatic doorbell (iMessage from this Mac) (user-requested) | complete; **live test passed hands-off 2026-12-02** (after fixes D-032, D-033) |
 | Companion and UI pass (user-requested) | complete (manual Mac checks listed in its section are still pending) |
-| M2–M7 | pending |
+| M2 — Live model planner and approval policy (user-scoped) | complete for automated acceptance; **live model test pending (user runs docs/MODEL_SETUP.md)** |
+| M3–M7 | pending |
 
 ## M0 — Repository, contracts, and fixtures (complete)
 
@@ -279,3 +280,48 @@ Scope: interface only. No new integrations, no live model, and no voice. Design:
 
 ### Exact next action
 Run the manual checks above. Next milestone per IMPLEMENTATION_PLAN.md: M2 (live model planner), when requested.
+
+## M2 — Live model planner and approval policy — 2026-12-02
+
+Scope (user): Somi's own LLM, planning and routing to the existing Muse/Instinct bridges and desktop tools, and the approval policy. Out of scope: voice, the Ed-to-calendar workflow, new integrations, other agents.
+
+### What works
+- **Model:** Claude Haiku 5.5 (`claude-haiku-5-5`, defined once) through `@anthropic-ai/sdk` 1.16.0, called only from main (`src/main/claude.ts`).
+  - Planning: `messages.parse` + `zodOutputFormat`, effort `medium`. Phrasing: `messages.create`, effort `low`.
+  - No thinking, sampling or prefill parameters; `stop_reason` checked first; errors mapped by SDK class; `maxRetries: 0`.
+  - The key goes clipboard → main → safeStorage. Settings shows only whether a key is saved. The runtime stays network-free.
+- **Providers:** `ModelProvider` with `DeterministicProvider` (demo mode, or no key) and `ClaudeProvider` (live).
+  - Demo mode never constructs a client.
+  - Without a key, over budget, or in demo mode, the engine falls back to the deterministic planner, so fixed commands keep working.
+- **Planner:** one planning call per turn; at most one retry, for unreadable output only.
+  - Output `{reply, steps[]}` is re-validated with zod (strict, at most three steps), then each step is checked against the capability table.
+  - An unknown capability or a wrong agent becomes no task, and Somi explains.
+  - Steps become ordinary tasks through the existing planners, engine, grants and effect journal.
+- **Approval policy** (SOMI_DESIGN.md §7a, D-042):
+  - AUTO tasks get a `policy:auto` grant and an activity entry, and show `policy` on the task. ASK uses the existing approval card.
+  - AUTO + NOTIFY is in the policy (no live capability yet).
+  - Read-only rows carry the user's fixed clause.
+  - Settings → Ask before: important actions only (default) / every agent task.
+- **Phrasing:** finished Muse/Instinct tasks get one short call. The agent result is sent as delimited untrusted data (its own tags neutralized, identifiers redacted), and the reply only replaces the message text, followed by a code-written "✓ Verified by Somi …" line.
+- **Limits:** a rolling 24 h token budget (default 200,000, in Settings); at most eight model calls per task; usage per call stored in `model_usage` (migration 0003; tokens only) and shown in Settings → Model.
+- **Docs:** SOMI_DESIGN.md §6, §7 and §7a; IMPLEMENTATION_PLAN.md M2 "As built"; DECISIONS D-041–D-043; INTEGRATIONS.md "Language model provider" with the verified official pages; docs/MODEL_SETUP.md (the user's live test).
+
+### Checks actually executed (macOS 26.6, arm64)
+- `npm run typecheck`, `npm run lint`, `npm run build`: pass.
+- `npm test`: 224 tests pass, including all existing Muse, Instinct, doorbell and UI tests. New tests:
+  - `tests/unit/claude-service.test.ts` (7, fake SDK client): demo mode and no key never construct the client; the request shape (model ID, `medium`/`low` effort, json_schema format, no temperature/top_p/top_k/thinking, a user turn last); refusal, max_tokens and unreadable output become plain errors; SDK error classes are mapped without echoing their text or the key; emails, phones and sheet links are redacted while dates are kept; malformed requests are rejected.
+  - `tests/unit/model-planner.test.ts` (14, fake broker): tier rules (read → auto; act → ask even when called "read"; a model-raised tier honored; unknown → ask; "every agent task" → ask; auto + notify with a test-only capability); the read-only clause; validation (unknown capability, wrong agent, extra fields, malformed output, an empty reply, more than three steps); refusal, max_tokens, rate limit, overload, network and auth each give one message and no retry; the budget makes no call; history redaction and role order; an agent result can't close its delimiter.
+  - `tests/integration/model-planner-flow.test.ts` (9, real engine, fake Google and fake model): a read-only Sera request runs without asking, with the policy grant and the clause in the real row; act or write_external stops at the approval card; "every agent task" asks; an injected agent result creates no tasks or grants, and the evidence line comes from code; a rate limit gives one message while fixed commands work; no key falls back; the budget stops, explains and rolls over; prompts never contain sheet links, emails or phone numbers, and the database file never contains `sk-ant`; demo mode never uses the model.
+  - `tests/unit/ipc-boundary.test.ts`: a key passed through the renderer, an invalid askBefore, and a budget below the floor are rejected.
+- Mutation check: letting the model's effect not raise the tier (3 failures) and dropping "every agent task" (2 failures) were both caught, then restored.
+- `npm run test:e2e`: 5 GUI tests pass.
+
+### Not yet verified
+- **A live model call:** not run, by instruction. The user runs docs/MODEL_SETUP.md.
+- The Model settings controls are exercised only through typecheck and build; there's no GUI test for clipboard import, because it needs a real clipboard key.
+
+### Exact next action
+1. The user creates a key and runs docs/MODEL_SETUP.md (a question, plus one read-only Sera task by chat).
+2. The agent confirms it from the local records (tasks, grants, `model_usage`; no prompt text or key stored) and records it in INTEGRATIONS.md.
+3. Next milestone candidate: the calendar step through Muse (D-026), which would use the AUTO + NOTIFY tier with a saved calendar.
+
