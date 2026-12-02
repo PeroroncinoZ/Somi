@@ -70,7 +70,7 @@ Kept as written: the Capri-style single persona over many constructs; Jarvis-sty
 
 > ⚠️ **Major change 1 — Somi owns the checkpoints.** Agents may hand work to each other (Sera → Seori works today) only *inside* a step whose inputs Somi has already validated and you've approved. Any result that decides what happens next (a date, a recipient, post text) comes back to Somi first. *What you lose:* Sera can't decide on her own to have Seori write something Somi hasn't seen. *Why:* see P2.
 
-> ⚠️ **Major change 2 (recommended, your call) — Somi writes Google Calendar itself.** First-party, deterministic actions go to an official API. External agents are used for what Somi can't reach on its own. *What you lose:* Seori no longer creates the midterm event. *Alternative:* keep the Muse route for Calendar, and accept the weaker duplicate protection and verification described in T4.
+> **Decided (D2, 2026-12-01): Muse creates calendar events,** through the Muse bridge (email + Sheet), as in your original design. The direct Google Calendar API was the review's recommendation and is not used. The T4 guards apply: `task_id` in the event description, search before creating, event link required in `result`. Somi can't independently verify the event without Calendar read access.
 
 One clarification: Seori and Sera are presentation names. Somi can give them voices and on-screen identities, but it cannot change how Muse or Instinct actually behave.
 
@@ -302,12 +302,12 @@ Total: one approval from you, two agent-free steps, and one agent step that can 
 | # | Decision | Recommended default | Blocks |
 | --- | --- | --- | --- |
 | D1 | Somi's model provider (Claude, Grok, …) | Pick one with an official SDK; keep the deterministic planner for demo and tests | M2 |
-| D2 | Calendar via Somi directly or via Muse | Direct (T4) | M3 |
+| D2 | Calendar via Somi directly or via Muse | **Decided: Muse** (Somi → Muse bridge, with the T4 guards) | — |
 | D3 | Ed access route | Instinct (verified for Ed, Canvas, Gradescope); manual paste as the fallback | — |
 | D4 | Which doorbell wakes Instinct (Sheet updates verified; email ruled out) | Manual Copy first; then iMessage from your Mac | Automatic Sera leg |
 | D9 | Accept the risk of Instinct holding your UW NetID (against UW policy, T5), your Muse login (P2), and access to your Gmail | Your call; Somi never handles any of these logins | Sera leg |
 | D10 | Muse work from Somi: direct bridge or through Instinct (P2) | Direct for Somi-originated tasks; Sera → Seori only inside approved steps | Calendar step if Muse route |
-| D5 | Missing end time | Ask you each time (alternatives: a per-course default duration, or an all-day event) | Step 6 |
+| D5 | Missing end time | **Decided: leave it out.** Somi sends no end time and invents none; the event description says "End time not announced". Any duration Muse fills in is Muse's default, not Somi's. | — |
 | D6 | Approval policy | One approval per task covering all steps; re-ask only if the scope changes (different calendar, different date than previewed) | Step 3 |
 | D8 | Course → timezone and course → calendar mapping | Saved preferences, set once per course | Step 6 |
 
@@ -381,14 +381,14 @@ Total: one approval from you, two agent-free steps, and one agent step that can 
 2. **Email wakes the agent; the Sheet row carries the result.** SQLite is the source of truth. Already built for Muse.
 3. **Somi = code runtime + one model call** for planning, conversation, and personality. This answers the open question in your doc.
 4. **Give every agent leg a structured result contract** (T8), and treat agent output as untrusted data.
-5. **Calendar goes direct through the official API** (recommended, ⚠️ your call), for real duplicate protection and verification.
+5. **Calendar events go through Muse** (decided, D2), with `task_id` in the description, search-before-create, and the event link required in `result`.
 6. **Replace "No use of APIs"** with "no private APIs; official APIs where they exist".
 7. **Test before you trust.** Instinct is proven on Ed, Canvas, and Gradescope. Its link to Somi isn't, so run the `SOMI-ACK` connection test for Instinct as you did for Muse.
 8. **Course-site actions as you need care.** Somi never handles NetID or Duo codes; Duo waits show up as `needs_input`; Ed posts need exact-text approval and are never re-sent automatically.
 
 ### 10. Unresolved decisions
 
-D1 model provider · D2 calendar route · D4 how Somi wakes Instinct automatically (iMessage from your Mac recommended) · D5 missing end-time policy · D9 whether you accept Instinct holding your UW, Muse, and Gmail access · D10 whether Muse work goes direct or through Instinct (now known to be Sera driving Muse's website; direct recommended).
+D1 model provider · D4 how Somi wakes Instinct automatically (iMessage from your Mac recommended) · D9 whether you accept Instinct holding your UW, Muse, and Gmail access · D10 whether Muse work goes direct or through Instinct (now known to be Sera driving Muse's website; direct recommended).
 
 ### Sources
 

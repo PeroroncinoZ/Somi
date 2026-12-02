@@ -2,7 +2,7 @@
 
 No credentials or private course content are recorded here. Status values: verified-live / demo-only / manual / blocked / unsupported.
 
-As of 2026-12-01, Somi's only live external requests are Google Sheets calls for the Instinct connection test (verified-live, below). The Muse email/Sheets route was verified by the user outside Somi; Somi's own Muse live test is pending.
+As of 2026-12-02, Somi has made live Google Sheets and Gmail-send requests: the Instinct tasks and the Muse connection test, all recorded below. Somi has sent no iMessage yet.
 
 ## Instinct
 Product / account type: Instinct (https://app.instinct.com/workspace), the user's existing account. Shown in Somi as "Sera".
@@ -26,6 +26,7 @@ Permission and rate-limit constraints: same Google scopes and polling as Muse. D
 Test performed and observed result:
 - Automated: fixture tests only (`tests/integration/instinct-bridge.test.ts`, fake Google, no network).
 - Live through Somi: **passed 2026-12-01** (user ran docs/INSTINCT_BRIDGE_SETUP.md on build `0fa39ac`; agent read the local task record, which holds no credentials). Task `SOMI-20261202-CYFQ4KH1` (`instinct_connection_test`): approved 00:40:20Z → row 5 appended and read back 00:40:22Z (one `muse.create_row` effect, confirmed, no reconciliation) → user chose "I sent it" 00:41:59Z after messaging Instinct by iMessage → Instinct set status completed with result `SOMI-ACK-B03C8905` (the expected one-time code) and completed_at 2026-12-01T16:42:44-08:00 → Somi observed it on the second check at 00:43:30Z. No email or other message was sent by Somi.
+- Second connection test through Somi, **passed 2026-12-02**: task `SOMI-20261202-X7N03DWJ`, manual doorbell, row 8 written once, "I sent it" 01:48:02Z, Instinct wrote the expected `SOMI-ACK-D83D5F4A`, and Somi verified it at 01:49:26Z. It could not check D-025 (fresh check time), because a connection test's result is the code alone. A read-only real task is still needed for that.
 Status: **verified-live (manual doorbell)**. What this proves: Somi → sheet row → user-sent wake message → Instinct → sheet → Somi works end to end for a harmless task. It does not prove Instinct's behavior on real course-site tasks, Duo handling through the row, or any automatic doorbell.
 - First real task through Somi, **completed 2026-12-01** (read-only): "Ask Sera to list my Gradescope due dates this week." Task `SOMI-20261202-Q625YB2Z`: row 6 written once; the user chose "I sent it" at 16:55:02 PST; Instinct completed at 16:55:12 with a plausible per-course list; Somi observed it at 16:55:32. **Freshness caveat:** the result said "Verified live on Gradescope … 4:19 PM", before the task existed (16:51), so Instinct probably reused an earlier check. Response: D-025 adds a fresh-check rule to the row. Duo did not come up (Instinct's session was already signed in), so the Duo-through-the-row path is still unexercised.
 Remaining blocker and next useful action: real Instinct tasks ("Ask Sera to …") are usable with approval; keep them read-only until a posting flow with exact-text preview exists. Results are untrusted and may be stale; spot-check time-sensitive answers. Automatic doorbell (iMessage from the Mac via Messages scripting) remains unbuilt and needs separate authorization.
@@ -57,9 +58,9 @@ Permission and rate-limit constraints:
 - Apps left in Google "Testing" status get refresh tokens that expire after 7 days, so the user must reconnect weekly unless the app is published.
 Test performed and observed result:
 - Automated: fixture tests only (`tests/integration/muse-bridge.test.ts`, fake Google, no network).
-- Live: **pending**. The first live check is the harmless connection test ("Test Muse connection"): Muse must write a one-time `SOMI-ACK-…` code to the row.
-Status: implemented, live test pending. Mark it verified-live only after the connection test passes and is recorded here.
-Remaining blocker and next useful action: the user creates a Desktop OAuth client, connects in Somi, configures the sheet, Muse address, and verified address, and runs the connection test (docs/MUSE_BRIDGE_SETUP.md). Calendar actions through Muse are deliberately deferred to a later, separately authorized test.
+- Live: **passed 2026-12-02** (user ran docs/MUSE_BRIDGE_SETUP.md; the agent read the local task record, which holds no credentials). Task `SOMI-20261202-T45Y5RR0` (`muse_connection_test`): approved 01:44:15Z → row 7 appended and read back 01:44:16Z (one `muse.create_row` effect, confirmed, no reconciliation) → one email sent 01:44:17Z (one `muse.send_email` effect, confirmed, Gmail message ID recorded) → Muse set completed with result `SOMI-ACK-048458A5` (the expected one-time code), completed_at 2026-12-02T01:45:26Z → Somi verified it on the second check, 01:45:49Z. Two earlier connection tests (2026-12-02 00:50Z) were cancelled at the approval card and wrote or sent nothing.
+Status: **verified-live (Route B)**. What this proves: email from the user's verified address → Muse → sheet → Somi works for a harmless task. It does not prove Muse's behavior on real tasks or calendar actions.
+Remaining blocker and next useful action: none for the bridge itself. Calendar actions through Muse are deliberately deferred to a later, separately authorized test.
 
 ### Google (for the Muse bridge)
 Official documentation (verified 2026-11-28):
@@ -71,7 +72,7 @@ Official documentation (verified 2026-11-28):
 Live observations (2026-12-01, the user's own Desktop OAuth client in Testing status):
 - The first sign-in failed with "Error 403: access_denied" until the user added their own account under Google Auth Platform → Audience → Test users. After that, the loopback + PKCE flow connected.
 - Sheets `status`, `sheets.meta`, `sheets.get`, and `sheets.append` all worked live in the two Instinct tasks.
-- `gmail.send` has not been exercised live yet (the Muse test is pending).
+- `gmail.send` worked live in the Muse connection test (2026-12-02).
 
 ## Ed Discussion
 Product / account type: student account on Ed (course-specific).

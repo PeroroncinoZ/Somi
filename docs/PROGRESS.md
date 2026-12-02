@@ -6,7 +6,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | --- | --- |
 | M0 — Repository, contracts, fixtures | complete |
 | M1 — macOS shell and companion | complete (manual Mac checks listed below are still pending) |
-| Muse email/Sheets bridge (user-requested, outside the milestone order) | implemented; automated checks pass; **live connection test pending** |
+| Muse email/Sheets bridge (user-requested, outside the milestone order) | complete; **live connection test passed 2026-12-02** |
 | Instinct bridge (manual doorbell) (user-requested, outside the milestone order) | complete; **live connection test passed 2026-12-01** |
 | M2–M7 | pending |
 
@@ -175,3 +175,10 @@ Scope: Muse and Instinct integration only (user instruction). Checkpoint first: 
 2. The Muse live connection test (docs/MUSE_BRIDGE_SETUP.md) is still pending; it now needs only the Muse email fields, since Google is connected.
 3. Candidate next milestone, needing the user's authorization: an automatic doorbell via Messages scripting, behind the same approval and with a never-resend rule.
 
+## Step 0 (2026-12-02): user's live results, confirmed from the local records
+
+Source: `~/Library/Application Support/Somi Dev/somi.db` (read-only; tasks, steps, effects, activity; no credentials).
+- **Muse connection test: passed. Muse is now verified-live.** `SOMI-20261202-T45Y5RR0`: one row (7), one email (Gmail message ID recorded), Muse wrote the expected `SOMI-ACK-048458A5`, and Somi verified it at 01:45:49Z. Details: INTEGRATIONS.md → Muse.
+- **Instinct: another connection test passed** (`SOMI-20261202-X7N03DWJ`, manual doorbell, row 8, expected `SOMI-ACK-D83D5F4A`). This was not a read-only real task, so **D-025 (a fresh check time later than task creation) is still unverified**. A connection test's result is the code alone.
+- A first look (before these runs) found only two Muse connection tests cancelled at the approval card. The runs above happened afterwards, in a Somi started at 17:43 PST.
+- The user's decisions D2 (calendar events through Muse) and D5 (no invented end time) from docs/SOMI_DESIGN_REVIEWED.md are recorded as D-026 and D-027. D-026 changes the M3 plan, which must be reconciled before M3 starts.

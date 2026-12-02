@@ -84,3 +84,8 @@ Instinct steps reuse `muse.approve_dispatch`, `muse.create_row`, and `muse.await
 ## D-025 — Instinct row asks for a fresh check and its time (2026-12-01)
 In the first real Instinct task (read-only Gradescope due dates), the result said "Verified live on Gradescope … 4:19 PM". The task was created at 4:51 PM, and Instinct finished 10 s after the user sent the wake message. Instinct most likely reused an earlier check. The row rules now say: check the live site now, don't reuse earlier results, and include the check time in result. Somi still can't verify freshness or accuracy. A result is validated for form only and shown as untrusted text, so the user spot-checks time-sensitive answers. Parsing the check time to flag stale results was rejected for now, because the result is free text.
 
+## D-026 — Calendar events go through Muse, not the Calendar API (2026-12-01, user decision)
+The user decided D2 in docs/SOMI_DESIGN_REVIEWED.md: Muse creates calendar events through the Muse bridge (email + Sheet), as in the original design. The review recommended Somi calling the Google Calendar API directly; that is not used. The T4 guards apply when the calendar step is built: `task_id` in the event description, search before creating, and the event link required in `result`. Somi cannot independently verify the event without Calendar read access. This changes the M3 plan (Google Calendar integration) and must be reconciled in IMPLEMENTATION_PLAN.md before M3 starts.
+
+## D-027 — Missing end time is left out (2026-12-01, user decision)
+The user decided D5: when an exam's end time is not announced, Somi sends no end time and invents none, and the event description says "End time not announced". Any duration Muse fills in is Muse's default, not Somi's.
