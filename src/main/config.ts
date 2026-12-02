@@ -51,7 +51,7 @@ export function loadConfig(dataDir: string, appRoot: string, env: NodeJS.Process
 
 function finalize(config: SomiConfig, source: string | null, warnings: string[], env: NodeJS.ProcessEnv): LoadedConfig {
   if (config.mode === 'live') {
-    warnings.push('Live mode is not available until M2; running in demo mode.');
+    warnings.push('The config file cannot enable live mode; use Settings → Mode. Running with the saved preference.');
     config = { ...config, mode: 'demo' };
   }
   if (env.SOMI_FORCE_DEMO === '1') config = { ...config, mode: 'demo' };

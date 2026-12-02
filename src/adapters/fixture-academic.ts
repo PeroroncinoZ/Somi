@@ -60,7 +60,7 @@ export class FixtureAcademicAdapter implements CapabilityAdapter {
     }
   }
 
-  async reconcile(_operationId: string): Promise<ReconcileResult> {
+  async reconcile(_operationId: string, _job?: AgentJob): Promise<ReconcileResult> {
     return { status: 'not_found' }; // read-only adapter: nothing to reconcile
   }
 }

@@ -33,6 +33,11 @@ export function ChatApp() {
             Demo mode — no external actions
           </div>
         )}
+        {snap?.mode === 'live' && (
+          <div className="live-banner" data-testid="live-indicator" title="Live adapters are enabled. Every external action needs your approval first.">
+            Live mode — actions need approval
+          </div>
+        )}
       </header>
       <nav className="tabs" role="tablist">
         {(['chat', 'tasks', 'settings'] as const).map((t) => (
@@ -44,6 +49,14 @@ export function ChatApp() {
       {state && !state.shell.runtimeAvailable && (
         <div className="alert error">
           Task runtime unavailable{state.shell.runtimeError ? `: ${state.shell.runtimeError}` : '.'} Chat and tasks are paused until it restarts.
+        </div>
+      )}
+      {state && snap && !state.shell.forcedDemo && snap.preferences.liveMode !== (state.shell.effectiveMode === 'live') && (
+        <div className="alert warn" data-testid="relaunch-alert">
+          Mode change takes effect after a relaunch.{' '}
+          <button className="link" onClick={() => void window.somi.relaunch()}>
+            Relaunch Somi
+          </button>
         </div>
       )}
       {state && state.shell.shortcut.error && tab !== 'settings' && (

@@ -1,3 +1,4 @@
+import { museSettingsComplete, type MuseSettings } from '../shared/muse';
 import type { ConnectionInfo } from '../shared/schemas';
 import type { CapabilityAdapter } from './types';
 
@@ -18,7 +19,7 @@ export const STATIC_CONNECTIONS: ConnectionInfo[] = [
     id: 'google-calendar',
     label: 'Google Calendar',
     mode: 'unconfigured',
-    reason: 'OAuth and event creation are implemented in M3. No Google account is connected.',
+    reason: 'Calendar operations arrive in M3. Somi’s Google connection currently requests only Sheets and Gmail-send access, not Calendar.',
     capabilities: [],
   },
   {
@@ -35,14 +36,28 @@ export const STATIC_CONNECTIONS: ConnectionInfo[] = [
     reason: 'No verified inbound task API (submit/status/result). Adapter disabled.',
     capabilities: [],
   },
-  {
-    id: 'muse',
-    label: 'Muse',
-    mode: 'unsupported',
-    reason: 'Muse connectors are outbound; no verified API lets Somi dispatch jobs to Muse. Adapter disabled.',
-    capabilities: [],
-  },
 ];
+
+/**
+ * Muse has no verified inbound API. The verified route is email from the
+ * user's Muse-verified address plus a shared Google Sheet (docs/INTEGRATIONS.md).
+ */
+export function museConnection(mode: 'demo' | 'live', settings: MuseSettings): ConnectionInfo {
+  const capabilities = ['muse.create_row', 'muse.send_email', 'muse.await_result'];
+  if (mode === 'demo') {
+    return { id: 'muse-bridge', label: 'Muse (email + Google Sheet)', mode: 'unconfigured', reason: 'Available in live mode (Settings → Mode). Demo mode never contacts Google or Muse. No Muse API key is used.', capabilities };
+  }
+  if (!museSettingsComplete(settings)) {
+    return { id: 'muse-bridge', label: 'Muse (email + Google Sheet)', mode: 'unconfigured', reason: 'Set the spreadsheet, tab, Muse email, and your Muse-verified email below, and connect Google.', capabilities };
+  }
+  return {
+    id: 'muse-bridge',
+    label: 'Muse (email + Google Sheet)',
+    mode: 'live',
+    reason: `Each task needs your approval, then adds a row to "${settings.sheetName}", emails ${settings.museEmail} from ${settings.senderEmail}, and checks that row every ~${settings.pollIntervalSec}s. Muse's direct API remains unverified and unused.`,
+    capabilities,
+  };
+}
 
 export function adapterConnection(adapter: CapabilityAdapter, label: string, reason: string): ConnectionInfo {
   return { id: adapter.id, label, mode: adapter.mode, reason, capabilities: [...adapter.capabilities] };

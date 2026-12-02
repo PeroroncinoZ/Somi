@@ -23,6 +23,12 @@ const api: SomiApi = {
   setDisplayMode: (mode) => invoke('display:set-mode', { mode }),
   setShortcut: (accelerator) => invoke('shortcut:set', { accelerator }),
   openChat: () => invoke('window:open-chat'),
+  resolveTask: (taskId, choice) => invoke('task:resolve', { taskId, choice }),
+  importGoogleClient: () => invoke('google:import-client'),
+  connectGoogle: () => invoke('google:connect'),
+  disconnectGoogle: () => invoke('google:disconnect'),
+  checkSheet: (spreadsheet, sheetName) => invoke('muse:check-sheet', { spreadsheet, sheetName }),
+  relaunch: () => invoke('app:relaunch'),
   onState: (cb) => subscribe('state:changed', cb),
   onOpenTab: (cb) => subscribe('ui:open-tab', cb),
 };

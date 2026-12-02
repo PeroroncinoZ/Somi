@@ -6,6 +6,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | --- | --- |
 | M0 — Repository, contracts, fixtures | complete |
 | M1 — macOS shell and companion | complete (manual Mac checks listed below are still pending) |
+| Muse email/Sheets bridge (user-requested, outside the milestone order) | implemented; automated checks pass; **live connection test pending** |
 | M2–M7 | pending |
 
 ## M0 — Repository, contracts, and fixtures (complete)
@@ -82,7 +83,53 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 ### Unfinished / out of scope for M1
 - No live model, Google, Ed, Instinct, or Muse access, by design. Their connections show unconfigured/unsupported.
 - History deletion and disconnect flows (M7), onboarding (M7), and app packaging/signing (M7).
-- No commits have been made yet. All work is uncommitted in the working tree on `main`, which has no commits.
+- M0+M1 were committed as `701a1ce` on branch `m0-m1-desktop-shell`.
 
 ### Exact next action
 Run the 8 manual macOS checks above (`npm run demo`) and record results here. Then start **M2 — Live planning and specialist routing**: add the `ModelProvider` interface with the deterministic provider (wrapping `src/agents/demo-planner.ts`), check current official SDK docs before choosing the live adapter, and add Keychain-backed credential storage in main.
+
+## Muse email/Sheets bridge (implemented; live test pending)
+
+Requested 2026-11-28, after the user verified that Muse acts on email from their verified address against a Google Sheet row. Design: SOMI_DESIGN.md §4a. Decisions: D-013 to D-018.
+
+**Inconsistency noted:** the request mentioned "existing M2 work", but this checkout has no M2 code (only `701a1ce`, M0+M1, and no other branches or changes). The bridge was built on M1 without touching M2 scope: no model provider. If M2 exists in another checkout, reconcile before merging.
+
+### What works
+- **Live mode:** a saved preference, applied on relaunch. `npm run demo` still forces demo. Demo needs no credentials and refuses every Google operation.
+- **Google OAuth:** installed-app flow (loopback 127.0.0.1, PKCE S256, state check), refresh, revoke on disconnect, and detection of missing scopes. Client JSON is imported through a main-process file dialog. Tokens and the client are encrypted with Keychain-backed `safeStorage`, kept in main only, with no plaintext fallback.
+- **Google broker in main:** five validated operations, error classification (uncertain vs definite), RAW appends (no formula evaluation), and an RFC 2822 builder that rejects header injection.
+- **Muse task workflow:** approve → create row → send email → poll the row, built on the existing engine, permission grants, and effect journal. Behavior:
+  - The task ID is unique: `SOMI-YYYYMMDD-XXXXXXXX`.
+  - Rows are deduplicated by searching for the task ID, both before appending and when reconciling.
+  - An uncertain email is never resent automatically.
+  - Polling reads the exact row, falling back to a task-ID search if the row moved.
+  - Row validation covers task ID, assignee, status vocabulary, non-empty result, and the connection-test code.
+  - Waiting, completed, failed, and needs-input outcomes are distinct. An acknowledged question isn't re-raised. Expiry never resends.
+  - The result is persisted and shown as untrusted text.
+  - Pending checks resume after restart.
+- **UI:** live banner, task approval and choice buttons, Muse result card with a row link, live receipts (Sheets row, Gmail message ID, or "confirmed by you"), and Settings sections for Mode, Google account, and Muse bridge, with an in-app setup guide.
+
+### Checks actually executed (macOS 26.6, arm64)
+- `npm run typecheck`, `npm run lint`, and `npm run build`: pass. (Correction, 2026-12-01: when this bridge was first written up, typecheck actually failed on a local `Snapshot` test type in `tests/e2e/app.test.ts` that had no `mode` field. That one-line test-only type was fixed at the checkpoint commit, and all five scripts were re-run and pass.)
+- `npm test`: 105 tests pass, including 15 in `tests/integration/muse-bridge.test.ts` (fake Google, no network):
+  - Approval gate; one row and one email; restart while waiting.
+  - Restart between row and email; append timeout with and without the write applied.
+  - Email timeout: no auto-resend across restart; "confirm sent" and "send again".
+  - Muse failed, Muse needs-input, acknowledged question.
+  - Unknown status, wrong code, reassignment, moved row.
+  - Expiry; transient read errors; settings changed after approval; sender mismatch; not connected or not configured.
+  - Hostile result text; demo refusal.
+- Unit tests for OAuth (PKCE/state/CSRF rejection, scope check, refresh, invalid_grant, revoke), the secret store (ciphertext only, 0600, refusal without encryption), broker classification, and email encoding.
+- `npm run test:e2e`: 3 GUI tests pass: the M1 demo flow, the shortcut failure path, and live mode without credentials (truthful status, no task, no Google request).
+- Screenshot of live-mode Settings reviewed.
+- Bug found and fixed by these tests: a user-confirmed email receipt was labeled with the adapter ID instead of `gmail`.
+- Lint fix: the M1 e2e file had a lint error that the M1 check missed (I had read only the last output line). Fixed.
+
+### Not yet verified
+- **Live connection test through real Google and Muse:** not run. It needs the user's local credential setup (docs/MUSE_BRIDGE_SETUP.md).
+- The real OAuth browser flow, the Keychain prompt, and real Gmail/Sheets responses. Covered only by fakes so far.
+- Calendar actions through Muse are deliberately deferred to a later, separately authorized test.
+
+### Exact next action
+1. The user follows docs/MUSE_BRIDGE_SETUP.md (OAuth client → Connect → configure → **Test Muse connection** → Approve).
+2. Then the agent reads the local task record (`SELECT status, output_json FROM tasks WHERE kind = 'muse_connection_test'` in the data dir's `somi.db`; it holds no credentials), records the outcome in docs/INTEGRATIONS.md, and marks Route B verified-live if it passed.

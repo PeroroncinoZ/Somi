@@ -2,14 +2,18 @@
  * Electron main process: windows, menu bar, global shortcut, validated IPC,
  * desktop executors, and the task-runtime host. Holds no task state itself.
  */
-import { app, globalShortcut, ipcMain, screen, session, shell } from 'electron';
+import { app, dialog, globalShortcut, ipcMain, safeStorage, screen, session, shell } from 'electron';
 import { execFile } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { IPC_EVENT_OPEN_TAB, IPC_EVENT_STATE, UiTab } from '../shared/ipc';
 import type { AppState, DisplayMode, Preferences, RuntimeSnapshot, ShellState } from '../shared/schemas';
 import { loadConfig } from './config';
 import { DesktopExecutor } from './desktop-tools';
+import { GoogleAuth, GoogleAuthError } from './google/oauth';
+import { GoogleService } from './google/service';
+import { SafeStorageSecretStore } from './secret-store';
 import { makeTrustedUrlCheck, registerIpc } from './ipc';
 import { resolveDataDir } from './paths';
 import { RuntimeHost } from './runtime-host';
@@ -57,6 +61,24 @@ async function main(): Promise<void> {
   });
 
   let snapshot: RuntimeSnapshot | null = null;
+  const forcedDemo = process.env.SOMI_FORCE_DEMO === '1';
+  // The runtime decides the mode at launch (saved preference unless forced to demo).
+  const effectiveMode = (): 'demo' | 'live' => (snapshot?.mode === 'live' && !forcedDemo ? 'live' : 'demo');
+
+  // Credential broker: secrets live only here, encrypted with the Keychain-backed safeStorage key.
+  const secrets = new SafeStorageSecretStore(join(dataDir, 'secrets'), safeStorage);
+  const googleAuth = new GoogleAuth(secrets, { fetch: globalThis.fetch, openExternal: (url) => shell.openExternal(url), now: () => Date.now() });
+  const google = new GoogleService(googleAuth, globalThis.fetch, () => effectiveMode() === 'live');
+  let googleError: string | null = null;
+  const googleStatus = () => {
+    let s = { clientConfigured: false, connected: false, email: null as string | null };
+    try {
+      s = googleAuth.status();
+    } catch (e) {
+      googleError = (e as Error).message;
+    }
+    return { ...s, connecting: googleAuth.connecting, error: googleError, secureStorageAvailable: secrets.available };
+  };
   const shortcuts = new ShortcutManager(globalShortcut, () => windows.toggleChat());
   const tray = new TrayController({
     openChat: (tab) => windows.showChat(tab),
@@ -68,6 +90,7 @@ async function main(): Promise<void> {
     join(__dirname, 'runtime.js'),
     dataDir,
     desktop,
+    google,
     (s) => {
       const firstSnapshot = snapshot === null;
       snapshot = s;
@@ -86,6 +109,9 @@ async function main(): Promise<void> {
       runtimeError: runtime.error,
       desktopToolsAvailable: d.ok,
       desktopToolsReason: d.reason,
+      effectiveMode: effectiveMode(),
+      forcedDemo,
+      google: googleStatus(),
     };
   }
 
@@ -133,15 +159,15 @@ async function main(): Promise<void> {
 
   await app.whenReady();
 
-  // Demo mode: the app's own sessions may load only local app content.
-  if (config.mode === 'demo') {
-    session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
-      const u = details.url;
-      const allowed = u.startsWith('file:') || u.startsWith('devtools:') || u.startsWith('data:') || (devUrl !== null && u.startsWith(new URL(devUrl).origin));
-      if (!allowed) console.warn(`[somi] blocked network request in demo mode: ${u}`);
-      callback({ cancel: !allowed });
-    });
-  }
+  // Somi's windows load only local app content in every mode. Live Google
+  // calls are made by main's broker, never by a renderer.
+  void config;
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    const u = details.url;
+    const allowed = u.startsWith('file:') || u.startsWith('devtools:') || u.startsWith('data:') || (devUrl !== null && u.startsWith(new URL(devUrl).origin));
+    if (!allowed) console.warn(`[somi] blocked renderer network request: ${u}`);
+    callback({ cancel: !allowed });
+  });
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
 
   registerIpc(
@@ -166,6 +192,56 @@ async function main(): Promise<void> {
         return status;
       },
       'window:open-chat': () => windows.showChat(),
+      'task:resolve': (req) => runtime.request({ method: 'task.resolve', params: req }),
+      'google:import-client': async () => {
+        if (!secrets.available) throw new Error('macOS secure storage is unavailable; Somi will not store credentials.');
+        const parent = windows.chat ?? undefined;
+        const pick = await (parent
+          ? dialog.showOpenDialog(parent, { title: 'Choose your Google OAuth client file (Desktop app)', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] })
+          : dialog.showOpenDialog({ title: 'Choose your Google OAuth client file (Desktop app)', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] }));
+        if (pick.canceled || !pick.filePaths[0]) return { imported: false };
+        let json: unknown;
+        try {
+          json = JSON.parse(await readFile(pick.filePaths[0], 'utf8'));
+        } catch {
+          throw new Error('That file is not valid JSON.');
+        }
+        const res = googleAuth.importClient(json);
+        googleError = null;
+        publish();
+        return { imported: true, clientIdHint: res.clientIdHint };
+      },
+      'google:connect': async () => {
+        if (effectiveMode() !== 'live') throw new Error('Switch to live mode (and relaunch) before connecting Google.');
+        googleError = null;
+        const pending = googleAuth.connect();
+        publish(); // show "connecting"
+        try {
+          const res = await pending;
+          if (!res.scopesOk) googleError = 'Sheets or Gmail-send permission was not granted. Disconnect and connect again, allowing both.';
+          return res;
+        } catch (e) {
+          googleError = e instanceof GoogleAuthError ? e.message : 'Google sign-in failed.';
+          throw new Error(googleError, { cause: e });
+        } finally {
+          publish();
+        }
+      },
+      'google:disconnect': async () => {
+        googleAuth.cancelConnect();
+        const res = await googleAuth.disconnect();
+        googleError = res.revoked ? null : 'Local tokens deleted, but Google could not be reached to revoke access. Remove Somi at myaccount.google.com/permissions.';
+        publish();
+        return res;
+      },
+      'muse:check-sheet': async (req) => {
+        if (effectiveMode() !== 'live') throw new Error('Checking the sheet needs live mode.');
+        return google.checkSheet(req.spreadsheet, req.sheetName);
+      },
+      'app:relaunch': () => {
+        app.relaunch();
+        app.quit();
+      },
     },
     isTrustedUrl,
   );

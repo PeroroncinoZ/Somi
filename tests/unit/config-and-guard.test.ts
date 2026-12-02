@@ -34,7 +34,7 @@ describe('local configuration', () => {
     writeFileSync(join(dir, 'somi.config.json'), JSON.stringify({ mode: 'live' }));
     const live = loadConfig(dir, dir, {});
     expect(live.config.mode).toBe('demo');
-    expect(live.warnings[0]).toMatch(/not available until M2/);
+    expect(live.warnings[0]).toMatch(/cannot enable live mode/);
   });
 
   it('development and tests never share the packaged data directory', () => {

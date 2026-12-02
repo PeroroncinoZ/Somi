@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,6 +21,19 @@ export class FakeDesktop implements DesktopBridge {
     this.calls.push(request);
     return { ok: true as const, detail: `Would open ${request.tool === 'open_url' ? request.url : request.app}`, dryRun: true };
   }
+}
+
+/** Deterministic byte source for Muse task IDs and nonces. */
+export function seqBytes(): (n: number) => Buffer {
+  let k = 0;
+  return (n) => createHash('sha256').update(String(k++)).digest().subarray(0, n);
+}
+
+export function openLiveRuntime(dir: string, clock: ManualClock, google: import('./fake-google').FakeGoogle, ids = sequentialIds()): Runtime {
+  return createRuntime({
+    dataDir: dir, clock, ids, desktop: new FakeDesktop(), google, mode: 'live', pacing: PACING,
+    autoSchedule: false, random: () => 0.5, randomBytes: seqBytes(),
+  });
 }
 
 export function openRuntime(dir: string, clock: ManualClock, ids = sequentialIds(), desktop = new FakeDesktop()): Runtime {

@@ -15,6 +15,12 @@ function setup() {
     'display:set-mode': vi.fn(() => null),
     'shortcut:set': vi.fn(() => null),
     'window:open-chat': vi.fn(() => null),
+    'task:resolve': vi.fn(() => null),
+    'google:import-client': vi.fn(() => null),
+    'google:connect': vi.fn(() => null),
+    'google:disconnect': vi.fn(() => null),
+    'muse:check-sheet': vi.fn(() => null),
+    'app:relaunch': vi.fn(() => null),
   } satisfies IpcHandlers;
   const dispatch = createIpcDispatcher(handlers, makeTrustedUrlCheck(RENDERER, null));
   return { handlers, dispatch };
@@ -40,6 +46,10 @@ describe('renderer → main IPC boundary', () => {
     ['unknown preference', 'prefs:update', { apiKey: 'sk-secret' }],
     ['invalid display mode', 'display:set-mode', { mode: 'fullscreen' }],
     ['shell-like shortcut', 'shortcut:set', { accelerator: 'Cmd+Shift+Space; open -a Terminal' }],
+    ['credential smuggled into import', 'google:import-client', { path: '/tmp/client.json' }],
+    ['token passed to connect', 'google:connect', { refreshToken: 'x' }],
+    ['uppercase/invalid choice', 'task:resolve', { taskId: 'task_0000000001', choice: 'APPROVE; rm' }],
+    ['incomplete Muse settings object', 'prefs:update', { muse: { spreadsheetId: 'x' } }],
   ])('rejects %s without calling any handler', async (_label, channel, payload) => {
     const { handlers, dispatch } = setup();
     const res = await dispatch(channel, trusted, payload);

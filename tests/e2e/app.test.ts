@@ -1,5 +1,4 @@
 /// <reference lib="dom" />
-/// <reference path="../../src/preload/api.d.ts" />
 /**
  * GUI smoke tests against the built Electron app (run `npm run test:e2e`).
  * Each launch uses an isolated temporary data directory and dry-run desktop
@@ -12,6 +11,7 @@ import { join, resolve } from 'node:path';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 import { afterAll, describe, expect, it } from 'vitest';
 import { openDatabase } from '../../src/storage/database';
+import type {} from '../../src/preload/api'; // window.somi typings
 
 const ROOT = resolve(__dirname, '../..');
 const ELECTRON = join(ROOT, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron');
@@ -64,7 +64,7 @@ async function launch(dataDir: string, extraEnv: Record<string, string> = {}): P
   return { app, chat, companion, logs };
 }
 
-type Snapshot = { tasks: { id: string; status: string; receipts: { mode: string }[] }[]; messages: { role: string; content: string }[]; characterState: string; preferences: { displayMode: string; shortcut: string } };
+type Snapshot = { mode: string; tasks: { id: string; status: string; receipts: { mode: string }[] }[]; messages: { role: string; content: string }[]; characterState: string; preferences: { displayMode: string; shortcut: string } };
 type State = { snapshot: Snapshot | null; shell: { shortcut: { accelerator: string; registered: boolean; error: string | null }; runtimeAvailable: boolean } };
 
 async function state(page: Page): Promise<State> {
@@ -87,6 +87,12 @@ async function quit(app: ElectronApplication): Promise<void> {
   const closed = new Promise<void>((r) => app.process().once('exit', () => r()));
   await app.evaluate(({ app: a }) => a.quit());
   await closed;
+}
+
+function seedPref(dataDir: string, key: string, value: unknown): void {
+  const db = openDatabase(join(dataDir, 'somi.db'));
+  db.prepare(`INSERT OR REPLACE INTO preferences (key, value_json, updated_at) VALUES (?, ?, ?)`).run(key, JSON.stringify(value), new Date().toISOString());
+  db.close();
 }
 
 function seedShortcut(dataDir: string, accelerator: string): void {
@@ -170,6 +176,28 @@ describe('Somi desktop shell (built app)', () => {
     const fixed = await waitFor(() => state(chat), (s) => s.shell.shortcut.registered && s.snapshot!.preferences.shortcut === 'CommandOrControl+Alt+Shift+F18');
     expect(fixed.shell.shortcut).toEqual({ accelerator: 'CommandOrControl+Alt+Shift+F18', registered: true, error: null });
     await expect.poll(() => chat.getByTestId('shortcut-status').textContent()).toBe('Active: CommandOrControl+Alt+Shift+F18');
+    await quit(app);
+  });
+
+  it('live mode without credentials is truthful and sends nothing', async () => {
+    const dataDir = newDataDir();
+    seedPref(dataDir, 'liveMode', true);
+    const env = { SOMI_FORCE_DEMO: '' };
+    const { app, chat } = await launch(dataDir, env);
+    const s = await waitFor(() => state(chat), (x) => x.snapshot !== null);
+    expect(s.snapshot!.mode).toBe('live');
+    await expect.poll(() => chat.getByTestId('live-indicator').isVisible()).toBe(true);
+    const shell = (s.shell as unknown as { google: { connected: boolean; clientConfigured: boolean } }).google;
+    expect(shell).toMatchObject({ connected: false, clientConfigured: false });
+
+    await chat.getByTestId('chat-input').fill('Test Muse connection');
+    await chat.getByTestId('chat-send').click();
+    const after = await waitFor(() => state(chat), (x) => x.snapshot!.messages.length >= 2);
+    expect(after.snapshot!.tasks).toHaveLength(0);
+    expect(after.snapshot!.messages.at(-1)!.content).toMatch(/Muse is not set up yet/);
+
+    await chat.getByTestId('tab-settings').click();
+    await expect.poll(() => chat.getByTestId('google-status').textContent()).toMatch(/not imported.*not connected/);
     await quit(app);
   });
 });

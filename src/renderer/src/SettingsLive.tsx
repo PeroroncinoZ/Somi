@@ -1,0 +1,192 @@
+import { useState } from 'react';
+import { DEFAULT_MUSE_SETTINGS, parseSpreadsheetId, SheetCheckResult, type MuseSettings } from '../../shared/muse';
+import type { AppState } from '../../shared/schemas';
+
+/** Mode, Google account and Muse bridge settings. No credential ever passes through this view. */
+export function LiveSettings({ state }: { state: AppState }) {
+  return (
+    <>
+      <ModeSection state={state} />
+      <GoogleSection state={state} />
+      <MuseSection state={state} />
+    </>
+  );
+}
+
+function ModeSection({ state }: { state: AppState }) {
+  const prefs = state.snapshot?.preferences;
+  const live = state.shell.effectiveMode === 'live';
+  const wanted = prefs?.liveMode ?? false;
+  return (
+    <section>
+      <h2>Mode</h2>
+      <div className="segmented" role="radiogroup">
+        <button role="radio" aria-checked={!wanted} className={!wanted ? 'active' : ''} onClick={() => void window.somi.updatePreferences({ liveMode: false })} data-testid="mode-demo">
+          Demo
+        </button>
+        <button role="radio" aria-checked={wanted} className={wanted ? 'active' : ''} onClick={() => void window.somi.updatePreferences({ liveMode: true })} data-testid="mode-live">
+          Live
+        </button>
+      </div>
+      <p className="muted">
+        Running now: <strong>{live ? 'Live' : 'Demo'}</strong>
+        {state.shell.forcedDemo && ' (forced by npm run demo)'}. Demo never contacts any service. Live enables the Muse bridge, which uses your Google account; each dispatch needs your
+        approval.
+      </p>
+      {!state.shell.forcedDemo && wanted !== live && (
+        <div className="button-row">
+          <button className="primary" onClick={() => void window.somi.relaunch()}>
+            Relaunch to apply
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function GoogleSection({ state }: { state: AppState }) {
+  const g = state.shell.google;
+  const live = state.shell.effectiveMode === 'live';
+  const [msg, setMsg] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const run = async (fn: () => Promise<{ ok: boolean; error?: string; value?: unknown }>, okMsg?: (v: unknown) => string | null) => {
+    setBusy(true);
+    setMsg(null);
+    const res = (await fn()) as { ok: true; value: unknown } | { ok: false; error: string };
+    setBusy(false);
+    setMsg(res.ok ? (okMsg?.(res.value) ?? null) : res.error);
+  };
+
+  return (
+    <section>
+      <h2>Google account</h2>
+      {!g.secureStorageAvailable && <div className="alert error">macOS secure storage is unavailable, so Somi cannot store Google credentials.</div>}
+      <p className="muted" data-testid="google-status">
+        OAuth client: {g.clientConfigured ? 'imported (stored encrypted)' : 'not imported'} · Account:{' '}
+        {g.connecting ? 'waiting for browser sign-in…' : g.connected ? (g.email ?? 'connected') : 'not connected'}
+      </p>
+      {!g.clientConfigured && (
+        <ol className="steps-guide">
+          <li>In Google Cloud Console, enable the Google Sheets API and Gmail API.</li>
+          <li>Configure the OAuth consent screen and add your own address as a test user.</li>
+          <li>Create an OAuth client of type “Desktop app” and download its JSON file.</li>
+          <li>Import that file here. Somi reads it in the background process and stores it encrypted; never paste it anywhere.</li>
+        </ol>
+      )}
+      <div className="button-row">
+        <button disabled={busy || !g.secureStorageAvailable} onClick={() => void run(() => window.somi.importGoogleClient(), (v) => ((v as { imported?: boolean }).imported ? 'OAuth client imported.' : null))}>
+          {g.clientConfigured ? 'Replace OAuth client file…' : 'Import OAuth client file…'}
+        </button>
+        {g.connected ? (
+          <button disabled={busy} onClick={() => void run(() => window.somi.disconnectGoogle(), () => 'Disconnected.')}>
+            Disconnect &amp; revoke
+          </button>
+        ) : (
+          <button className="primary" disabled={busy || !g.clientConfigured || !live || g.connecting} onClick={() => void run(() => window.somi.connectGoogle(), () => 'Connected.')}>
+            Connect Google…
+          </button>
+        )}
+      </div>
+      {!live && <p className="muted">Connecting requires live mode.</p>}
+      <p className="muted">Requested access: your email address, Google Sheets (to add and read task rows), and Gmail send-only (no reading mail). Calendar is not requested.</p>
+      {g.error && <div className="alert warn">{g.error}</div>}
+      {msg && <div className="alert warn">{msg}</div>}
+    </section>
+  );
+}
+
+function MuseSection({ state }: { state: AppState }) {
+  const saved = state.snapshot?.preferences.muse ?? DEFAULT_MUSE_SETTINGS;
+  const live = state.shell.effectiveMode === 'live';
+  const [sheet, setSheet] = useState(saved.spreadsheetId ?? '');
+  const [tab, setTab] = useState(saved.sheetName ?? '');
+  const [museEmail, setMuseEmail] = useState(saved.museEmail ?? '');
+  const [senderEmail, setSenderEmail] = useState(saved.senderEmail ?? state.shell.google.email ?? '');
+  const [poll, setPoll] = useState(String(saved.pollIntervalSec));
+  const [expiry, setExpiry] = useState(String(saved.expiryHours));
+  const [msg, setMsg] = useState<string | null>(null);
+  const [check, setCheck] = useState<SheetCheckResult | null>(null);
+
+  async function save() {
+    setMsg(null);
+    const spreadsheetId = sheet.trim() ? parseSpreadsheetId(sheet) : null;
+    if (sheet.trim() && !spreadsheetId) return setMsg('That is not a Google Sheets link or spreadsheet ID.');
+    const next: MuseSettings = {
+      spreadsheetId,
+      sheetName: tab.trim() || null,
+      museEmail: museEmail.trim() || null,
+      senderEmail: senderEmail.trim() || null,
+      pollIntervalSec: Number(poll),
+      expiryHours: Number(expiry),
+    };
+    const res = await window.somi.updatePreferences({ muse: next });
+    setMsg(res.ok ? 'Saved.' : res.error);
+  }
+
+  async function checkSheet() {
+    setMsg(null);
+    setCheck(null);
+    const res = await window.somi.checkSheet(sheet, tab.trim() || null);
+    if (!res.ok) return setMsg(res.error);
+    const parsed = SheetCheckResult.safeParse(res.value);
+    if (!parsed.success) return setMsg('Unexpected response.');
+    setCheck(parsed.data);
+    if (parsed.data.headerOk && parsed.data.sheetName) setTab(parsed.data.sheetName);
+  }
+
+  const mismatch = state.shell.google.email && senderEmail && state.shell.google.email.toLowerCase() !== senderEmail.trim().toLowerCase();
+
+  return (
+    <section>
+      <h2>Muse bridge (email + Google Sheet)</h2>
+      <p className="muted">
+        Somi adds a row (task_id | assigned_to | instruction | status | result | completed_at) to your sheet, emails Muse the task ID and row link from your Muse-verified account, then checks
+        that row until Muse fills in the result. No Muse API key or browser automation is used.
+      </p>
+      <div className="field">
+        <label htmlFor="muse-sheet">Spreadsheet link or ID</label>
+        <input id="muse-sheet" value={sheet} onChange={(e) => setSheet(e.target.value)} placeholder="https://docs.google.com/spreadsheets/d/…" />
+      </div>
+      <div className="field">
+        <label htmlFor="muse-tab">Tab name (filled in by “Check sheet”)</label>
+        <input id="muse-tab" value={tab} onChange={(e) => setTab(e.target.value)} placeholder="Sheet1" />
+      </div>
+      <div className="field">
+        <label htmlFor="muse-email">Muse’s email address</label>
+        <input id="muse-email" value={museEmail} onChange={(e) => setMuseEmail(e.target.value)} placeholder="the address you email Muse at" />
+      </div>
+      <div className="field">
+        <label htmlFor="muse-sender">Your Muse-verified email (must match the connected Google account)</label>
+        <input id="muse-sender" value={senderEmail} onChange={(e) => setSenderEmail(e.target.value)} />
+      </div>
+      {mismatch && <div className="alert warn">The connected Google account is {state.shell.google.email}. Somi will refuse to send from a different address.</div>}
+      <div className="row">
+        <div className="field" style={{ flex: 1 }}>
+          <label htmlFor="muse-poll">Check every (seconds, 30–3600)</label>
+          <input id="muse-poll" value={poll} onChange={(e) => setPoll(e.target.value)} inputMode="numeric" />
+        </div>
+        <div className="field" style={{ flex: 1 }}>
+          <label htmlFor="muse-expiry">Give up after (hours, 1–168)</label>
+          <input id="muse-expiry" value={expiry} onChange={(e) => setExpiry(e.target.value)} inputMode="numeric" />
+        </div>
+      </div>
+      <div className="button-row">
+        <button disabled={!live || !state.shell.google.connected || !sheet.trim()} onClick={() => void checkSheet()}>
+          Check sheet
+        </button>
+        <button className="primary" onClick={() => void save()} data-testid="muse-save">
+          Save
+        </button>
+        <button disabled={!live} onClick={() => void window.somi.sendChat('Test Muse connection')} data-testid="muse-test">
+          Prepare connection test
+        </button>
+      </div>
+      {check && (
+        <div className={`alert ${check.headerOk ? 'ok-box' : 'warn'}`}>
+          {check.headerOk ? `“${check.title}” → tab “${check.sheetName}” has the expected header. Save to use it.` : `“${check.title}”: ${check.problems.join(' ')} Tabs: ${check.tabs.join(', ')}`}
+        </div>
+      )}
+      {msg && <div className="alert warn">{msg}</div>}
+    </section>
+  );
+}

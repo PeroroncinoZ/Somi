@@ -4,6 +4,7 @@
  */
 import { z } from 'zod';
 import { DesktopRequest, DesktopResult } from './desktop';
+import { GoogleOp, GoogleOpResult } from './muse';
 import { PreferencesPatch, RuntimeSnapshot, TaskId } from './schemas';
 
 export const RuntimeRequest = z.discriminatedUnion('method', [
@@ -11,12 +12,14 @@ export const RuntimeRequest = z.discriminatedUnion('method', [
   z.object({ method: z.literal('chat.send'), params: z.object({ text: z.string().min(1).max(4000) }).strict() }),
   z.object({ method: z.literal('task.control'), params: z.object({ taskId: TaskId, action: z.enum(['pause', 'resume', 'cancel']) }).strict() }),
   z.object({ method: z.literal('prefs.update'), params: PreferencesPatch }),
+  z.object({ method: z.literal('task.resolve'), params: z.object({ taskId: TaskId, choice: z.string().regex(/^[a-z_]{2,32}$/) }).strict() }),
 ]);
 export type RuntimeRequest = z.infer<typeof RuntimeRequest>;
 
 export const MainToRuntime = z.discriminatedUnion('type', [
   z.object({ type: z.literal('request'), id: z.number().int().nonnegative(), request: RuntimeRequest }),
   z.object({ type: z.literal('desktop.response'), id: z.number().int().nonnegative(), result: DesktopResult }),
+  z.object({ type: z.literal('google.response'), id: z.number().int().nonnegative(), result: GoogleOpResult }),
   z.object({ type: z.literal('shutdown') }),
 ]);
 export type MainToRuntime = z.infer<typeof MainToRuntime>;
@@ -28,5 +31,6 @@ export const RuntimeToMain = z.discriminatedUnion('type', [
   z.object({ type: z.literal('snapshot'), snapshot: RuntimeSnapshot }),
   z.object({ type: z.literal('response'), id: z.number().int(), ok: z.boolean(), result: z.unknown().optional(), error: z.string().optional() }),
   z.object({ type: z.literal('desktop.request'), id: z.number().int().nonnegative(), request: DesktopRequest }),
+  z.object({ type: z.literal('google.request'), id: z.number().int().nonnegative(), op: GoogleOp }),
 ]);
 export type RuntimeToMain = z.infer<typeof RuntimeToMain>;

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AppState, DisplayMode } from '../../shared/schemas';
+import { LiveSettings } from './SettingsLive';
 
 const TIME_ZONES: string[] = (() => {
   try {
@@ -22,6 +23,7 @@ export function SettingsView({ state }: { state: AppState }) {
 
   return (
     <div className="settings">
+      <LiveSettings state={state} />
       <section>
         <h2>Character</h2>
         <div className="segmented" role="radiogroup">
@@ -97,8 +99,8 @@ export function SettingsView({ state }: { state: AppState }) {
       <section>
         <h2>Privacy</h2>
         <p className="muted">
-          Demo mode sends nothing to any model or integration provider. When live providers are added, Settings will list each one that receives task data. Credentials will be kept in
-          the macOS Keychain, never in this window.
+          Demo mode sends nothing to any provider. In live mode, the Muse bridge sends task text to Google (Sheets and Gmail) and, by email, to Muse. Google credentials are encrypted with a
+          key held in the macOS Keychain and used only by Somi&apos;s background process — never shown in this window.
         </p>
       </section>
     </div>

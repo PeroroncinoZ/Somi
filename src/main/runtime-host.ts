@@ -2,6 +2,7 @@ import { utilityProcess, type UtilityProcess } from 'electron';
 import { RuntimeToMain, type MainToRuntime, type RuntimeRequest } from '../shared/runtime-protocol';
 import type { RuntimeSnapshot } from '../shared/schemas';
 import type { DesktopExecutor } from './desktop-tools';
+import type { GoogleOpResult } from '../shared/muse';
 
 type Pending = { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: NodeJS.Timeout };
 
@@ -23,6 +24,7 @@ export class RuntimeHost {
     private readonly entry: string,
     private readonly dataDir: string,
     private readonly desktop: DesktopExecutor,
+    private readonly google: { execute(op: unknown): Promise<GoogleOpResult> },
     private readonly onSnapshot: (s: RuntimeSnapshot) => void,
     private readonly onStatus: () => void,
   ) {}
@@ -67,6 +69,12 @@ export class RuntimeHost {
           }
           case 'desktop.request':
             void this.desktop.execute(msg.request).then((result) => this.post({ type: 'desktop.response', id: msg.id, result }));
+            break;
+          case 'google.request':
+            void this.google
+              .execute(msg.op)
+              .catch((): GoogleOpResult => ({ ok: false, code: 'network', message: 'Google request failed in main.' }))
+              .then((result) => this.post({ type: 'google.response', id: msg.id, result }));
             break;
           case 'stopped':
             break;

@@ -3,12 +3,16 @@
  * execution, the effect journal and scheduling. Ordinary code does the
  * waiting and retrying; no model polling loops (AGENTS.md).
  */
+import { randomBytes as cryptoRandomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { Db } from '../storage/database';
 import { transaction } from '../storage/database';
 import { AdapterRegistry } from '../adapters/registry';
 import type { CapabilityAdapter } from '../adapters/types';
-import { DEFAULT_PACING, planDemoRequest, type DemoPacing } from '../agents/demo-planner';
+import { MuseScope } from '../adapters/muse-bridge';
+import { museResourceScope, parseMuseIntent, planMuseTask } from '../agents/muse-planner';
+import { museSettingsComplete } from '../shared/muse';
+import { DEFAULT_PACING, planDemoRequest, type DemoPacing, type Plan } from '../agents/demo-planner';
 import { WORKERS, type WorkerId } from '../agents/workers';
 import { deriveCharacterState } from '../shared/character';
 import { DesktopRequest, type DesktopResult } from '../shared/desktop';
@@ -17,6 +21,7 @@ import {
   AgentJob,
   AgentResult,
   ExamDetails,
+  InputRequest,
   PreferencesPatch,
   type ConnectionInfo,
   type Preferences,
@@ -38,7 +43,12 @@ export interface EngineOptions {
   clock: Clock;
   ids: IdGenerator;
   adapters: CapabilityAdapter[];
-  connections: ConnectionInfo[];
+  connections: ConnectionInfo[] | ((mode: 'demo' | 'live', prefs: Preferences) => ConnectionInfo[]);
+  /** demo (default): demo adapters only, zero external requests. live: live adapters allowed. */
+  mode?: 'demo' | 'live';
+  /** Live only: whether a Muse task can be prepared now (Google connected etc.). */
+  museReadiness?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+  randomBytes?: (n: number) => Buffer;
   desktop: DesktopBridge;
   pacing?: DemoPacing;
   /** When false, nothing runs until runDueWork() is called (tests). */
@@ -52,7 +62,6 @@ export type ControlAction = 'pause' | 'resume' | 'cancel';
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
 export class TaskEngine {
-  readonly mode = 'demo' as const;
   private readonly repo: Repository;
   private readonly registry: AdapterRegistry;
   private readonly aborts = new Map<string, AbortController>();
@@ -66,6 +75,10 @@ export class TaskEngine {
     this.repo = new Repository(opts.db);
     this.registry = new AdapterRegistry(opts.adapters);
     this.repo.ensureConversation(this.nowIso());
+  }
+
+  get mode(): 'demo' | 'live' {
+    return this.opts.mode ?? 'demo';
   }
 
   // -------------------------------------------------------------------------
@@ -144,7 +157,7 @@ export class TaskEngine {
     this.emit();
     let taskId: string | null = null;
     try {
-      const plan = planDemoRequest(text, this.opts.clock.now(), this.opts.pacing ?? DEFAULT_PACING);
+      const plan = await this.plan(text);
       if (plan.kind === 'reply') {
         this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: plan.reply, taskId: null, now });
       } else {
@@ -152,7 +165,7 @@ export class TaskEngine {
         taskId = id;
         const startMs = this.opts.clock.now().getTime();
         transaction(this.opts.db, () => {
-          this.repo.insertTask({ id, kind: plan.taskKind, title: plan.title, request: text, mode: this.mode, now });
+          this.repo.insertTask({ id, kind: plan.taskKind, title: plan.title, request: text, mode: plan.connectionMode ?? 'demo', now });
           plan.steps.forEach((s, idx) => {
             const known = (WORKERS[s.owner as WorkerId]?.capabilities as readonly string[] | undefined)?.includes(s.capability);
             if (!known) throw new Error(`Planner produced capability ${s.capability} outside worker ${s.owner}`);
@@ -165,7 +178,7 @@ export class TaskEngine {
           if (plan.grantScopes.length > 0) {
             this.repo.insertGrant({
               id: this.opts.ids('grant'), taskId: id, source: 'user_request', toolScope: plan.grantScopes,
-              resourceScope: 'demo-calendar', now,
+              resourceScope: plan.resourceScope ?? 'demo-calendar', now,
             });
           }
           this.repo.logActivity({ taskId: id, kind: 'created', detail: `Task created from chat (${plan.steps.length} steps).`, now });
@@ -180,6 +193,78 @@ export class TaskEngine {
     return { taskId };
   }
 
+  private async plan(text: string): Promise<Plan> {
+    const intent = parseMuseIntent(text);
+    if (!intent) return planDemoRequest(text, this.opts.clock.now(), this.opts.pacing ?? DEFAULT_PACING);
+    if (this.mode !== 'live') {
+      return { kind: 'reply', reply: 'The Muse bridge only runs in live mode (Settings → Mode). Demo mode never contacts Google or Muse.' };
+    }
+    if (intent.kind === 'invalid') return { kind: 'reply', reply: intent.reason };
+    const settings = this.repo.getPreferences().muse;
+    if (!museSettingsComplete(settings)) {
+      return { kind: 'reply', reply: 'Muse is not set up yet. In Settings → Muse bridge, set the spreadsheet, its tab, the Muse email address, and your Muse-verified email.' };
+    }
+    const ready = (await this.opts.museReadiness?.()) ?? { ok: false as const, reason: 'Google connection status is unavailable.' };
+    if (!ready.ok) return { kind: 'reply', reply: `I can't prepare a Muse task yet: ${ready.reason}` };
+    return planMuseTask(intent, settings, this.opts.clock.now(), this.opts.randomBytes ?? cryptoRandomBytes);
+  }
+
+  /**
+   * Applies the user's answer to a waiting_user task. Only the choices offered
+   * in the task's input request are accepted.
+   */
+  resolve(taskId: string, choice: string): void {
+    const now = this.nowIso();
+    const task = this.repo.getTask(taskId);
+    if (!task) throw new Error('Unknown task');
+    if (task.status !== 'waiting_user' || !task.input_request_json) throw new Error('This task is not waiting for your input.');
+    const request = InputRequest.parse(JSON.parse(task.input_request_json));
+    if (!request.choices.some((c) => c.id === choice)) throw new Error('That choice is not available for this task.');
+    if (choice === 'cancel') return this.control(taskId, 'cancel');
+    const step = this.repo.stepsFor(taskId).find((s) => s.status !== 'succeeded' && s.status !== 'skipped');
+    if (!step) throw new Error('No pending step to resume.');
+    const key = idempotencyKey(task.id, step.id, step.capability);
+
+    transaction(this.opts.db, () => {
+      switch (choice) {
+        case 'approve': {
+          const scope = MuseScope.parse((JSON.parse(step.input_json) as { scope: unknown }).scope);
+          this.repo.insertGrant({
+            id: this.opts.ids('grant'), taskId, source: 'user_approval',
+            toolScope: ['muse.create_row', 'muse.send_email'], resourceScope: museResourceScope(scope), now,
+          });
+          break;
+        }
+        case 'confirm_done': {
+          const effect = this.repo.getEffect(key);
+          if (!effect || !['unknown', 'in_flight'].includes(effect.status)) throw new Error('There is no uncertain action to confirm.');
+          const receipt: ActionReceipt = { operationId: key, provider: step.capability === 'muse.send_email' ? 'gmail' : effect.provider, externalId: 'confirmed-by-user', verifiedAt: now, mode: 'live' };
+          this.repo.setEffectStatus(key, 'confirmed', now, {
+            externalId: receipt.externalId, receipt, reconciliation: 'user_confirmed', output: { messageId: 'confirmed-by-user', sentAt: now },
+          });
+          break;
+        }
+        case 'retry': {
+          const effect = this.repo.getEffect(key);
+          if (effect && effect.status !== 'confirmed') this.repo.setEffectStatus(key, 'failed', now, { reconciliation: 'user_requested_retry' });
+          break;
+        }
+        case 'recheck': {
+          if (request.data?.fingerprint) {
+            const input = JSON.parse(step.input_json) as Record<string, unknown>;
+            this.repo.updateStep(step.id, { input_json: JSON.stringify({ ...input, ackFingerprint: request.data.fingerprint }) }, now);
+          }
+          break;
+        }
+      }
+      this.repo.updateStep(step.id, { run_after: now, consecutive_failures: 0 }, now);
+      this.repo.updateTask(taskId, { status: 'queued', status_reason: null, input_request_json: null }, now);
+      this.repo.logActivity({ taskId, stepId: step.id, kind: 'user_input', detail: `${request.code}: ${choice}`, now });
+    });
+    this.emit();
+    this.kick();
+  }
+
   control(taskId: string, action: ControlAction): void {
     const now = this.nowIso();
     const task = this.repo.getTask(taskId);
@@ -188,7 +273,7 @@ export class TaskEngine {
     if (action === 'resume' && task.status !== 'paused') throw new Error(`Cannot resume a ${task.status} task`);
     assertTransition(task.status, target);
     transaction(this.opts.db, () => {
-      this.repo.updateTask(taskId, { status: target, status_reason: action === 'pause' ? 'Paused by you.' : action === 'cancel' ? 'Cancelled by you.' : null }, now);
+      this.repo.updateTask(taskId, { status: target, input_request_json: null, status_reason: action === 'pause' ? 'Paused by you.' : action === 'cancel' ? 'Cancelled by you.' : null }, now);
       if (action === 'cancel') {
         this.repo.skipRemainingSteps(taskId, now);
         this.repo.closeWatches(taskId, 'cancelled', now);
@@ -217,7 +302,7 @@ export class TaskEngine {
       messages: this.repo.listMessages(),
       tasks,
       preferences: this.repo.getPreferences(),
-      connections: this.opts.connections,
+      connections: typeof this.opts.connections === 'function' ? this.opts.connections(this.mode, this.repo.getPreferences()) : this.opts.connections,
       characterState: deriveCharacterState(tasks, this.planning),
     };
   }
@@ -291,6 +376,22 @@ export class TaskEngine {
           },
         };
       }
+      case 'muse.approve_dispatch': {
+        if (this.mode !== 'live') return { kind: 'failed', code: 'demo_mode', retryable: false, message: 'Muse tasks need live mode.' };
+        const grant = checkGrant(this.opts.db, task.id, 'muse.send_email', this.opts.clock.now());
+        if (grant.ok) return { kind: 'completed', output: { approvedAt: this.nowIso(), grantIds: grant.grantIds }, receipts: [] };
+        const scope = MuseScope.safeParse(input.scope);
+        if (!scope.success) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'Invalid Muse task scope.' };
+        const sc = scope.data;
+        return {
+          kind: 'needs_input',
+          code: 'approval',
+          fields: ['approval'],
+          reason:
+            `Approve to add row ${sc.museTaskId} (assigned to muse) to "${sc.sheetName}" and email ${sc.museEmail} from ${sc.senderEmail}. ` +
+            `Instruction: ${sc.instruction}`,
+        };
+      }
       case 'desktop.open_url':
       case 'desktop.open_app': {
         const req = DesktopRequest.safeParse(
@@ -315,6 +416,8 @@ export class TaskEngine {
     let jobInput: Record<string, unknown> = input;
     if (step.capability === 'calendar.create_event') {
       jobInput = { ...input, event: upstream['academic.extract_exam_details'] };
+    } else if (step.capability.startsWith('muse.')) {
+      jobInput = { ...input, upstream };
     }
 
     const key = idempotencyKey(task.id, step.id, step.capability);
@@ -351,19 +454,21 @@ export class TaskEngine {
     const now = () => this.nowIso();
 
     if (existing?.status === 'confirmed' && existing.receipt_json) {
-      return { kind: 'completed', output: { externalId: existing.external_id, reused: true }, receipts: [ActionReceipt.parse(JSON.parse(existing.receipt_json))] };
+      const stored = existing.output_json ? (JSON.parse(existing.output_json) as unknown) : { externalId: existing.external_id, reused: true };
+      return { kind: 'completed', output: stored, receipts: [ActionReceipt.parse(JSON.parse(existing.receipt_json))] };
     }
     if (existing && (existing.status === 'in_flight' || existing.status === 'unknown')) {
-      const rec = await adapter.reconcile(key);
+      const rec = await adapter.reconcile(key, job);
       this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'reconcile', detail: `Reconciled uncertain ${job.capability}: ${rec.status}`, now: now() });
       if (rec.status === 'confirmed' && rec.receipt) {
         const receipt = ActionReceipt.parse(rec.receipt);
-        this.repo.setEffectStatus(key, 'confirmed', now(), { externalId: receipt.externalId, receipt, reconciliation: 'confirmed_by_reconcile' });
-        return { kind: 'completed', output: { externalId: receipt.externalId, reconciled: true }, receipts: [receipt] };
+        const output = rec.output ?? { externalId: receipt.externalId, reconciled: true };
+        this.repo.setEffectStatus(key, 'confirmed', now(), { externalId: receipt.externalId, receipt, reconciliation: 'confirmed_by_reconcile', output });
+        return { kind: 'completed', output, receipts: [receipt] };
       }
       if (rec.status === 'unknown') {
         this.repo.setEffectStatus(key, 'unknown', now(), { reconciliation: 'unknown' });
-        return { kind: 'needs_input', reason: 'The earlier attempt has an uncertain outcome and could not be reconciled. Review before retrying.', fields: ['review'] };
+        return { kind: 'needs_input', code: 'review', reason: uncertainMessage(job.capability), fields: ['review'] };
       }
       this.repo.setEffectStatus(key, 'prepared', now(), { reconciliation: 'not_found' });
     }
@@ -383,9 +488,9 @@ export class TaskEngine {
       const receipt = result.receipts[0];
       if (!receipt) {
         this.repo.setEffectStatus(key, 'unknown', now());
-        return { kind: 'needs_input', reason: 'The adapter reported success without a receipt.', fields: ['review'] };
+        return { kind: 'needs_input', code: 'review', reason: 'The adapter reported success without a receipt.', fields: ['review'] };
       }
-      this.repo.setEffectStatus(key, 'confirmed', now(), { externalId: receipt.externalId, receipt });
+      this.repo.setEffectStatus(key, 'confirmed', now(), { externalId: receipt.externalId, receipt, output: result.output });
     } else if (result.kind === 'failed') {
       this.repo.setEffectStatus(key, 'failed', now());
     } else {
@@ -413,7 +518,7 @@ export class TaskEngine {
 
       switch (result.kind) {
         case 'completed': {
-          this.repo.updateStep(step.id, { status: 'succeeded', output_json: JSON.stringify(result.output) }, now);
+          this.repo.updateStep(step.id, { status: 'succeeded', output_json: JSON.stringify(result.output), consecutive_failures: 0 }, now);
           this.repo.closeWatches(task.id, 'completed', now);
           const next = this.repo.stepsFor(task.id).find((s) => s.idx > step.idx && s.status === 'pending');
           if (next) {
@@ -431,26 +536,28 @@ export class TaskEngine {
           break;
         }
         case 'waiting': {
-          this.repo.updateStep(step.id, { status: 'waiting', run_after: result.nextCheckAt }, now);
+          this.repo.updateStep(step.id, { status: 'waiting', run_after: result.nextCheckAt, consecutive_failures: 0 }, now);
           this.repo.upsertWatch({ id: `${task.id}:${result.watchId}`, taskId: task.id, stepId: step.id, externalRef: result.watchId, nextCheckAt: result.nextCheckAt, now });
           if (!paused) this.repo.updateTask(task.id, { status: 'waiting_external', next_check_at: result.nextCheckAt, last_check_at: now }, now);
           this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'waiting', detail: `Next check ${result.nextCheckAt}`, now });
           break;
         }
         case 'needs_input': {
-          this.repo.updateStep(step.id, { status: 'pending', run_after: null }, now);
-          if (!paused) this.repo.updateTask(task.id, { status: 'waiting_user', status_reason: result.reason }, now);
-          this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: `"${task.title}" needs your input: ${result.reason}`, taskId: task.id, now });
+          this.setWaitingUser(task, step, result.code ?? 'input', result.reason, result.data, paused, now);
           break;
         }
         case 'failed': {
-          if (result.retryable && step.attempts < maxAttempts) {
-            const backoff = 1000 * 2 ** Math.max(0, step.attempts - 1);
-            this.repo.updateStep(step.id, { status: 'pending', run_after: new Date(this.opts.clock.now().getTime() + backoff).toISOString() }, now);
+          const failures = step.consecutive_failures + 1;
+          if (result.retryable && failures < maxAttempts) {
+            const backoff = 1000 * 2 ** Math.max(0, failures - 1);
+            this.repo.updateStep(step.id, { status: 'pending', consecutive_failures: failures, run_after: new Date(this.opts.clock.now().getTime() + backoff).toISOString() }, now);
             if (!paused) this.repo.updateTask(task.id, { status: 'running', status_reason: `Retrying: ${result.message}` }, now);
             this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'retry_scheduled', detail: `${result.code}: ${result.message}`, now });
+          } else if (this.hasUncertainEffect(task.id, step)) {
+            // Never fail (or retry) past an effect whose outcome is unknown.
+            this.setWaitingUser(task, step, 'review', `${uncertainMessage(step.capability)} (last error: ${result.message})`, undefined, paused, now);
           } else {
-            this.repo.updateStep(step.id, { status: 'failed' }, now);
+            this.repo.updateStep(step.id, { status: 'failed', consecutive_failures: failures }, now);
             this.repo.skipRemainingSteps(task.id, now);
             this.repo.closeWatches(task.id, 'cancelled', now);
             this.repo.updateTask(task.id, { status: 'failed', status_reason: result.message }, now);
@@ -463,7 +570,22 @@ export class TaskEngine {
     });
   }
 
+  private setWaitingUser(task: TaskRow, step: StepRow, code: string, reason: string, data: Record<string, string> | undefined, paused: boolean, now: string): void {
+    this.repo.updateStep(step.id, { status: 'pending', run_after: null, consecutive_failures: 0 }, now);
+    const request: InputRequest = { code, message: reason, choices: choicesFor(code, step.capability), ...(data ? { data } : {}) };
+    if (!paused) {
+      this.repo.updateTask(task.id, { status: 'waiting_user', status_reason: reason, input_request_json: JSON.stringify(request) }, now);
+    }
+    this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: `"${task.title}" needs your input: ${reason}`, taskId: task.id, now });
+  }
+
+  private hasUncertainEffect(taskId: string, step: StepRow): boolean {
+    const effect = this.repo.getEffect(idempotencyKey(taskId, step.id, step.capability));
+    return effect?.status === 'unknown' || effect?.status === 'in_flight';
+  }
+
   private assembleOutput(task: TaskRow, last: Extract<AgentResult, { kind: 'completed' }>): unknown {
+    if (task.kind === 'muse_task' || task.kind === 'muse_connection_test') return last.output;
     if (task.kind === 'demo_exam') {
       const up = this.upstreamOutputs(task.id, Number.MAX_SAFE_INTEGER);
       return {
@@ -476,6 +598,19 @@ export class TaskEngine {
   }
 
   private completionMessage(task: TaskRow, output: unknown): string {
+    const muse = z
+      .object({ museTaskId: z.string(), result: z.string(), row: z.number(), completedAt: z.string().nullable(), verifiedNonce: z.string().nullable() })
+      .safeParse(output);
+    if (muse.success) {
+      const m = muse.data;
+      if (task.kind === 'muse_connection_test') {
+        return (
+          `Muse connection test passed (${m.museTaskId}): Muse wrote the expected code ${m.verifiedNonce} to row ${m.row}` +
+          `${m.completedAt ? ` at ${m.completedAt}` : ''}. Email from your account → Muse → sheet → Somi works.`
+        );
+      }
+      return `Muse finished ${m.museTaskId} (row ${m.row}). Result from Muse:\n${m.result}`;
+    }
     if (task.kind === 'demo_exam') {
       const o = z.object({ examDetails: ExamDetails, receipt: ActionReceipt }).safeParse(output);
       if (o.success) {
@@ -498,6 +633,31 @@ export class TaskEngine {
   private nowIso(): string {
     return this.opts.clock.now().toISOString();
   }
+}
+
+const CANCEL = { id: 'cancel', label: 'Cancel task' };
+
+/** Choices offered for each kind of input request. */
+export function choicesFor(code: string, capability: string): { id: string; label: string }[] {
+  switch (code) {
+    case 'approval':
+      return [{ id: 'approve', label: 'Approve and send' }, CANCEL];
+    case 'review':
+      return capability === 'muse.send_email'
+        ? [{ id: 'confirm_done', label: 'I see it in Sent — keep watching' }, { id: 'retry', label: 'It was not sent — send again' }, CANCEL]
+        : [{ id: 'retry', label: 'Retry (Somi checks for an existing result first)' }, CANCEL];
+    case 'config_changed':
+      return [CANCEL];
+    default:
+      return [{ id: 'recheck', label: 'Check again' }, CANCEL];
+  }
+}
+
+function uncertainMessage(capability: string): string {
+  if (capability === 'muse.send_email') {
+    return 'Somi could not confirm whether the email to Muse was sent, and it will not resend on its own. Check your Gmail Sent folder.';
+  }
+  return 'An earlier attempt has an uncertain outcome and could not be reconciled. Review before retrying.';
 }
 
 export function formatRange(start: string, end: string | undefined, timeZone: string): string {

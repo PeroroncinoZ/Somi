@@ -2,21 +2,32 @@ import { join } from 'node:path';
 import { openDatabase, type Db } from '../storage/database';
 import { DemoCalendarAdapter, type DemoEventStore } from '../adapters/demo-calendar';
 import { FixtureAcademicAdapter } from '../adapters/fixture-academic';
-import { STATIC_CONNECTIONS, adapterConnection } from '../adapters/registry';
+import { MuseBridgeAdapter, type GoogleBridge } from '../adapters/muse-bridge';
+import { STATIC_CONNECTIONS, adapterConnection, museConnection } from '../adapters/registry';
 import type { DemoPacing } from '../agents/demo-planner';
+import { GoogleStatusValue } from '../shared/muse';
 import { TaskEngine, type DesktopBridge } from './engine';
 import { systemClock, type Clock } from './clock';
 import { randomIds, type IdGenerator } from './ids';
+import { Repository } from './repository';
 
 export const DB_FILENAME = 'somi.db';
 
 export interface RuntimeOptions {
   dataDir: string;
   desktop: DesktopBridge;
+  /** Google operations executed by main (credential broker). */
+  google?: GoogleBridge;
+  /** Force demo mode regardless of the saved preference (npm run demo, tests). */
+  forceDemo?: boolean;
+  /** Explicit mode override (tests). */
+  mode?: 'demo' | 'live';
   clock?: Clock;
   ids?: IdGenerator;
   pacing?: DemoPacing;
   autoSchedule?: boolean;
+  random?: () => number;
+  randomBytes?: (n: number) => Buffer;
   onChange?: () => void;
 }
 
@@ -26,6 +37,11 @@ export interface Runtime {
   calendar: DemoCalendarAdapter;
   close(): Promise<void>;
 }
+
+/** Bridge used when main provides none: refuses everything without any network. */
+const NO_GOOGLE: GoogleBridge = {
+  execute: async () => ({ ok: false, code: 'demo_mode', message: 'Google access is not available.' }),
+};
 
 export function sqliteDemoEventStore(db: Db): DemoEventStore {
   return {
@@ -40,25 +56,45 @@ export function sqliteDemoEventStore(db: Db): DemoEventStore {
   };
 }
 
-/** Wires the demo runtime: database, demo adapters, engine. No network. */
+/**
+ * Wires the runtime: database, adapters, engine. The runtime itself never
+ * makes network requests; live Google calls are executed by main.
+ */
 export function createRuntime(opts: RuntimeOptions): Runtime {
   const clock = opts.clock ?? systemClock;
   const db = openDatabase(join(opts.dataDir, DB_FILENAME));
+  const prefsRepo = new Repository(db);
+  const mode: 'demo' | 'live' = opts.mode ?? (opts.forceDemo ? 'demo' : prefsRepo.getPreferences().liveMode ? 'live' : 'demo');
+  // In demo mode the Muse adapter gets a bridge that refuses everything.
+  const google = mode === 'live' ? (opts.google ?? NO_GOOGLE) : NO_GOOGLE;
+
   const academic = new FixtureAcademicAdapter(clock);
   const calendar = new DemoCalendarAdapter(sqliteDemoEventStore(db), clock);
+  const muse = new MuseBridgeAdapter(google, () => prefsRepo.getPreferences().muse, clock, opts.random);
   const engine = new TaskEngine({
     db,
     clock,
+    mode,
     ids: opts.ids ?? randomIds,
-    adapters: [academic, calendar],
-    connections: [
+    adapters: [academic, calendar, muse],
+    connections: (m, prefs) => [
       adapterConnection(academic, 'Academic (demo fixtures)', 'Fictional fixture course; no network or account.'),
       adapterConnection(calendar, 'Calendar (simulated)', 'Simulated calendar; receipts are labeled DEMO and nothing real changes.'),
+      museConnection(m, prefs.muse),
       ...STATIC_CONNECTIONS,
     ],
+    museReadiness: async () => {
+      const res = await google.execute({ op: 'status' });
+      if (!res.ok) return { ok: false, reason: res.message };
+      const status = GoogleStatusValue.safeParse(res.value);
+      if (!status.success || !status.data.connected) return { ok: false, reason: 'Google is not connected (Settings → Google account).' };
+      if (!status.data.scopesOk) return { ok: false, reason: 'Google access is missing Sheets or Gmail-send permission; reconnect.' };
+      return { ok: true };
+    },
     desktop: opts.desktop,
     pacing: opts.pacing,
     autoSchedule: opts.autoSchedule,
+    randomBytes: opts.randomBytes,
     onChange: opts.onChange,
   });
   return {

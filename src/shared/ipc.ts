@@ -13,6 +13,12 @@ export const TaskControlRequest = z
 export const SetDisplayModeRequest = z.object({ mode: DisplayMode }).strict();
 export const SetShortcutRequest = z.object({ accelerator: Accelerator }).strict();
 export const EmptyRequest = z.object({}).strict();
+export const TaskResolveRequest = z
+  .object({ taskId: TaskId, choice: z.string().regex(/^[a-z_]{2,32}$/) })
+  .strict();
+export const CheckSheetRequest = z
+  .object({ spreadsheet: z.string().trim().min(1).max(500), sheetName: z.string().trim().max(100).nullable() })
+  .strict();
 
 export const ipcRequestSchemas = {
   'state:get': EmptyRequest,
@@ -22,6 +28,12 @@ export const ipcRequestSchemas = {
   'display:set-mode': SetDisplayModeRequest,
   'shortcut:set': SetShortcutRequest,
   'window:open-chat': EmptyRequest,
+  'task:resolve': TaskResolveRequest,
+  'google:import-client': EmptyRequest,
+  'google:connect': EmptyRequest,
+  'google:disconnect': EmptyRequest,
+  'muse:check-sheet': CheckSheetRequest,
+  'app:relaunch': EmptyRequest,
 } as const;
 
 export type IpcChannel = keyof typeof ipcRequestSchemas;

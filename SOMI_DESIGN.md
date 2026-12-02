@@ -58,7 +58,7 @@ An assistant being able to use Google Calendar does not establish that Somi can 
 | Integration | Current design status | Implementation rule |
 | --- | --- | --- |
 | Instinct | Desired; supported inbound delegation not verified | Disabled adapter until submit/status/result/authentication are documented and exercised |
-| Muse | Desired; connector documentation exists; inbound delegation not verified | Do not infer that Muse connectors let Somi control Muse |
+| Muse | No verified inbound API. **Email + Google Sheet route verified by the user** (2026-11-28): Muse acts on email from the user's verified address, updates a sheet row, replies by email | Use only the email/Sheets bridge (§4a). Do not infer an API from connectors; no Muse API key, no browser automation |
 | Google Calendar | Official API documents event creation | Implement OAuth and scoped event operations; test with a user-selected test calendar |
 | Ed | Posting and reply-access route not verified for this account | Run feasibility work before enabling live posts or watchers |
 | Canvas / Gradescope | Future integration targets | No claimed support or simulated success in live mode |
@@ -68,6 +68,27 @@ Every adapter declares `demo`, `live`, `unconfigured`, or `unsupported`, plus a 
 For an external agent, verify authentication, task submission, status retrieval, structured result extraction, cancellation behavior, permission handling, and whether it can actually complete the required action. An inability to cancel is a declared limitation, not necessarily a blocker; the UI must show it.
 
 Use official interfaces where available. A user-assisted handoff may be offered as an explicitly manual path. Do not invent endpoints, scrape private APIs, or silently automate another assistant's chat interface to imply a supported integration.
+
+## 4a. Muse email/Sheets bridge
+
+Verified interface (user observation, 2026-11-28): Muse executes a task when the user's Muse-verified email address emails it, the task lives in a row of a private Google Sheet ("Somi Task Queue", columns `task_id | assigned_to | instruction | status | result | completed_at`), Muse updates that row, and Muse replies by email.
+
+Somi implements this as a live adapter (`src/adapters/muse-bridge.ts`) with four steps on the existing task runtime:
+
+1. **Approve.** Preparing a task (`Test Muse connection` or `Ask Muse to …`) freezes the scope: task ID, instruction, spreadsheet, tab, Muse address, and sender address. Nothing is written until the user approves; approval creates a task-scoped grant covering `muse.create_row` and `muse.send_email`.
+2. **Create row.** This is an effect-journaled write. Somi checks the header, refuses if a row with the task ID already exists, then appends `[task_id, "muse", instruction, "pending", "", ""]` with `valueInputOption=RAW`, so no formulas are evaluated. It verifies the row by reading it back. An uncertain outcome (timeout, network error, 5xx) is reconciled by searching column A for the unique task ID before any retry.
+3. **Send email.** This is an effect-journaled write via Gmail `users.messages.send`, from the connected account, which must equal the configured Muse-verified address. The email carries the task ID, a link to the row, and the reply protocol. With only `gmail.send` access, a sent message cannot be looked up, so an uncertain send becomes `waiting_user`. The user can confirm it reached Sent, explicitly send again, or cancel. Somi never resends on its own.
+4. **Await result.** Somi reads that exact row on a schedule (default 60 s ±10% jitter; 30–3600 s), with no model calls. If the task ID is no longer in that row, it searches by task ID. Validation:
+   - `task_id` must match exactly.
+   - `assigned_to` must still be `muse`.
+   - `status` maps to waiting / completed / failed / needs_input; an unknown status becomes `waiting_user` rather than a guess.
+   - `completed` requires a non-empty result. For a connection test, the result must contain the one-time `SOMI-ACK-…` code.
+   - Transient read errors keep waiting.
+   - Expiry (default 24 h) fails the task without resending.
+
+The result is shown as untrusted text and persisted in the task output. Restart resumes pending checks from the persisted schedule.
+
+Credentials: Google OAuth for an installed app (loopback `127.0.0.1` + PKCE + state). Scopes are `openid email spreadsheets gmail.send`; no mail reading and no Calendar. Tokens and the OAuth client are encrypted with Electron `safeStorage`, whose key is held in the macOS Keychain. They are stored only in the main process. The runtime never touches the network; main brokers a fixed set of validated Google operations. Demo mode refuses all of them.
 
 ## 5. Experience and visual design
 

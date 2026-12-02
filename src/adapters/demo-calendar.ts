@@ -62,7 +62,7 @@ export class DemoCalendarAdapter implements CapabilityAdapter {
     return { kind: 'completed', output: { externalId }, receipts: [this.receipt(job.idempotencyKey, externalId)] };
   }
 
-  async reconcile(operationId: string): Promise<ReconcileResult> {
+  async reconcile(operationId: string, _job?: AgentJob): Promise<ReconcileResult> {
     const row = this.store.findByKey(operationId);
     if (!row) return { status: 'not_found' };
     return { status: 'confirmed', receipt: this.receipt(operationId, row.externalId) };

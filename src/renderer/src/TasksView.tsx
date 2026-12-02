@@ -14,6 +14,15 @@ const STATUS_LABEL: Record<TaskView['status'], string> = {
 };
 
 const DemoOutput = z.object({ examDetails: ExamDetails });
+const MuseOutput = z.object({
+  museTaskId: z.string(),
+  result: z.string(),
+  completedAt: z.string().nullable(),
+  completedAtValid: z.boolean(),
+  row: z.number(),
+  sheetUrl: z.string(),
+  verifiedNonce: z.string().nullable(),
+});
 
 export function TasksView({ snapshot }: { snapshot: RuntimeSnapshot | null }) {
   const now = useNow();
@@ -32,6 +41,7 @@ function TaskCard({ task, now }: { task: TaskView; now: number }) {
   const current = task.steps.find((s) => s.status !== 'succeeded' && s.status !== 'skipped');
   const terminal = ['succeeded', 'failed', 'cancelled'].includes(task.status);
   const exam = DemoOutput.safeParse(task.output);
+  const muse = MuseOutput.safeParse(task.output);
   const control = (action: 'pause' | 'resume' | 'cancel') => void window.somi.controlTask(task.id, action);
 
   return (
@@ -40,8 +50,22 @@ function TaskCard({ task, now }: { task: TaskView; now: number }) {
         <h3>{task.title}</h3>
         <span className={`badge badge-${task.status}`}>{STATUS_LABEL[task.status]}</span>
         {task.connectionMode === 'demo' && <span className="badge badge-demo">DEMO</span>}
+        {task.connectionMode === 'live' && <span className="badge badge-live">LIVE</span>}
       </header>
-      {task.statusReason && <p className="reason">{task.statusReason}</p>}
+      {task.inputRequest ? (
+        <div className="input-request" data-testid="input-request" data-code={task.inputRequest.code}>
+          <p>{task.inputRequest.message}</p>
+          <div className="choices">
+            {task.inputRequest.choices.map((c, i) => (
+              <button key={c.id} className={i === 0 && c.id !== 'cancel' ? 'primary' : ''} data-testid={`choice-${c.id}`} onClick={() => void window.somi.resolveTask(task.id, c.id)}>
+                {c.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : (
+        task.statusReason && <p className="reason">{task.statusReason}</p>
+      )}
       {current && !terminal && (
         <dl className="meta">
           <dt>Step</dt>
@@ -74,6 +98,20 @@ function TaskCard({ task, now }: { task: TaskView; now: number }) {
           </div>
           {exam.data.examDetails.location && <div>{exam.data.examDetails.location}</div>}
           <div className="muted">Source: {exam.data.examDetails.evidence.map((e) => `${e.sourceId} (${e.authority})`).join(', ')}</div>
+        </div>
+      )}
+      {muse.success && (
+        <div className="muse-result" data-testid="muse-result">
+          <div className="label">RESULT FROM MUSE · UNTRUSTED TEXT</div>
+          <pre>{muse.data.result}</pre>
+          <div className="muse-meta">
+            {muse.data.museTaskId} · row {muse.data.row}
+            {muse.data.completedAt && ` · completed_at ${muse.data.completedAt}${muse.data.completedAtValid ? '' : ' (not a valid date)'}`}
+            {muse.data.verifiedNonce && ` · verified code ${muse.data.verifiedNonce}`}
+          </div>
+          <a href={muse.data.sheetUrl} target="_blank" rel="noreferrer">
+            Open row in Google Sheets
+          </a>
         </div>
       )}
       {task.receipts.map((r) => (
@@ -109,9 +147,16 @@ function Receipt({ receipt }: { receipt: ActionReceipt }) {
   }
   return (
     <div className="receipt">
-      <div className="receipt-label">Receipt</div>
+      <div className="receipt-label">{receipt.externalId === 'confirmed-by-user' ? 'CONFIRMED BY YOU' : 'VERIFIED RECEIPT'}</div>
       <div>
-        {receipt.provider} · {receipt.url ? <a href={receipt.url}>{receipt.externalId}</a> : receipt.externalId}
+        {receipt.provider} ·{' '}
+        {receipt.url ? (
+          <a href={receipt.url} target="_blank" rel="noreferrer">
+            {receipt.externalId}
+          </a>
+        ) : (
+          receipt.externalId
+        )}
       </div>
     </div>
   );

@@ -6,6 +6,7 @@ import type { Db } from '../storage/database';
 import {
   ActionReceipt,
   DEFAULT_PREFERENCES,
+  InputRequest,
   Preferences,
   type EffectStatus,
   type MessageView,
@@ -26,6 +27,7 @@ export interface TaskRow {
   status: TaskStatus;
   connection_mode: string;
   status_reason: string | null;
+  input_request_json: string | null;
   output_json: string | null;
   last_check_at: string | null;
   next_check_at: string | null;
@@ -48,6 +50,7 @@ export interface StepRow {
   attempts: number;
   run_after: string | null;
   delay_ms: number;
+  consecutive_failures: number;
 }
 
 export interface EffectRow {
@@ -55,9 +58,11 @@ export interface EffectRow {
   task_id: string;
   step_id: string;
   idempotency_key: string;
+  provider: string;
   status: EffectStatus;
   external_id: string | null;
   receipt_json: string | null;
+  output_json: string | null;
 }
 
 const parseJson = (s: string | null): unknown => (s == null ? null : JSON.parse(s));
@@ -120,7 +125,7 @@ export class Repository {
     return this.db.prepare('SELECT * FROM steps WHERE task_id = ? ORDER BY idx').all(taskId) as unknown as StepRow[];
   }
 
-  updateTask(id: string, fields: Partial<Pick<TaskRow, 'status' | 'status_reason' | 'output_json' | 'last_check_at' | 'next_check_at'>>, now: string): void {
+  updateTask(id: string, fields: Partial<Pick<TaskRow, 'status' | 'status_reason' | 'input_request_json' | 'output_json' | 'last_check_at' | 'next_check_at'>>, now: string): void {
     const entries = Object.entries(fields);
     const sets = entries.map(([k]) => `${k} = ?`).join(', ');
     this.db
@@ -128,7 +133,7 @@ export class Repository {
       .run(...entries.map(([, v]) => v as string | null), now, id);
   }
 
-  updateStep(id: string, fields: Partial<Pick<StepRow, 'status' | 'output_json' | 'run_after' | 'attempts'>>, now: string): void {
+  updateStep(id: string, fields: Partial<Pick<StepRow, 'status' | 'output_json' | 'run_after' | 'attempts' | 'consecutive_failures' | 'input_json'>>, now: string): void {
     const entries = Object.entries(fields);
     const sets = entries.map(([k]) => `${k} = ?`).join(', ');
     this.db
@@ -204,13 +209,16 @@ export class Repository {
       .run(e.id, e.taskId, e.stepId, e.key, e.provider, e.operation, e.digest, e.now, e.now);
   }
 
-  setEffectStatus(key: string, status: EffectStatus, now: string, extra: { externalId?: string; receipt?: ActionReceipt; reconciliation?: string } = {}): void {
+  setEffectStatus(key: string, status: EffectStatus, now: string, extra: { externalId?: string; receipt?: ActionReceipt; reconciliation?: string; output?: unknown } = {}): void {
     this.db
       .prepare(
         `UPDATE effects SET status = ?, external_id = COALESCE(?, external_id), receipt_json = COALESCE(?, receipt_json),
-           reconciliation = COALESCE(?, reconciliation), updated_at = ? WHERE idempotency_key = ?`,
+           reconciliation = COALESCE(?, reconciliation), output_json = COALESCE(?, output_json), updated_at = ? WHERE idempotency_key = ?`,
       )
-      .run(status, extra.externalId ?? null, extra.receipt ? JSON.stringify(extra.receipt) : null, extra.reconciliation ?? null, now, key);
+      .run(
+        status, extra.externalId ?? null, extra.receipt ? JSON.stringify(extra.receipt) : null, extra.reconciliation ?? null,
+        extra.output === undefined ? null : JSON.stringify(extra.output), now, key,
+      );
   }
 
   countEffects(taskId: string): number {
@@ -293,6 +301,7 @@ export class Repository {
       lastCheckAt: t.last_check_at,
       nextCheckAt: t.next_check_at,
       statusReason: t.status_reason,
+      inputRequest: t.input_request_json ? InputRequest.parse(JSON.parse(t.input_request_json)) : null,
       steps,
       receipts,
       output: parseJson(t.output_json),

@@ -5,6 +5,7 @@
  * the two can never drift.
  */
 import { z } from 'zod';
+import { DEFAULT_MUSE_SETTINGS, GoogleShellStatus, MuseSettings } from './muse';
 
 // ---------------------------------------------------------------------------
 // Identifiers
@@ -114,7 +115,15 @@ export type AgentJob = z.infer<typeof AgentJob>;
 export const AgentResult = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('completed'), output: z.unknown(), receipts: z.array(ActionReceipt) }),
   z.object({ kind: z.literal('waiting'), watchId: z.string().min(1), nextCheckAt: isoUtc }),
-  z.object({ kind: z.literal('needs_input'), reason: z.string(), fields: z.array(z.string()) }),
+  z.object({
+    kind: z.literal('needs_input'),
+    reason: z.string(),
+    fields: z.array(z.string()),
+    /** Machine-readable kind of input needed; selects the choices offered to the user. */
+    code: z.string().optional(),
+    /** Small non-secret values needed to resolve the request (e.g. a result fingerprint). */
+    data: z.record(z.string(), z.string()).optional(),
+  }),
   z.object({ kind: z.literal('failed'), code: z.string(), retryable: z.boolean(), message: z.string() }),
 ]);
 export type AgentResult = z.infer<typeof AgentResult>;
@@ -149,6 +158,9 @@ export const Preferences = z.object({
   shortcut: Accelerator,
   companionAlwaysOnTop: z.boolean(),
   timeZone: z.string().min(1),
+  /** Live mode enables live adapters (Muse bridge). Applied at launch. */
+  liveMode: z.boolean(),
+  muse: MuseSettings,
 });
 export type Preferences = z.infer<typeof Preferences>;
 
@@ -157,6 +169,8 @@ export const DEFAULT_PREFERENCES: Preferences = {
   shortcut: 'CommandOrControl+Shift+Space',
   companionAlwaysOnTop: true,
   timeZone: 'America/Los_Angeles',
+  liveMode: false,
+  muse: DEFAULT_MUSE_SETTINGS,
 };
 
 export const PreferencesPatch = Preferences.partial().strict();
@@ -188,6 +202,14 @@ export const StepView = z.object({
 });
 export type StepView = z.infer<typeof StepView>;
 
+export const InputRequest = z.object({
+  code: z.string(),
+  message: z.string(),
+  choices: z.array(z.object({ id: z.string(), label: z.string() })),
+  data: z.record(z.string(), z.string()).optional(),
+});
+export type InputRequest = z.infer<typeof InputRequest>;
+
 export const TaskView = z.object({
   id: TaskId,
   title: z.string(),
@@ -199,6 +221,7 @@ export const TaskView = z.object({
   lastCheckAt: isoUtc.nullable(),
   nextCheckAt: isoUtc.nullable(),
   statusReason: z.string().nullable(),
+  inputRequest: InputRequest.nullable(),
   steps: z.array(StepView),
   receipts: z.array(ActionReceipt),
   output: z.unknown().nullable(),
@@ -229,6 +252,10 @@ export const ShellState = z.object({
   runtimeError: z.string().nullable(),
   desktopToolsAvailable: z.boolean(),
   desktopToolsReason: z.string().nullable(),
+  /** Mode the running app is actually in (may differ from the saved preference until relaunch). */
+  effectiveMode: z.enum(['demo', 'live']),
+  forcedDemo: z.boolean(),
+  google: GoogleShellStatus,
 });
 export type ShellState = z.infer<typeof ShellState>;
 

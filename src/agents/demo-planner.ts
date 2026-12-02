@@ -14,7 +14,18 @@ export interface PlannedStep {
 
 export type Plan =
   | { kind: 'reply'; reply: string }
-  | { kind: 'task'; taskKind: string; title: string; reply: string; steps: PlannedStep[]; grantScopes: string[] };
+  | {
+      kind: 'task';
+      taskKind: string;
+      title: string;
+      reply: string;
+      steps: PlannedStep[];
+      /** Tool scopes granted by the request itself. Muse tasks grant nothing until approval. */
+      grantScopes: string[];
+      connectionMode?: 'demo' | 'live';
+      /** Resource scope recorded on grants for this task. */
+      resourceScope?: string;
+    };
 
 /** Demo pacing; deterministic and overridable in tests. */
 export interface DemoPacing {
@@ -28,6 +39,7 @@ const HELP =
   '• "Show a demo exam task" — a simulated Ed-question-to-calendar workflow using fixtures.\n' +
   '• "Open <website>" — open an http(s) URL in your default browser.\n' +
   `• "Open <app>" — open an allowlisted app (${Object.values(KNOWN_APPS).map((a) => a.label).join(', ')}).\n` +
+  'In live mode with Muse configured: "Test Muse connection" or "Ask Muse to <instruction>".\n' +
   'Live planning with a language model is not connected yet (milestone M2).';
 
 /**

@@ -40,3 +40,25 @@ Observed on macOS 26.6 / Electron 45.5: when another process already holds an ac
 
 ## D-012 — Renderer bundle includes zod (2026-11-28)
 The renderer revalidates the state it receives from main with the same shared schemas, so zod is bundled (~780 kB unminified JS total). That is acceptable for a local Electron renderer. Revisit only if startup time becomes a measured problem.
+
+## D-013 — Muse via email + Google Sheet, not an API (2026-11-28)
+The user verified that Muse acts on email from their verified address against a row in a shared Google Sheet, and replies. Somi implements exactly that route (SOMI_DESIGN.md §4a). No Muse API key, endpoint guessing, or browser automation is used. Muse remains `unsupported` as a direct API; the bridge shows as its own connection.
+
+## D-014 — Credentials in main via Electron safeStorage (2026-11-28)
+Google tokens and the imported OAuth client JSON are encrypted with `safeStorage`, whose key is held in the macOS Keychain, and written as 0600 files under `<data dir>/secrets/`. If encryption is unavailable, Somi refuses to store credentials; there is no plaintext fallback. Chosen over the archived `keytar` native module, which would bring back native ABI rebuilds (D-003). The client JSON is picked through a main-process file dialog, so its contents never reach the renderer or chat.
+
+## D-015 — Google calls happen in main; the runtime stays network-free (2026-11-28)
+The runtime asks main for one of five validated operations: `status`, `sheets.meta`, `sheets.get`, `sheets.append`, `gmail.send` (`src/shared/muse.ts` GoogleOp). Main attaches the token and returns a classified result. Writes treat timeout, network, and 5xx results as *uncertain* (`UncertainOutcomeError`), and the effect journal reconciles before any retry. The runtime's demo network guard stays installed in every mode.
+
+## D-016 — Least-privilege scopes (2026-11-28)
+`openid email spreadsheets gmail.send`. `drive.file` was rejected because it only reaches files created or opened by the app through the Picker, and the user's sheet already exists. Gmail read scopes were avoided (restricted), with the consequence that an uncertain send must be resolved by the user.
+
+## D-017 — Live mode is a saved preference applied at launch (2026-11-28)
+Settings → Mode stores `liveMode`. The runtime reads it at start, `SOMI_FORCE_DEMO=1` (`npm run demo`) overrides it, and changing it shows "Relaunch to apply". The config file can no longer enable live mode. Demo tasks still run in live mode and stay labeled DEMO. Renderer network access is blocked in both modes.
+
+## D-018 — Engine additions reused by later milestones (2026-11-28)
+- Tasks carry an `inputRequest` (code, message, offered choices). `engine.resolve()` accepts only an offered choice: approve, confirm_done, retry, recheck, or cancel.
+- Retry limits count *consecutive* failures (`steps.consecutive_failures`), not total attempts, so a long-running watch is not failed by one transient error.
+- A step that runs out of retries while its effect is unknown goes to `waiting_user` ("review") instead of `failed`.
+- `effects.output_json` stores the step output, so a confirmed effect replays exactly after a restart.
+- `CapabilityAdapter.reconcile` now receives the job.

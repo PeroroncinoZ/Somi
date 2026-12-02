@@ -6,6 +6,7 @@
 import type {} from 'electron'; // types for process.parentPort only
 import { MainToRuntime, type RuntimeToMain } from '../shared/runtime-protocol';
 import { DesktopResult, type DesktopRequest } from '../shared/desktop';
+import type { GoogleOp, GoogleOpResult } from '../shared/muse';
 import { createRuntime, type Runtime } from './runtime';
 import { installNetworkGuard } from './network-guard';
 import { sanitizeError } from './engine';
@@ -19,6 +20,8 @@ const dataDir = process.env.SOMI_DATA_DIR;
 let runtime: Runtime | null = null;
 let desktopSeq = 0;
 const pendingDesktop = new Map<number, (r: DesktopResult) => void>();
+let googleSeq = 0;
+const pendingGoogle = new Map<number, (r: GoogleOpResult) => void>();
 let snapshotQueued = false;
 
 function queueSnapshot(): void {
@@ -52,9 +55,27 @@ const desktop = {
   },
 };
 
+/** Google operations are executed by main, which holds the credentials. */
+const google = {
+  execute(op: GoogleOp): Promise<GoogleOpResult> {
+    const id = ++googleSeq;
+    return new Promise<GoogleOpResult>((resolve) => {
+      const timer = setTimeout(() => {
+        pendingGoogle.delete(id);
+        resolve({ ok: false, code: 'timeout', message: 'Main did not answer the Google request in time.' });
+      }, 60_000);
+      pendingGoogle.set(id, (r) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+      send({ type: 'google.request', id, op });
+    });
+  },
+};
+
 try {
   if (!dataDir) throw new Error('SOMI_DATA_DIR is not set');
-  runtime = createRuntime({ dataDir, desktop, onChange: queueSnapshot });
+  runtime = createRuntime({ dataDir, desktop, google, forceDemo: process.env.SOMI_FORCE_DEMO === '1', onChange: queueSnapshot });
   runtime.engine.start();
   send({ type: 'ready' });
   queueSnapshot();
@@ -75,6 +96,11 @@ port.on('message', async (event: { data: unknown }) => {
   if (msg.type === 'desktop.response') {
     pendingDesktop.get(msg.id)?.(msg.result);
     pendingDesktop.delete(msg.id);
+    return;
+  }
+  if (msg.type === 'google.response') {
+    pendingGoogle.get(msg.id)?.(msg.result);
+    pendingGoogle.delete(msg.id);
     return;
   }
   if (!runtime) {
@@ -98,6 +124,10 @@ port.on('message', async (event: { data: unknown }) => {
         break;
       case 'prefs.update':
         result = engine.updatePreferences(req.params);
+        break;
+      case 'task.resolve':
+        engine.resolve(req.params.taskId, req.params.choice);
+        result = null;
         break;
     }
     send({ type: 'response', id: msg.id, ok: true, result });
