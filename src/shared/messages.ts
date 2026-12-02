@@ -36,7 +36,7 @@ export const DEFAULT_INSTINCT_SETTINGS: InstinctSettings = { doorbell: 'manual',
 
 /** The only text Somi may send: the wake template with a real task ID and Sheets row link. */
 export const WAKE_MESSAGE_PATTERN =
-  /^Somi task SOMI-\d{8}-[0-9A-HJKMNP-TV-Z]{8}\. Row: https:\/\/docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]{20,100}\/edit(#gid=\d+(&range=A\d+:F\d+)?)? — follow the instruction in that row\.$/;
+  /^Somi task SOMI-\d{8}-[0-9A-HJKMNP-TV-Z]{8}\. Row: https:\/\/docs\.google\.com\/spreadsheets\/d\/[A-Za-z0-9_-]{20,100}\/edit(#gid=\d+(&range=A\d+:F\d+)?)? — follow the instruction in that row\. Somi reads only that row, not replies here: if anything is unclear, set status to needs_input and write your question in result\.$/;
 
 export const WakeSendRequest = z
   .object({

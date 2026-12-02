@@ -102,3 +102,13 @@ The new preference `instinct: { doorbell: 'manual' | 'imessage', handle }` defau
 ## D-031 — 90 s send timeout (2026-12-02)
 macOS shows the Automation prompt on the first Apple event and osascript blocks until the user answers. A 90 s timeout gives the user time to read the prompt. If it expires, the outcome is uncertain, never a silent resend.
 
+## D-032 — Send script skips unreadable Messages accounts (2026-12-02, live finding)
+On the user's Mac, Messages lists 6 accounts, and 3 of them fail property reads with −10000 ("AppleEvent handler failed"). The original account loop aborted on the first such account, and the catch-all reported it as an unknown handle. The loop now wraps each account read in `try` and skips failures (rethrowing −1743). The participant lookup has its own `try` (9003). Any other precheck error is 9004 (`unavailable`, still definitely not sent). The user sees Messages' error text (bounded to 200 characters). `1st account whose service type = iMessage` also worked in the probe, but the per-account `try` keeps the `enabled` check and tolerates future odd accounts.
+
+## D-033 — Instinct must ask in the row, not in chat; no fresh-check rule for connection tests (2026-12-02, live finding)
+In the second automatic-doorbell test, Instinct received Somi's iMessage but replied in chat, asking whether to follow rule 5 ("check the live site now", from D-025). A connection test has no site to check. Somi never reads chat, so the row stayed `pending`. Changes:
+- Rule 5 now applies only to real tasks (`kind = general`) and is worded "If the task needs information from a website…".
+- A new row rule: "Somi reads only this row, never chat replies. If anything is unclear, do not ask in chat: set status to needs_input and write your question in result."
+- The wake message (manual and iMessage) ends with the same reminder. `WAKE_MESSAGE_PATTERN` was updated to match; it is still a fixed template with only the task ID and row link varying.
+Somi still can't see chat replies. If Instinct asks in chat anyway, the row stays `pending` until it acts or the task expires (24 h). Nothing is resent.
+

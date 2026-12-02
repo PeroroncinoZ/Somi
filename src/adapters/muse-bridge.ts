@@ -513,21 +513,27 @@ export function connectionTestInstruction(nonce: string, agent: BridgeAgent = 'm
  * instruction as is (the email carries the rules). Instinct gets no email, so
  * its row carries the rules itself (SOMI_DESIGN.md §4b).
  */
-export function rowInstruction(scope: Pick<MuseScope, 'agent' | 'museTaskId' | 'instruction'>): string {
+export function rowInstruction(scope: Pick<MuseScope, 'agent' | 'museTaskId' | 'instruction'> & { kind?: MuseScope['kind'] }): string {
   if (scope.agent !== 'instinct') return scope.instruction;
-  return [
-    `Somi task ${scope.museTaskId} for Instinct. Rules:`,
-    `1. Before you start, check this row's status. If it is not "pending", do nothing and stop.`,
-    `2. When you start, set status to in_progress. Change only this row (task_id ${scope.museTaskId}); never edit other rows.`,
-    `3. If Duo or another sign-in check blocks you, set status to needs_input and result to "waiting for Duo", then continue once it is approved.`,
-    `4. Never write passwords, Duo codes, or any other secret in this sheet.`,
-    `5. Check the live site now for this task; do not reuse results from earlier checks or conversations. In result, include the time you checked.`,
-    `6. When finished, set status to completed (result = your answer), failed (result = why), or needs_input (result = your question), and set completed_at to the current date and time (ISO 8601).`,
-    `Task: ${scope.instruction}`,
-  ].join('\n');
+  const rules = [
+    `Before you start, check this row's status. If it is not "pending", do nothing and stop.`,
+    `When you start, set status to in_progress. Change only this row (task_id ${scope.museTaskId}); never edit other rows.`,
+    `Somi reads only this row, never chat replies. If anything is unclear, do not ask in chat: set status to needs_input and write your question in result.`,
+    `If Duo or another sign-in check blocks you, set status to needs_input and result to "waiting for Duo", then continue once it is approved.`,
+    `Never write passwords, Duo codes, or any other secret in this sheet.`,
+    // A connection test touches no website, so the fresh-check rule (D-025) would only confuse it (observed live, D-033).
+    ...(scope.kind === 'connection_test'
+      ? []
+      : [`If the task needs information from a website, check the live site now; do not reuse results from earlier checks or conversations. In result, include the time you checked.`]),
+    `When finished, set status to completed (result = your answer), failed (result = why), or needs_input (result = your question), and set completed_at to the current date and time (ISO 8601).`,
+  ];
+  return [`Somi task ${scope.museTaskId} for Instinct. Rules:`, ...rules.map((r, i) => `${i + 1}. ${r}`), `Task: ${scope.instruction}`].join('\n');
 }
+
+/** Instinct tends to answer in chat, which Somi never reads (observed live, D-033). */
+export const WAKE_SUFFIX = 'Somi reads only that row, not replies here: if anything is unclear, set status to needs_input and write your question in result.';
 
 /** What the user sends Instinct (manual doorbell). It only points at the row; the task lives in the row. */
 export function instinctWakeMessage(museTaskId: string, sheetUrl: string): string {
-  return `Somi task ${museTaskId}. Row: ${sheetUrl} — follow the instruction in that row.`;
+  return `Somi task ${museTaskId}. Row: ${sheetUrl} — follow the instruction in that row. ${WAKE_SUFFIX}`;
 }

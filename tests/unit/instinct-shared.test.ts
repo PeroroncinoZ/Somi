@@ -37,11 +37,17 @@ describe('Instinct bridge contracts', () => {
     expect(text).toMatch(/not "pending", do nothing/);
     expect(text).toMatch(/"waiting for Duo"/);
     expect(text).toMatch(/Never write passwords, Duo codes/);
-    expect(text).toMatch(/Check the live site now.*do not reuse results from earlier.*include the time you checked/);
+    expect(text).toMatch(/check the live site now.*do not reuse results from earlier.*include the time you checked/);
+    expect(text).toMatch(/Somi reads only this row, never chat replies.*do not ask in chat: set status to needs_input/);
+    // Connection tests touch no website: no fresh-check rule to trip over (live finding, D-033).
+    const test = rowInstruction({ agent: 'instinct', kind: 'connection_test', museTaskId: BASE.museTaskId, instruction: 'Connection test from Somi.' });
+    expect(test).not.toMatch(/live site/);
+    expect(test).toMatch(/never chat replies/);
+    expect(test.split('\n').filter((l) => /^\d+\. /.test(l)).map((l) => l.split('.')[0])).toEqual(['1', '2', '3', '4', '5', '6']);
     expect(text.endsWith('Task: check Gradescope')).toBe(true);
     expect(rowInstruction({ agent: 'muse', museTaskId: BASE.museTaskId, instruction: BASE.instruction })).toBe('check Gradescope');
     expect(instinctWakeMessage(BASE.museTaskId, 'https://docs.google.com/x')).toBe(
-      'Somi task SOMI-20261201-ABCDEFGH. Row: https://docs.google.com/x — follow the instruction in that row.',
+      'Somi task SOMI-20261201-ABCDEFGH. Row: https://docs.google.com/x — follow the instruction in that row. Somi reads only that row, not replies here: if anything is unclear, set status to needs_input and write your question in result.',
     );
   });
 });

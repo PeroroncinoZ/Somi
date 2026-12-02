@@ -15,7 +15,7 @@ Never put your NetID password, a Duo code, a client secret, or a token in chat, 
 1. Click **Prepare Instinct test** in Settings, or type `Test Instinct connection` in chat. Nothing is written yet.
 2. In **Tasks**, read the approval card. It names the sheet, says the row is assigned to `instinct`, and says Somi sends nothing to Instinct. Click **Approve and add the row**.
 3. Somi adds the row and reads it back. The task then shows **MESSAGE FOR INSTINCT · YOU SEND IT**:
-   `Somi task SOMI-…. Row: https://docs.google.com/… — follow the instruction in that row.`
+   `Somi task SOMI-…. Row: https://docs.google.com/… — follow the instruction in that row. Somi reads only that row, not replies here: …`
 4. Optional: open the row and check that `assigned_to` is `instinct`, `status` is `pending`, and the instruction starts with "Somi task … for Instinct. Rules:".
 5. Click **Copy**. Paste the message into your iMessage chat with Instinct and send it.
 6. Back in Somi, click **I sent it — start checking**. The task shows "Waiting" with the next check time. You can close the chat window or quit; checking resumes on relaunch.
@@ -25,6 +25,7 @@ Never put your NetID password, a Duo code, a client secret, or a token in chat, 
 
 | You see | Meaning | What to do |
 | --- | --- | --- |
+| Instinct replies in Messages with a question instead of updating the row | Somi can't see chat replies; it keeps checking a `pending` row | Answer Instinct in Messages (or paste the row's instruction), then Instinct can update the row. The row and wake message now ask Instinct to put questions in the row as `needs_input`. |
 | "Sera is waiting for Duo" | Instinct set `needs_input` with "waiting for Duo" | Approve Duo on your phone, then click **I approved Duo — keep checking** |
 | "assigned to "…", not Instinct" | Someone changed `assigned_to` | Somi won't accept that row's result. Cancel the task. |
 | Unrecognized status, or the code is wrong | Instinct wrote something unexpected | Look at the row. Then choose **Check again** or cancel. |
@@ -49,7 +50,7 @@ This replaces Copy + "I sent it" with Somi sending the same wake message through
 1. Type `Test Instinct connection` in chat (or click **Prepare Instinct test**).
 2. In **Tasks**, read the approval card. It names Instinct's handle and says the message is sent from your Messages account. Click **Approve, add the row and send**.
 3. **First time only:** macOS asks whether the app may control Messages. In development it may name "Electron" or "osascript" rather than Somi. Click **Allow**. If you take longer than 90 seconds, the task asks you whether the message went out. Check Messages and answer.
-4. Check your Messages conversation with Instinct. You should see exactly one message: `Somi task SOMI-…. Row: https://docs.google.com/… — follow the instruction in that row.`
+4. Check your Messages conversation with Instinct. You should see exactly one message: `Somi task SOMI-…. Row: https://docs.google.com/… — follow the instruction in that row. Somi reads only that row, not replies here: …`
 5. The task shows "Waiting", with a receipt reading **SENT VIA MESSAGES · DELIVERY NOT CONFIRMED**. When Instinct writes the code, it shows **Done** and the chat says "Instinct connection test passed".
 
 ### If something goes differently

@@ -100,7 +100,7 @@ describe('Instinct automatic doorbell (iMessage)', () => {
     const { museTaskId, nonce, imessageTo } = scopeOf(s.rt, taskId);
     expect(imessageTo).toBe(HANDLE);
 
-    expect(s.messages.calls).toEqual([{ to: HANDLE, text: `Somi task ${museTaskId}. Row: ${ROW_URL} — follow the instruction in that row.` }]);
+    expect(s.messages.calls).toEqual([{ to: HANDLE, text: `Somi task ${museTaskId}. Row: ${ROW_URL} — follow the instruction in that row. Somi reads only that row, not replies here: if anything is unclear, set status to needs_input and write your question in result.` }]);
     expect(WAKE_MESSAGE_PATTERN.test(s.messages.calls[0]!.text)).toBe(true);
     expect(s.google.rows).toHaveLength(1);
     expect(task(s.rt, taskId).receipts.map((r) => [r.provider, r.externalId])).toContainEqual(['imessage', 'accepted-by-messages']);
@@ -158,7 +158,7 @@ describe('Instinct automatic doorbell (iMessage)', () => {
     s.rt.engine.resolve(taskId, 'manual');
     await until(s.rt, s.clock, () => task(s.rt, taskId).inputRequest?.code === 'manual_wake');
     const { museTaskId } = scopeOf(s.rt, taskId);
-    expect(task(s.rt, taskId).inputRequest!.data!.wakeMessage).toBe(`Somi task ${museTaskId}. Row: ${ROW_URL} — follow the instruction in that row.`);
+    expect(task(s.rt, taskId).inputRequest!.data!.wakeMessage).toBe(`Somi task ${museTaskId}. Row: ${ROW_URL} — follow the instruction in that row. Somi reads only that row, not replies here: if anything is unclear, set status to needs_input and write your question in result.`);
     expect(effectOf(s.rt, taskId)!.reconciliation).toBe('user_switched_to_manual');
     s.rt.engine.resolve(taskId, 'sent');
     await until(s.rt, s.clock, () => taskStatus(s.rt, taskId) === 'waiting_external');

@@ -113,7 +113,7 @@ describe('Instinct bridge (manual doorbell)', () => {
 
     // The doorbell: exact message, only "I sent it" or cancel.
     const req = task(s.rt, taskId).inputRequest!;
-    expect(req.data!.wakeMessage).toBe(`Somi task ${museTaskId}. Row: ${ROW_URL} — follow the instruction in that row.`);
+    expect(req.data!.wakeMessage).toBe(`Somi task ${museTaskId}. Row: ${ROW_URL} — follow the instruction in that row. Somi reads only that row, not replies here: if anything is unclear, set status to needs_input and write your question in result.`);
     expect(req.choices.map((c) => c.id)).toEqual(['sent', 'cancel']);
 
     // Nothing polls (and nothing is sent) while waiting for the user, even across a restart.

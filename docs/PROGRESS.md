@@ -8,7 +8,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | M1 — macOS shell and companion | complete (manual Mac checks listed below are still pending) |
 | Muse email/Sheets bridge (user-requested, outside the milestone order) | complete; **live connection test passed 2026-12-02** |
 | Instinct bridge (manual doorbell) (user-requested, outside the milestone order) | complete; **live connection test passed 2026-12-01** |
-| Instinct automatic doorbell (iMessage from this Mac) (user-requested) | complete for automated acceptance; **live send pending (user runs it)** |
+| Instinct automatic doorbell (iMessage from this Mac) (user-requested) | complete; **live test passed hands-off 2026-12-02** (after fixes D-032, D-033) |
 | M2–M7 | pending |
 
 ## M0 — Repository, contracts, and fixtures (complete)
@@ -145,7 +145,7 @@ Scope: Muse and Instinct integration only (user instruction). Checkpoint first: 
 - **Intents:** "Test Instinct connection" / "test sera" (SOMI-ACK), "Ask Sera to …", "Ask Instinct to …", "Sera: …". Instinct needs only the spreadsheet and tab.
 - **Plan:** approve (grants only `muse.create_row`) → create row (effect-journaled, dedupe by task ID, read back) → `bridge.manual_wake` → await result.
 - **Row rules** for Instinct: pending-only, `in_progress` on start, this row only, Duo → `needs_input` "waiting for Duo", never write passwords or Duo codes, finish protocol.
-- **Manual doorbell:** the task card shows `Somi task <id>. Row: <link> — follow the instruction in that row.` with **Copy**, plus **I sent it — start checking**. There is no polling before that choice. Expiry (default 24 h) counts from it. The step is never repeated.
+- **Manual doorbell:** the task card shows `Somi task <id>. Row: <link> — follow the instruction in that row.` (since D-033, plus a line saying Somi reads only the row) with **Copy**, plus **I sent it — start checking**. There is no polling before that choice. Expiry (default 24 h) counts from it. The step is never repeated.
 - **Duo:** a `needs_input` row mentioning Duo becomes "Sera (Instinct) is waiting for Duo…" with **I approved Duo — keep checking**. The row text is not echoed. The same wait is not raised twice.
 - **Results:** shown as "RESULT FROM INSTINCT · UNTRUSTED TEXT".
 - **Connection:** "Instinct (manual message + Google Sheet)". `unconfigured` in demo mode or without a sheet, otherwise `live`, with a reason stating that waking is manual.
@@ -206,11 +206,18 @@ Source: `~/Library/Application Support/Somi Dev/somi.db` (read-only; tasks, step
 - `npm run test:e2e`: 3 GUI tests pass. The live-without-credentials test also asserts that the doorbell defaults to Manual in Settings.
 - The fixed AppleScript compiles against this Mac's Messages dictionary (`osacompile` to a scratch file, without running it). Dictionary contents were checked with `sdef` (read-only). See INTEGRATIONS.md.
 
+### First live attempt (user, 2026-12-02)
+- It failed safely: nothing was sent, the effect was recorded as `prepared`, and the task fell back to the manual doorbell. The cause was unreadable Messages accounts aborting the account loop, mislabeled as an unknown handle (D-032). It was fixed, and a regression test was added. After the fix: typecheck, lint, `npm test` (134), build, and `test:e2e` (3) pass. The fixed prechecks were run against the real Messages app with the `send` line removed (read-only), and they pass.
+
+- Second attempt, fixed build: **the iMessage send worked** (row 10; delivered and read in the user's Instinct conversation). Instinct then asked in chat instead of acting, because the fresh-check rule contradicted the connection test. After the user pasted the full instructions, Instinct completed the row and Somi verified `SOMI-ACK-D1488D45`. Fixed in D-033 (connection tests get no fresh-check rule; questions go in the row; the wake message says so). After the change: typecheck, lint, `npm test` (134), build, and `test:e2e` (3) pass.
+
+- Third attempt, D-033 build: **passed hands-off.** Row 11 → one iMessage → Instinct completed the row 39 s later with no chat turn → Somi verified `SOMI-ACK-09CEF00F`. The only user action was the approval. Details: INTEGRATIONS.md → Instinct → Doorbell D.
+
 ### Not yet verified
-- **A live send:** not run, by instruction. Also unverified: the Automation prompt (which app it names), whether `participant <handle> of <account>` resolves Instinct, and delivery. Procedure: docs/INSTINCT_BRIDGE_SETUP.md → "Automatic doorbell".
+- D-025 on a real read-only task (a check time later than task creation). Also unverified: the Automation prompt (which app it names), whether `participant <handle> of <account>` resolves Instinct, and delivery. Procedure: docs/INSTINCT_BRIDGE_SETUP.md → "Automatic doorbell".
 - The Settings doorbell controls were checked in e2e only for their default value. Saving a handle and the full task flow were exercised through the runtime, not the GUI.
 
 ### Exact next action
-1. The user runs the automatic-doorbell live test (docs/INSTINCT_BRIDGE_SETUP.md → "Automatic doorbell") and one read-only "Ask Sera to …" task, to check D-025.
-2. The agent confirms both from the local records and updates INTEGRATIONS.md and PROGRESS.md.
+1. The user runs one read-only "Ask Sera to …" task through the automatic doorbell, to check D-025 (a check time later than task creation) and the doorbell on a real task.
+2. The agent confirms it from the local records and updates INTEGRATIONS.md and PROGRESS.md.
 
