@@ -7,7 +7,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | M0 — Repository, contracts, fixtures | complete |
 | M1 — macOS shell and companion | complete (manual Mac checks listed below are still pending) |
 | Muse email/Sheets bridge (user-requested, outside the milestone order) | implemented; automated checks pass; **live connection test pending** |
-| Instinct bridge (manual doorbell) (user-requested, outside the milestone order) | complete for automated acceptance; **live connection test pending (user runs it)** |
+| Instinct bridge (manual doorbell) (user-requested, outside the milestone order) | complete; **live connection test passed 2026-12-01** |
 | M2–M7 | pending |
 
 ## M0 — Repository, contracts, and fixtures (complete)
@@ -159,13 +159,15 @@ Scope: Muse and Instinct integration only (user instruction). Checkpoint first: 
 - Mutation check: disabling the assignee check, and auto-completing the doorbell, each made the new tests fail (1 and 5 failures). Both were restored.
 - `npm run test:e2e`: 3 GUI tests pass. The live-without-credentials test now also sends "Test Instinct connection" and asserts the "not set up" reply and that no task is created.
 
+### Live check (run by the user, 2026-12-01)
+- The user ran docs/INSTINCT_BRIDGE_SETUP.md on build `0fa39ac`, signed in with their own Google OAuth client (Testing status; they had to add themselves as a test user first). Task `SOMI-20261202-CYFQ4KH1` **succeeded**: one row written (row 5), the user copied and sent the wake message by iMessage, Instinct wrote the expected `SOMI-ACK-B03C8905`, and Somi verified it about 90 s after "I sent it". The agent confirmed this from the local task record (task, steps, effect journal, activity). The Copy button and wake-message card were used in this run. Details: docs/INTEGRATIONS.md → Instinct.
+
 ### Not yet verified
-- **Live Instinct connection test through Somi:** not run, by instruction. The user runs docs/INSTINCT_BRIDGE_SETUP.md.
-- The Copy button and wake-message card have not been exercised in a GUI test. That needs a configured live sheet; it's covered by the manual test.
+- Instinct on a real course-site task, Duo handling through the row, and an Instinct result containing anything other than the test code.
 - Muse's own live test is still pending (see above).
 
 ### Exact next action
-1. The user runs the Instinct connection test (docs/INSTINCT_BRIDGE_SETUP.md) and reports pass or fail.
-2. The agent reads `SELECT status, output_json FROM tasks WHERE kind = 'instinct_connection_test'` and records the outcome in docs/INTEGRATIONS.md.
+1. Optional: a first real, read-only Instinct task (for example "Ask Sera to list my Gradescope due dates this week").
+2. The Muse live connection test (docs/MUSE_BRIDGE_SETUP.md) is still pending; it now needs only the Muse email fields, since Google is connected.
 3. Candidate next milestone, needing the user's authorization: an automatic doorbell via Messages scripting, behind the same approval and with a never-resend rule.
 

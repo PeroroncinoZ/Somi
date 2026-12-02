@@ -2,7 +2,7 @@
 
 No credentials or private course content are recorded here. Status values: verified-live / demo-only / manual / blocked / unsupported.
 
-As of 2026-12-01, Somi itself has made no live external request. The Muse email/Sheets route and Instinct's sheet updates were verified by the user outside Somi; Somi's own live tests are pending.
+As of 2026-12-01, Somi's only live external requests are Google Sheets calls for the Instinct connection test (verified-live, below). The Muse email/Sheets route was verified by the user outside Somi; Somi's own Muse live test is pending.
 
 ## Instinct
 Product / account type: Instinct (https://app.instinct.com/workspace), the user's existing account. Shown in Somi as "Sera".
@@ -25,9 +25,9 @@ Cancellation and reconciliation behavior: no cancellation interface; cancelling 
 Permission and rate-limit constraints: same Google scopes and polling as Muse. Duo can stall a task; Instinct is asked to report that as `needs_input` "waiting for Duo".
 Test performed and observed result:
 - Automated: fixture tests only (`tests/integration/instinct-bridge.test.ts`, fake Google, no network).
-- Live through Somi: **pending**. Procedure: docs/INSTINCT_BRIDGE_SETUP.md.
-Status: implemented; Sheet half verified by hand; Somi live connection test pending. Mark verified-live only after "Test Instinct connection" passes and is recorded here.
-Remaining blocker and next useful action: the user runs the Instinct connection test. Automatic doorbell (iMessage from the Mac via Messages scripting) remains unbuilt and needs separate authorization.
+- Live through Somi: **passed 2026-12-01** (user ran docs/INSTINCT_BRIDGE_SETUP.md on build `0fa39ac`; agent read the local task record, which holds no credentials). Task `SOMI-20261202-CYFQ4KH1` (`instinct_connection_test`): approved 00:40:20Z → row 5 appended and read back 00:40:22Z (one `muse.create_row` effect, confirmed, no reconciliation) → user chose "I sent it" 00:41:59Z after messaging Instinct by iMessage → Instinct set status completed with result `SOMI-ACK-B03C8905` (the expected one-time code) and completed_at 2026-12-01T16:42:44-08:00 → Somi observed it on the second check at 00:43:30Z. No email or other message was sent by Somi.
+Status: **verified-live (manual doorbell)**. What this proves: Somi → sheet row → user-sent wake message → Instinct → sheet → Somi works end to end for a harmless task. It does not prove Instinct's behavior on real course-site tasks, Duo handling through the row, or any automatic doorbell.
+Remaining blocker and next useful action: real Instinct tasks ("Ask Sera to …") are usable with approval; the first course-site task should be read-only. Automatic doorbell (iMessage from the Mac via Messages scripting) remains unbuilt and needs separate authorization.
 
 ## Muse
 Product / account type: Muse (https://muse.ai/), the user's existing account, with the user's personal email address verified with Muse.
