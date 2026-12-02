@@ -45,7 +45,8 @@ describe('M2: model planner through the real engine', () => {
     s.model.plans.push(FakeModel.plan(oneStep('instinct', 'read', 'List my Gradescope assignments due this week.', 'read', 'Asking Sera to look — read only.')));
     const { taskId } = await s.rt.engine.handleChat('can you have sera check what is due on gradescope this week?');
     expect(taskId).not.toBeNull();
-    expect(lastSomi(s.rt)).toBe('Asking Sera to look — read only.');
+    // The model's words, then the status line only code can write (it knows the tier).
+    expect(lastSomi(s.rt)).toMatch(/^Asking Sera to look — read only\.\n\n• Sera: List my Gradescope.*: running now, read-only, no approval needed\.$/);
     await until(s.rt, s.clock, () => task(s.rt, taskId!).inputRequest?.code === 'manual_wake');
     // No approval card: the policy grant let the approval step pass, and the history says why.
     expect(task(s.rt, taskId!).policy).toBe('policy:auto');
@@ -61,6 +62,7 @@ describe('M2: model planner through the real engine', () => {
     await s.rt.engine.runDueWork();
     expect(task(s.rt, taskId!).inputRequest?.code).toBe('approval');
     expect(task(s.rt, taskId!).policy).toBeNull();
+    expect(s.rt.engine.snapshot().messages.find((m) => m.taskId === taskId && m.role === 'somi')!.content).toMatch(/: waiting for your approval in Tasks\.$/);
     expect(s.google.writes()).toEqual([]);
     expect(count(s.rt, 'SELECT COUNT(*) AS n FROM grants WHERE task_id = ?', taskId!)).toBe(0);
 

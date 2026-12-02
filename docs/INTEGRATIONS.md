@@ -117,5 +117,13 @@ The installed SDK was also checked locally: the exports `OverloadedError`, `APIC
 Authentication mechanism: an API key in main, encrypted with safeStorage (Keychain-backed); never in the renderer, prompts, logs or the database.
 Interface: `messages.parse` (plan) and `messages.create` (phrase), non-streaming, `maxRetries: 0`, 60 s timeout.
 Data sent: recent chat with emails, phone numbers, Sheets links and IDs removed; the capability list; for phrasing, the task title and the agent's result as delimited untrusted text. No credentials, Sheet IDs, addresses or phone numbers.
-Test performed and observed result: automated only (`tests/unit/claude-service.test.ts` with a fake SDK client; `tests/unit/model-planner.test.ts` and `tests/integration/model-planner-flow.test.ts` with a fake broker; no network). **Live: pending**; the user runs docs/MODEL_SETUP.md.
-Status: implemented; live test pending.
+Test performed and observed result:
+- Automated: `tests/unit/claude-service.test.ts` with a fake SDK client; `tests/unit/model-planner.test.ts` and `tests/integration/model-planner-flow.test.ts` with a fake broker; no network.
+- **Live, 2026-12-02 (user ran docs/MODEL_SETUP.md; confirmed by the agent from the local records):**
+  - The user imported a key in Settings.
+  - 4 planning calls, all `ok`, at 2,066–2,564 input and 51–134 output tokens each.
+  - One read-only Sera request became task `SOMI-20261202-AH1027QP`, which ran **without an approval card**: grant `policy:auto`, activity "Runs without asking under the approval policy (policy:auto)", `readOnly: true` in the scope, the row written once, and one iMessage sent through the automatic doorbell.
+  - Instinct completed the row about 33 s after the wake. One phrasing call (`ok`, 707 in / 77 out) rewrote the chat message in Somi's voice, followed by the code-written "✓ Verified by Somi" line.
+  - About 12,500 tokens in total. The string `sk-ant` appears in no Somi database file.
+- **Wording bug found and fixed (D-044):** the planner's reply said "Nothing's sent yet, so you can review it in Tasks first" for a task that ran automatically. Code now writes the running or waiting status line itself.
+Status: **verified-live** (planning, the AUTO tier, a read-only bridge task, phrasing).

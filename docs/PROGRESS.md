@@ -10,7 +10,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | Instinct bridge (manual doorbell) (user-requested, outside the milestone order) | complete; **live connection test passed 2026-12-01** |
 | Instinct automatic doorbell (iMessage from this Mac) (user-requested) | complete; **live test passed hands-off 2026-12-02** (after fixes D-032, D-033) |
 | Companion and UI pass (user-requested) | complete (manual Mac checks listed in its section are still pending) |
-| M2 — Live model planner and approval policy (user-scoped) | complete for automated acceptance; **live model test pending (user runs docs/MODEL_SETUP.md)** |
+| M2 — Live model planner and approval policy (user-scoped) | complete; **live test passed 2026-12-02** (wording bug found live, fixed in D-044) |
 | M3–M7 | pending |
 
 ## M0 — Repository, contracts, and fixtures (complete)
@@ -316,8 +316,11 @@ Scope (user): Somi's own LLM, planning and routing to the existing Muse/Instinct
 - Mutation check: letting the model's effect not raise the tier (3 failures) and dropping "every agent task" (2 failures) were both caught, then restored.
 - `npm run test:e2e`: 5 GUI tests pass.
 
+### Live check (user, 2026-12-02)
+- The user imported a key and used Somi in live mode. The local records show 4 `ok` planning calls and one read-only Sera task that ran without an approval card (`policy:auto`, `readOnly`, row and iMessage once each, completed in about 33 s), plus one `ok` phrasing call with the code-written evidence line. About 12.5k tokens in total; no key in the database files. Details: INTEGRATIONS.md → Language model provider.
+- **Bug found and fixed (D-044):** for AUTO tasks, the model's reply said "nothing's sent yet, review it in Tasks", because code assigns the tier after the model replies. Code now appends one status line per created task (running now / waiting for your approval), and the prompt stops the model from describing approval state. New unit and integration assertions cover it.
+
 ### Not yet verified
-- **A live model call:** not run, by instruction. The user runs docs/MODEL_SETUP.md.
 - The Model settings controls are exercised only through typecheck and build; there's no GUI test for clipboard import, because it needs a real clipboard key.
 
 ### Exact next action

@@ -170,6 +170,13 @@ export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ 
   return tier === 'ask' ? { plan, tier } : { plan: { ...plan, grantScopes: scopes, grantSource: `policy:${tier}` }, tier };
 }
 
+/** What happens to a created task, as code knows it: running now, or waiting for approval. */
+export function statusLine(plan: TaskPlan, tier: Tier, readOnly: boolean): string {
+  if (tier === 'ask') return `• ${plan.title}: waiting for your approval in Tasks.`;
+  if (plan.taskKind === 'desktop') return `• ${plan.title}: running now (local action).`;
+  return `• ${plan.title}: running now${readOnly ? ', read-only' : ''}, no approval needed.`;
+}
+
 const MAX_PLAN_ATTEMPTS = 2; // one retry for unreadable output
 
 export class ClaudeProvider implements ModelProvider {
@@ -202,13 +209,17 @@ export class ClaudeProvider implements ModelProvider {
     if (!output) return { reply: modelErrorReply('invalid_output'), tasks: [] };
 
     const tasks: TaskPlan[] = [];
-    const problems: string[] = [];
+    const lines: string[] = [];
     for (const step of output.steps) {
       const built = await buildStep(step, ctx);
-      if ('problem' in built) problems.push(built.problem);
-      else tasks.push(built.plan);
+      if ('problem' in built) lines.push(built.problem);
+      else {
+        tasks.push(built.plan);
+        lines.push(statusLine(built.plan, built.tier, findCapability(step)?.readOnly === true));
+      }
     }
-    const reply = problems.length ? `${output.reply}\n\n${problems.join('\n')}` : output.reply;
+    // Approval state is written by code, not the model: only code knows the tier (live finding, D-044).
+    const reply = lines.length ? `${output.reply}\n\n${lines.join('\n')}` : output.reply;
     return { reply, tasks };
   }
 

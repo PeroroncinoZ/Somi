@@ -87,6 +87,20 @@ describe('planner output validation', () => {
     expect(JSON.stringify(turn.tasks[0]!.steps[1]!.input)).toContain('"readOnly":true');
   });
 
+  it("code, not the model, says whether a task is running or waiting for approval", async () => {
+    // The live bug: the model said "nothing's sent yet, review it in Tasks" for a task that ran automatically.
+    const m = new FakeModel();
+    m.plans.push(
+      FakeModel.plan(oneStep('instinct', 'read', 'list due dates', 'read', "Nothing's sent yet, so you can review it first.")),
+      FakeModel.plan(oneStep('instinct', 'act', 'post thanks on Ed', 'write_external', 'Posting it now!')),
+      FakeModel.plan(oneStep('desktop', 'open_url', 'https://example.com', 'read', 'Sure.')),
+    );
+    const p = new ClaudeProvider(m);
+    expect((await p.plan(ctx())).reply).toMatch(/\n\n• Sera: list due dates: running now, read-only, no approval needed\.$/);
+    expect((await p.plan(ctx())).reply).toMatch(/\n\n• Sera: post thanks on Ed: waiting for your approval in Tasks\.$/);
+    expect((await p.plan(ctx())).reply).toMatch(/\n\n• Open example\.com: running now \(local action\)\.$/);
+  });
+
   it('an unknown capability or a wrong agent creates no task and Somi says why', async () => {
     for (const out of [oneStep('instinct', 'post_to_ed', 'post hi'), oneStep('desktop', 'read', 'look up')]) {
       const m = new FakeModel();
