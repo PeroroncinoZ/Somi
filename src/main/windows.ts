@@ -1,6 +1,6 @@
 import { BrowserWindow, screen, shell, type Rectangle } from 'electron';
 import type { CompanionStyle, DisplayMode } from '../shared/schemas';
-import { JUMP_MS, jumpPoint, nearestSide, peekBounds, type PeekSide } from './peek';
+import { DASH_MS, dashSpan, nearestSide, peekBounds, type PeekSide } from './peek';
 
 export interface RendererTarget {
   file: string | null;
@@ -61,8 +61,10 @@ export class WindowManager {
   peekSide: PeekSide | null = null;
   /** Companion bounds to return to after peeking. */
   private restore: Rectangle | null = null;
-  /** Where a jump to the edge started: the position to return to after peeking. */
+  /** Where a dash to the edge started: the position to return to after peeking. */
   private jumpFrom: Rectangle | null = null;
+  /** Set only while the dash plays (renderer draws the streaks from it). */
+  dash: { side: PeekSide; offsetX: number; targetX: number; width: number } | null = null;
   private drag: { win: { x: number; y: number }; pt: { x: number; y: number }; moved: boolean } | null = null;
   private hovering = false;
 
@@ -189,36 +191,26 @@ export class WindowManager {
   }
 
   /**
-   * Double-click: the companion leaps along an arc toward the nearest screen
-   * edge (the window itself flies), ending where the peek will sit. The caller
-   * then switches to Compact. Without animation it only records the start.
+   * Double-click dash (after the reference clip): the window stretches across
+   * to the edge for DASH_MS while the renderer shoots red streaks along it,
+   * then the caller switches to Compact and the peek materializes. Without
+   * animation it only records where Somi started.
    */
-  jumpToEdge(animate: boolean): Promise<void> {
+  async dashToEdge(animate: boolean, publish: () => void): Promise<void> {
     const win = this.companion;
-    if (!win || win.isDestroyed() || this.peeking || this.mode === 'hidden') return Promise.resolve();
+    if (!win || win.isDestroyed() || this.peeking || this.mode === 'hidden') return;
     const start = win.getBounds();
     this.jumpFrom = start;
-    if (!animate) return Promise.resolve();
+    if (!animate) return;
     const area = screen.getDisplayMatching(start).workArea;
-    const target = peekBounds(nearestSide(start.x + start.width / 2, area), area, start.y + start.height / 2);
-    const end = { x: target.x + target.width / 2 - start.width / 2, y: target.y + target.height / 2 - start.height / 2 };
-    return new Promise((resolve) => {
-      const t0 = Date.now();
-      const id = setInterval(() => {
-        if (win.isDestroyed()) {
-          clearInterval(id);
-          resolve();
-          return;
-        }
-        const t = Math.min(1, (Date.now() - t0) / JUMP_MS);
-        const p = jumpPoint(start, end, t, 110);
-        win.setPosition(p.x, p.y);
-        if (t >= 1) {
-          clearInterval(id);
-          resolve();
-        }
-      }, 16);
-    });
+    const side = nearestSide(start.x + start.width / 2, area);
+    const span = dashSpan(start, peekBounds(side, area, start.y + start.height / 2));
+    this.dash = { side, offsetX: span.offsetX, targetX: span.targetX, width: span.bounds.width };
+    publish(); // renderer switches to the dash layer before the window grows
+    win.setIgnoreMouseEvents(true); // the span never blocks clicks
+    win.setBounds(span.bounds);
+    await new Promise((r) => setTimeout(r, DASH_MS));
+    this.dash = null;
   }
 
   /**
@@ -263,7 +255,7 @@ export class WindowManager {
   private updateMouseIgnore(): void {
     const win = this.companion;
     if (!win || win.isDestroyed()) return;
-    const ignore = this.style === 'character' && !this.peeking && !this.hovering && !this.drag;
+    const ignore = Boolean(this.dash) || (this.style === 'character' && !this.peeking && !this.hovering && !this.drag);
     if (ignore) win.setIgnoreMouseEvents(true, { forward: true });
     else win.setIgnoreMouseEvents(false);
   }

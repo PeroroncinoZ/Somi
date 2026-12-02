@@ -225,13 +225,13 @@ Source: `~/Library/Application Support/Somi Dev/somi.db` (read-only; tasks, step
 
 ## Companion and UI pass — 2026-12-01 (user-requested; UI only)
 
-Scope: interface only. No new integrations, no live model, and no voice. Design: D-034 and D-035, revised by D-036, D-037 and D-038 after user feedback (rounds 2–4).
+Scope: interface only. No new integrations, no live model, and no voice. Design: D-034 and D-035, revised by D-036–D-039 after user feedback (rounds 2–5; D-039 models motion on the user's reference clip).
 
 ### What works
 - **Character art, local only.** `npm run art:copy` copies 20 downscaled images into the gitignored `src/renderer/src/assets/character/`. `somi_images/` is gitignored. Without the art folder, the app builds, runs, and passes every test, using the vector portrait. `SOMI_EXCLUDE_ART=1` builds bundle no art.
-- **Companion: Character look (default).** The transparent full-body Somi stands on the desktop with no box, as a puppet rig: the head and arm move on their own. It breathes, blinks, and glances toward the pointer. Each state has its own acting: planning thinks, working nods and keeps time, waiting droops, error glitches and slumps. While idle, Somi does one action every 6–14 s (look around, wave, glitch, hop, stretch, spark). It switches to the reach pose for needs-you (grab and hop) and done (wave, then happy). Seori and Sera tags float beside it while their tasks are active. A greeting plays once at launch. The empty part of the window lets clicks through.
+- **Companion: Character look (default).** The transparent full-body Somi stands on the desktop with no box, as a puppet rig: the head and arm move on their own. It breathes, blinks, and glances toward the pointer. Each state has its own acting: planning thinks, working nods and keeps time, waiting droops, error glitches and slumps. While idle, Somi does one action every 6–14 s: look around, a full jointed wave (elbow and wrist, snapping poses), the claw, a red/green glitch, the flicker glitch-step, hop, stretch, or spark. It switches to the reach pose for needs-you (grab and hop) and done (wave, then happy). Seori and Sera tags float beside it while their tasks are active. A greeting plays once at launch. The empty part of the window lets clicks through.
 - **Box look (optional)** in Settings → Character → Look: the framed face card, resting on the upright capri-face. Every framed picture (box and callouts) has a pink background; the blue-filled close-ups aren't used.
-- **Dragging** works anywhere on the figure, the peek, or the card. A single click opens chat. **Double-click** leaps to the nearest screen edge (crouch, arc flight, landing) into Compact; double-click the peek to jump back.
+- **Dragging** works anywhere on the figure, the peek, or the card. A single click opens chat. **Double-click** dashes to the nearest screen edge into Compact: a wind-up, red/green speed streaks across the screen, and a glitch-in with a green flash. Double-click the peek to come back.
 - **Status label** under the companion appears only when the pointer comes near.
 - **Compact = peek.** Only the head shows, leaning in from the nearest screen edge, and it snaps back to an edge after a drag.
 - **Tuck while you work** (default after 45 min of continuous use; Never/20/45/90 in Settings). Somi peeks from the edge until a 2-minute break, something needs you, a callout, or a click.
@@ -251,18 +251,19 @@ Scope: interface only. No new integrations, no live model, and no voice. Design:
   - `callouts`: once per event, Duo → Sera, Hidden mode → no banner, open/dismiss.
   - `character-art`: missing art → vector, no partial greeting, every used image is produced by `art:copy`, and no blue-filled close-up is used.
   - Idle life: actions only while idle and never under Reduced Motion, no back-to-back repeats with every action reachable, natural gaps, head-turn limits.
-  - Interaction: a single click waits out the double-click window, a double click fires only the double action, the label's near/far boundary, and the jump arc's start, end, and peak.
+  - Interaction: a single click waits out the double-click window, a double click fires only the double action, the label's near/far boundary, and the dash span geometry for left, right, and already-at-edge.
   - IPC boundary rejections for `task:open` and `companion:drag`.
 - `npm run build`: pass. `SOMI_EXCLUDE_ART=1` build: 0 character images in `out/renderer/assets`.
 - `npm run test:e2e`: 5 tests pass with the art, and again with `SOMI_EXCLUDE_ART=1`. Companion test:
   - A press without movement doesn't move the window, while a drag moves it by exactly the pointer delta.
   - Compact gives a 120 px peek flush with a display edge, and Companion restores the earlier position.
   - The in-app Reduce Motion gives `data-motion=reduced`, a still pose, and 0 running animations.
-  - Double-clicking the figure ends in Compact, peeking flush with an edge; double-clicking the peek returns to the exact pre-jump position.
+  - Double-clicking the figure dashes into Compact, peeking flush with an edge; double-clicking the peek returns to the exact pre-dash position.
   - Box shows the face card.
   - With the art present, the rig performs an idle action within 9 s; with Reduce Motion on, none happens in 6 s.
 
   Callout test: once per event, not focusable and not focused, and clicking opens the right task. The callout e2e caught a real load race (empty banner), fixed in D-036.
+- The reference clip was studied as frame sheets (overview plus dense frames around 15.5–20 s and 60–74 s). Arm poses for the wave and claw were screenshot-checked at each keyframe. A live dash run from mid-screen showed the window stretch to 534 px for the streaks, then a 120 px peek about 0.6 s after the double-click.
 - Screenshots reviewed: greeting, idle, working, waiting, done (wave and happy), peek, box, settings, and no-art runs. Rig seam check at extreme poses (head ±10°, arm +64°/−12°, lids shut). A live 26 s idle observation saw look, wave, and spark fire.
 
 ### Not yet verified (manual macOS checks, pending)
@@ -272,7 +273,7 @@ Scope: interface only. No new integrations, no live model, and no voice. Design:
 4. Unplugging an external display while Somi is on it: Somi re-homes (a peek stays a peek), and the next callout appears beside it.
 5. Reduce Motion, both the macOS setting and Somi's toggle: no greeting, still poses, no banner slide.
 6. No focus stealing: while typing in another app, a finished task shows the banner without taking keyboard focus.
-7. Double-click with a real mouse: the jump feels smooth across your display, and a single click still opens chat after a short pause. The label appears only as you approach.
+7. Double-click with a real mouse: the dash (streaks across the screen, glitch-in at the edge) looks right on your display, the stretched window never blocks clicks, and a single click still opens chat after a short pause. The label appears only as you approach.
 8. Idle life on a real display: the rig looks natural at your scaling, the glance follows your pointer, and the blinking and idle actions feel right rather than busy.
 9. Tuck while you work: with the setting at 20 min, work continuously and confirm Somi peeks from the edge, then comes back after a 2-minute break or a callout.
 

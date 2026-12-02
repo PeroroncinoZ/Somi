@@ -220,7 +220,7 @@ describe('Somi desktop shell (built app)', () => {
     expect(b0.width).toBe(260);
     // With the local art, the standing figure is a puppet rig that acts on its own while idle.
     if ((await companion.getByTestId('face').getAttribute('data-art')) === 'image') {
-      await expect.poll(() => companion.locator('.rig').getAttribute('data-action'), { timeout: 9_000 }).toMatch(/look|wave|glitch|hop|stretch|spark/);
+      await expect.poll(() => companion.locator('.rig').getAttribute('data-action'), { timeout: 9_000 }).toMatch(/look|wave|glitch|hop|stretch|spark|claw|flicker/);
     }
     // A press without movement is a click, not a drag.
     expect((await drag([['start', 600, 600], ['end', 601, 601]])).value.moved).toBe(false);

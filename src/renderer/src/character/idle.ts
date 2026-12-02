@@ -12,6 +12,8 @@ export const IDLE_ACTIONS = {
   hop: 950, // squash-and-stretch hop
   stretch: 2100, // stretches up, arm out
   spark: 1300, // shards burst out, head tilt
+  claw: 2300, // clawed hand up by the face, snapping between poses (reference clip ~62–63 s)
+  flicker: 1000, // glitch-step sideways with red streaks (reference clip ~60 s)
 } as const;
 export type IdleAction = keyof typeof IDLE_ACTIONS;
 const ALL = Object.keys(IDLE_ACTIONS) as IdleAction[];

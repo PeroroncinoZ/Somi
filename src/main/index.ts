@@ -193,7 +193,7 @@ async function main(): Promise<void> {
       notices: callouts.notices,
       unseenDone: callouts.unseenDone as ShellState['unseenDone'],
       callout: callouts.current,
-      companion: { peekSide: windows.peekSide, tucked: windows.isTucked },
+      companion: { peekSide: windows.peekSide, tucked: windows.isTucked, dash: windows.dash },
     };
   }
 
@@ -346,7 +346,7 @@ async function main(): Promise<void> {
       'companion:hit': (req) => windows.setCompanionHover(req.over),
       'companion:jump': async (req) => {
         if (windows.displayMode !== 'companion') return;
-        await windows.jumpToEdge(req.animate);
+        await windows.dashToEdge(req.animate, publish);
         await setDisplayMode('compact');
       },
       'companion:untuck': () => {

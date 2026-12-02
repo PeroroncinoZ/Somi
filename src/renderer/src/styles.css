@@ -270,8 +270,14 @@ a { color: var(--blue); }
 .rig .part, .rig .look, .rig .act { position: absolute; inset: 0; }
 .rig img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
 .part-body img { clip-path: polygon(46% 29%, 100% 29%, 100% 100%, 0% 100%, 0% 49%, 23% 48.5%, 28% 42%, 40% 37.5%, 46.5% 35.5%, 46% 31%); }
-.part-arm, .part-arm .act { transform-origin: 44% 34%; }
-.part-arm img { clip-path: polygon(0% 38.5%, 30% 34%, 40% 31%, 46% 30.5%, 46.5% 35.5%, 40% 37.5%, 28% 42%, 23% 48.5%, 0% 49.5%); }
+.rig .seg { position: absolute; inset: 0; }
+/* Arm joints (image %): shoulder 45/33.3, elbow 31/37.6, wrist 20.5/41.8. Cuts run across the arm; each child overlaps its parent a little at the joint. */
+.part-arm, .part-arm > .act { transform-origin: 45% 33.3%; }
+.fore, .fore > .act { transform-origin: 31% 37.6%; }
+.hand, .hand > .act { transform-origin: 20.5% 41.8%; }
+.seg-upper img { clip-path: polygon(46% 30.5%, 40% 31.3%, 33% 33.6%, 28.6% 35.9%, 33.6% 39.5%, 40% 37.5%, 46.5% 35.5%); }
+.seg-fore img { clip-path: polygon(29.8% 35.5%, 34.8% 39.1%, 22.5% 43.2%, 18.5% 40.4%); }
+.seg-hand img { clip-path: polygon(19.6% 39.95%, 23.6% 42.75%, 23.5% 48.5%, 8% 49.5%, 3% 45%, 3% 42%, 12% 40.5%); }
 .part-head, .part-head .look, .part-head .act { transform-origin: 52% 28.5%; }
 .part-head .look { transition: rotate 0.7s cubic-bezier(0.3, 0.8, 0.3, 1); }
 .part-head img { clip-path: polygon(30% 8%, 76% 8%, 76% 29.3%, 30% 29.3%); }
@@ -294,30 +300,46 @@ a { color: var(--blue); }
 
 /* States */
 .st-idle .part-head .act { animation: head-drift 7s ease-in-out infinite; }
-.st-idle .part-arm .act { animation: arm-drift 5.5s ease-in-out infinite; }
+.st-idle .part-arm > .act { animation: arm-drift 5.5s ease-in-out infinite; }
 .st-planning .part-head .act { animation: think 3.2s ease-in-out infinite; }
-.st-planning .part-arm .act { animation: arm-hmm 3.2s ease-in-out infinite; }
+.st-planning .part-arm > .act { animation: arm-hmm 3.2s ease-in-out infinite; }
 .st-working { animation-duration: 2.4s; }
 .st-working .part-head .act { animation: nod 0.62s ease-in-out infinite; }
-.st-working .part-arm .act { animation: conduct 0.95s ease-in-out infinite; }
+.st-working .part-arm > .act { animation: conduct 0.95s ease-in-out infinite; }
 .st-waiting { animation-duration: 5.5s; }
 .st-waiting .part-head .act { animation: droop 6.5s ease-in-out infinite; }
-.st-waiting .part-arm .act { rotate: -6deg; }
+.st-waiting .part-arm > .act { rotate: -6deg; }
 .st-listening .part-head .act { rotate: 7deg; }
 .st-error { animation: glitch 0.8s steps(1) 1; }
 .st-error .part-head .act { animation: slump-head 1.3s ease-out 0.3s 1 forwards; }
-.st-error .part-arm .act { animation: slump-arm 1.3s ease-out 0.3s 1 forwards; }
+.st-error .part-arm > .act { animation: slump-arm 1.3s ease-out 0.3s 1 forwards; }
 .st-error .shards i { animation: shard 0.9s ease-out 1 both; background: var(--magenta); }
 
 /* Idle actions (one at a time, only while idle) */
 .rig.do-look .part-head .act { animation: look-around 2.4s ease-in-out 1; }
-.rig.do-wave .part-arm .act { animation: wave 2.3s ease-in-out 1; }
+.part-arm { z-index: 2; } /* the hand passes in front of the face */
+/* Wave: shoulder raises, forearm swings at the elbow, hand flicks at the wrist. Poses snap at
+   ~10 fps like the reference clip, with a red/green afterimage on the swinging forearm. */
+.rig.do-wave .part-arm > .act { animation: wave-shoulder 2.3s steps(3, jump-end) 1; }
+.rig.do-wave .fore > .act { animation: wave-elbow 2.3s steps(3, jump-end) 1; }
+.rig.do-wave .hand > .act { animation: wave-wrist 2.3s steps(3, jump-end) 1; }
+.rig.do-wave .fore, .rig.do-claw .fore { filter: drop-shadow(-6px 4px 0 rgba(255, 40, 90, 0.45)) drop-shadow(5px -3px 0 rgba(60, 255, 140, 0.3)); }
 .rig.do-wave .part-head .act { animation: tilt-happy 2.3s ease-in-out 1; }
+/* Claw: hand up beside the face, fingers spread, held poses that snap (one in-between frame). */
+.rig.do-claw .part-arm > .act { animation: claw-shoulder 2.3s steps(2, jump-none) 1; }
+.rig.do-claw .fore > .act { animation: claw-elbow 2.3s steps(2, jump-none) 1; }
+.rig.do-claw .hand > .act { animation: claw-wrist 2.3s steps(2, jump-none) 1; }
+.rig.do-claw .part-head .act { animation: claw-head 2.3s steps(2, jump-none) 1; }
+.rig.do-claw .eye-glow { opacity: 1; box-shadow: 0 0 7px 3px rgba(60, 255, 140, 0.95); }
+/* Flicker: glitch-steps sideways and back, red streaks blinking on alternate frames. */
+.rig.do-flicker { animation: flicker-step 1s steps(1) 1; }
+.rig.do-flicker .streaks i { animation: streak-flash 1s steps(1) 1; }
 .rig.do-hop { animation: rig-hop 0.95s cubic-bezier(0.3, 0.6, 0.4, 1) 1; }
 .rig.do-stretch { animation: rig-stretch 2.1s ease-in-out 1; }
-.rig.do-stretch .part-arm .act { animation: arm-stretch 2.1s ease-in-out 1; }
+.rig.do-stretch .part-arm > .act { animation: arm-stretch 2.1s ease-in-out 1; }
 .rig.do-stretch .part-head .act { animation: head-back 2.1s ease-in-out 1; }
 .rig.do-glitch { animation: glitch 0.8s steps(1) 1; }
+.rig.do-glitch .streaks i, .st-error .streaks i { animation: streak-flash 0.8s steps(1) 1; }
 .rig.do-spark .part-head .act { animation: tilt-happy 1.3s ease-in-out 1; }
 
 @keyframes breathe { 0%, 100% { scale: 1 1; } 50% { scale: 1.006 1.014; } }
@@ -333,38 +355,110 @@ a { color: var(--blue); }
 @keyframes slump-head { to { rotate: 15deg; } }
 @keyframes slump-arm { to { rotate: -12deg; } }
 @keyframes look-around { 0%, 100% { rotate: 0deg; } 20%, 40% { rotate: -10deg; } 60%, 80% { rotate: 10deg; } }
-@keyframes wave { 0%, 100% { rotate: 0deg; } 18% { rotate: 62deg; } 32% { rotate: 44deg; } 46% { rotate: 64deg; } 60% { rotate: 44deg; } 74% { rotate: 62deg; } 88% { rotate: 25deg; } }
+@keyframes wave-shoulder { 0%, 100% { rotate: 0deg; } 12% { rotate: 66deg; } 24%, 36%, 48%, 60%, 72% { rotate: 70deg; } 86% { rotate: 50deg; } }
+@keyframes wave-elbow { 0%, 100% { rotate: 0deg; } 12% { rotate: 40deg; } 24% { rotate: 75deg; } 36% { rotate: 32deg; } 48% { rotate: 75deg; } 60% { rotate: 32deg; } 72% { rotate: 70deg; } 86% { rotate: 22deg; } }
+@keyframes wave-wrist { 0%, 100% { rotate: 0deg; } 12% { rotate: 10deg; } 24% { rotate: -25deg; } 36% { rotate: 28deg; } 48% { rotate: -25deg; } 60% { rotate: 28deg; } 72% { rotate: -20deg; } 86% { rotate: 0deg; } }
+@keyframes claw-shoulder { 0%, 100% { rotate: 0deg; } 10%, 28% { rotate: 78deg; } 34%, 52% { rotate: 84deg; } 58%, 76% { rotate: 75deg; } 88% { rotate: 40deg; } }
+@keyframes claw-elbow { 0%, 100% { rotate: 0deg; } 10%, 28% { rotate: 40deg; } 34%, 52% { rotate: 50deg; } 58%, 76% { rotate: 32deg; } 88% { rotate: 15deg; } }
+@keyframes claw-wrist { 0%, 100% { rotate: 0deg; } 10%, 28% { rotate: 22deg; } 34%, 52% { rotate: -15deg; } 58%, 76% { rotate: 34deg; } 88% { rotate: 0deg; } }
+@keyframes claw-head { 0%, 100% { rotate: 0deg; } 10%, 76% { rotate: -6deg; } 34%, 52% { rotate: -9deg; } }
+@keyframes flicker-step {
+  0%, 100% { translate: 0 0; filter: none; }
+  10% { translate: 14px 0; filter: drop-shadow(-6px 0 0 rgba(255, 30, 70, 0.9)) drop-shadow(-11px 0 0 rgba(60, 255, 140, 0.6)); }
+  22% { translate: 14px 0; filter: none; }
+  32% { translate: -8px -2px; filter: drop-shadow(6px 0 0 rgba(255, 30, 70, 0.9)); }
+  42% { translate: 0 0; filter: none; }
+  56% { translate: 9px 0; filter: drop-shadow(-5px 0 0 rgba(255, 30, 70, 0.9)) drop-shadow(-9px 0 0 rgba(60, 255, 140, 0.6)); }
+  66% { translate: 0 0; filter: none; }
+}
+@keyframes streak-flash { 0% { opacity: 0; } 8% { opacity: 1; } 18% { opacity: 0; } 30% { opacity: 1; } 38% { opacity: 0; } 54% { opacity: 1; } 62%, 100% { opacity: 0; } }
 @keyframes tilt-happy { 0%, 100% { rotate: 0deg; } 20%, 80% { rotate: 7deg; } }
 @keyframes rig-hop { 0%, 100% { translate: 0 0; scale: 1 1; } 15% { translate: 0 0; scale: 1.06 0.92; } 45% { translate: 0 -26px; scale: 0.95 1.06; } 75% { translate: 0 0; scale: 1.07 0.9; } 88% { scale: 0.98 1.02; } }
 @keyframes rig-stretch { 0%, 100% { scale: 1 1; } 40%, 65% { scale: 0.98 1.05; } }
 @keyframes arm-stretch { 0%, 100% { rotate: 0deg; } 40%, 65% { rotate: 22deg; } }
 @keyframes head-back { 0%, 100% { rotate: 0deg; } 40%, 65% { rotate: -9deg; } }
+/* Construct glitch, after the reference clip: red-dominant split with a little green, snapping frames */
 @keyframes glitch {
   0%, 100% { translate: 0 0; filter: none; }
-  10% { translate: -4px 0; filter: drop-shadow(3px 0 0 rgba(255, 95, 170, 0.9)) drop-shadow(-3px 0 0 rgba(95, 208, 255, 0.9)); }
-  25% { translate: 3px 1px; filter: drop-shadow(-4px 0 0 rgba(255, 95, 170, 0.9)) drop-shadow(4px 0 0 rgba(95, 208, 255, 0.9)) hue-rotate(40deg); }
+  10% { translate: -5px 0; filter: drop-shadow(5px 0 0 rgba(255, 30, 70, 0.95)) drop-shadow(-3px 0 0 rgba(60, 255, 140, 0.8)); }
+  25% { translate: 4px 1px; filter: drop-shadow(-6px 0 0 rgba(255, 30, 70, 0.95)) drop-shadow(3px 0 0 rgba(60, 255, 140, 0.7)) contrast(1.2); }
   40% { translate: 0 0; filter: none; }
-  55% { translate: 5px 0; filter: drop-shadow(2px 0 0 rgba(255, 95, 170, 0.9)) drop-shadow(-2px 0 0 rgba(95, 208, 255, 0.9)) brightness(1.3); }
+  55% { translate: 6px 0; filter: drop-shadow(4px 0 0 rgba(255, 30, 70, 0.95)) drop-shadow(-2px 0 0 rgba(60, 255, 140, 0.8)) brightness(1.25); }
   70% { translate: -2px 0; filter: none; }
 }
+/* Speed streaks: red bars (one green, one pale) used by flicker, glitch and the dash */
+.streaks { position: absolute; inset: 12% -35% 22% -35%; pointer-events: none; z-index: 3; }
+.streaks i { position: absolute; left: 18%; right: 18%; height: 4px; opacity: 0; background: #ff2a55; box-shadow: 0 0 6px rgba(255, 40, 85, 0.8); transform: skewX(-24deg); }
+.streaks i:nth-child(1) { top: 14%; height: 3px; left: 30%; }
+.streaks i:nth-child(2) { top: 29%; height: 7px; right: 34%; animation-delay: 40ms; }
+.streaks i:nth-child(3) { top: 41%; height: 4px; left: 10%; animation-delay: 80ms; }
+.streaks i:nth-child(4) { top: 53%; height: 3px; left: 40%; background: #3dff8f; box-shadow: 0 0 6px rgba(60, 255, 140, 0.8); animation-delay: 20ms; }
+.streaks i:nth-child(5) { top: 66%; height: 9px; right: 28%; animation-delay: 60ms; }
+.streaks i:nth-child(6) { top: 80%; height: 3px; left: 24%; background: #ffd0e2; animation-delay: 100ms; }
 @keyframes shard { 0% { opacity: 0; translate: 0 0; rotate: 0deg; scale: 0.4; } 15% { opacity: 1; } 100% { opacity: 0; translate: var(--dx) var(--dy); rotate: 160deg; scale: 1; } }
 
 
-/* Double-click → leap to the screen edge: crouch, then launch while main flies the window along an arc */
-.leap .figure, .leap .portrait-button { animation: leap-r 0.6s cubic-bezier(0.3, 0.7, 0.4, 1) forwards; }
-.leap-left .figure, .leap-left .portrait-button { animation-name: leap-l; }
-.leap .rig { animation: none; }
-.leap .part-arm .act { animation: none; rotate: 55deg; transition: rotate 0.2s ease-out 0.12s; }
-.leap .part-head .act { animation: none; rotate: -8deg; }
-.leap .ground, .leap .aura, .leap .construct-float { animation: none; opacity: 0; transition: opacity 0.15s; }
-@keyframes leap-r { 0% { scale: 1 1; rotate: 0deg; translate: 0 0; } 22% { scale: 1.08 0.84; rotate: 0deg; translate: 0 6px; } 42% { scale: 0.9 1.12; rotate: 14deg; translate: 0 -10px; } 100% { scale: 0.94 1.05; rotate: 20deg; translate: 6px -4px; } }
-@keyframes leap-l { 0% { scale: 1 1; rotate: 0deg; translate: 0 0; } 22% { scale: 1.08 0.84; rotate: 0deg; translate: 0 6px; } 42% { scale: 0.9 1.12; rotate: -14deg; translate: 0 -10px; } 100% { scale: 0.94 1.05; rotate: -20deg; translate: -6px -4px; } }
+/* Double-click → dash to the screen edge (after the reference clip).
+   1) wind-up: two snappy frames, leaning away, red/green split, green eyes */
+.leap .figure, .leap .portrait-button { animation: windup-r 0.16s steps(2, jump-none) forwards; }
+.leap-left .figure, .leap-left .portrait-button { animation-name: windup-l; }
+.leap .rig, .leap .act { animation: none; }
+.leap .eye-glow { opacity: 1; box-shadow: 0 0 7px 3px rgba(60, 255, 140, 0.95); }
+.leap .ground, .leap .aura, .leap .construct-float { animation: none; opacity: 0; }
+@keyframes windup-r { from { scale: 1 1; translate: 0 0; rotate: 0deg; filter: none; } to { scale: 1.06 0.9; translate: -9px 5px; rotate: -6deg; filter: drop-shadow(5px 0 0 rgba(255, 30, 70, 0.9)) drop-shadow(-3px 0 0 rgba(60, 255, 140, 0.7)); } }
+@keyframes windup-l { from { scale: 1 1; translate: 0 0; rotate: 0deg; filter: none; } to { scale: 1.06 0.9; translate: 9px 5px; rotate: 6deg; filter: drop-shadow(-5px 0 0 rgba(255, 30, 70, 0.9)) drop-shadow(3px 0 0 rgba(60, 255, 140, 0.7)); } }
+/* 2) the dash: the window spans to the edge; Somi smears into red streaks that race there */
+.dash { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.dash-figure { position: absolute; left: calc(var(--fig-x) + 52px); bottom: 44px; height: 296px; animation: dash-smear-r 0.38s cubic-bezier(0.5, 0, 0.9, 0.6) forwards; transform-origin: 0% 50%; }
+.dash-left .dash-figure { animation-name: dash-smear-l; transform-origin: 100% 50%; }
+.dash-figure img { height: 296px; width: auto; display: block; }
+.dash-streaks { position: absolute; left: var(--streak-left); width: var(--streak-width); bottom: 44px; height: 296px; }
+.dash-streaks i { position: absolute; left: 0; right: 0; background: #ff2a55; box-shadow: 0 0 8px rgba(255, 40, 85, 0.85); transform: skewX(-24deg); clip-path: inset(0 100% 0 0); animation: dash-streak-r 0.36s cubic-bezier(0.6, 0, 0.4, 1) forwards; }
+.dash-streaks i.streak-green { background: #3dff8f; box-shadow: 0 0 8px rgba(60, 255, 140, 0.85); }
+.dash-streaks i.streak-pale { background: #ffd0e2; box-shadow: none; }
+.dash-left .dash-streaks i { clip-path: inset(0 0 0 100%); animation-name: dash-streak-l; }
+@keyframes dash-smear-r {
+  0% { translate: 0 0; scale: 1 1; opacity: 1; filter: none; transform: skewX(0deg); }
+  25% { translate: 14px 0; scale: 1.35 0.97; opacity: 1; filter: drop-shadow(-14px 0 0 #ff2a55) drop-shadow(-26px 0 0 rgba(255, 42, 85, 0.55)) drop-shadow(-34px 0 0 rgba(61, 255, 143, 0.45)); transform: skewX(-14deg); }
+  45% { translate: 70px 0; scale: 2.6 0.85; opacity: 0.55; transform: skewX(-24deg); }
+  60%, 100% { translate: 120px 0; scale: 3.4 0.8; opacity: 0; transform: skewX(-28deg); }
+}
+@keyframes dash-smear-l {
+  0% { translate: 0 0; scale: 1 1; opacity: 1; filter: none; transform: skewX(0deg); }
+  25% { translate: -14px 0; scale: 1.35 0.97; opacity: 1; filter: drop-shadow(14px 0 0 #ff2a55) drop-shadow(26px 0 0 rgba(255, 42, 85, 0.55)) drop-shadow(34px 0 0 rgba(61, 255, 143, 0.45)); transform: skewX(14deg); }
+  45% { translate: -70px 0; scale: 2.6 0.85; opacity: 0.55; transform: skewX(24deg); }
+  60%, 100% { translate: -120px 0; scale: 3.4 0.8; opacity: 0; transform: skewX(28deg); }
+}
+@keyframes dash-streak-r { 0% { clip-path: inset(0 100% 0 0); } 50% { clip-path: inset(0 0 0 0); } 100% { clip-path: inset(0 0 0 100%); } }
+@keyframes dash-streak-l { 0% { clip-path: inset(0 0 0 100%); } 50% { clip-path: inset(0 0 0 0); } 100% { clip-path: inset(0 100% 0 0); } }
+/* 3) arrival / return: glitch in with a red/green split, snapping frames */
+.stage { animation: materialize 0.45s steps(1) 1; }
+@keyframes materialize {
+  0% { opacity: 0; translate: 0 0; filter: none; }
+  15% { opacity: 1; translate: 6px 0; filter: drop-shadow(-5px 0 0 rgba(255, 30, 70, 0.95)) drop-shadow(4px 0 0 rgba(60, 255, 140, 0.7)); }
+  30% { opacity: 0.25; translate: -3px 0; }
+  45% { opacity: 1; translate: -4px 0; filter: drop-shadow(5px 0 0 rgba(255, 30, 70, 0.95)) drop-shadow(-3px 0 0 rgba(60, 255, 140, 0.8)); }
+  60%, 100% { opacity: 1; translate: 0 0; filter: none; }
+}
 
 /* Peek: only the head shows, leaning in from the screen edge (Compact, or tucked while you work) */
 .peek { position: relative; width: 100%; height: 100%; overflow: hidden; user-select: none; }
-.peek-head { position: absolute; inset: 0; background: none; border: 0; padding: 0; cursor: grab; --from: 80px; animation: peek-land 0.5s cubic-bezier(0.2, 1.5, 0.4, 1) both; }
-.peek-left .peek-head { --from: -80px; }
-@keyframes peek-land { 0% { translate: var(--from) -10px; } 60% { translate: calc(var(--from) * -0.12) 2px; } 100% { translate: 0 0; } }
+.peek-head { position: absolute; inset: 0; background: none; border: 0; padding: 0; cursor: grab; --from: -40px; animation: peek-arrive 0.5s steps(1) both; }
+.peek-left .peek-head { --from: 40px; }
+/* Peek arrival after the dash: glitches in from the inner side, then a green flash and a red streak tail */
+@keyframes peek-arrive {
+  0% { opacity: 0; translate: var(--from) 0; filter: none; }
+  12% { opacity: 1; translate: calc(var(--from) * 0.5) 0; filter: drop-shadow(8px 0 0 rgba(255, 30, 70, 0.95)) drop-shadow(14px 0 0 rgba(255, 30, 70, 0.4)); }
+  24% { opacity: 0.2; translate: calc(var(--from) * 0.2) 0; }
+  36% { opacity: 1; translate: calc(var(--from) * -0.1) 0; filter: drop-shadow(-4px 0 0 rgba(60, 255, 140, 0.9)) drop-shadow(4px 0 0 rgba(255, 30, 70, 0.8)); }
+  52%, 100% { opacity: 1; translate: 0 0; filter: none; }
+}
+.peek::before { content: ''; position: absolute; top: 46%; height: 5px; left: 0; right: 0; background: #ff2a55; box-shadow: 0 0 8px rgba(255, 40, 85, 0.85); transform: skewX(-24deg); clip-path: inset(0 0 0 100%); animation: peek-tail-r 0.42s ease-out 1 forwards; pointer-events: none; z-index: 2; }
+.peek-left::before { animation-name: peek-tail-l; }
+.peek::after { content: ''; position: absolute; left: 50%; top: 42%; width: 90px; height: 90px; margin: -45px 0 0 -45px; border-radius: 50%; background: radial-gradient(closest-side, rgba(61, 255, 143, 0.85), transparent); opacity: 0; animation: green-flash 0.5s ease-out 0.12s 1; pointer-events: none; z-index: 2; }
+@keyframes peek-tail-r { 0% { clip-path: inset(0 100% 0 0); } 40% { clip-path: inset(0 0 0 0); } 100% { clip-path: inset(0 0 0 100%); } }
+@keyframes peek-tail-l { 0% { clip-path: inset(0 0 0 100%); } 40% { clip-path: inset(0 0 0 0); } 100% { clip-path: inset(0 100% 0 0); } }
+@keyframes green-flash { 0%, 100% { opacity: 0; scale: 0.6; } 30% { opacity: 1; scale: 1; } }
 .peek-left .peek-head { scale: -1 1; }
 .peek-head img { position: absolute; width: 236px; height: auto; left: -58px; top: -14px; transform-origin: 123px 90px; rotate: -22deg; pointer-events: none; animation: peek-bob 5s ease-in-out infinite; filter: drop-shadow(0 0 1px rgba(0, 0, 0, 0.6)); }
 .peek-head .portrait { position: absolute; left: 18px; top: 30px; }

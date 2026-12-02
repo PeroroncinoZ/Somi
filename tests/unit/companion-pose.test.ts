@@ -108,7 +108,7 @@ describe('idle life', () => {
   });
 });
 
-import { jumpPoint } from '../../src/main/peek';
+import { dashSpan } from '../../src/main/peek';
 import { isPointerNear } from '../../src/renderer/src/character/idle';
 import { DOUBLE_CLICK_MS, makeClickSorter } from '../../src/renderer/src/character/useDragMove';
 
@@ -157,15 +157,16 @@ describe('companion interaction', () => {
     expect(isPointerNear(0, -150, 260, 360)).toBe(true); // just above the top
   });
 
-  it('the jump starts and ends at the right places and arcs upward in between', () => {
-    const from = { x: 800, y: 500 };
-    const to = { x: 1300, y: 520 };
-    expect(jumpPoint(from, to, 0, 110)).toEqual(from);
-    expect(jumpPoint(from, to, 1, 110)).toEqual(to);
-    const mid = jumpPoint(from, to, 0.5, 110);
-    expect(mid.y).toBeLessThan(from.y - 90); // higher on screen than both ends
-    expect(mid.x).toBeGreaterThan(from.x);
-    expect(mid.x).toBeLessThan(to.x);
-    expect(jumpPoint(from, to, 2, 110)).toEqual(to); // clamped
+  it('the dash spans from where Somi stands to the edge spot, on either side', () => {
+    const start = { x: 800, y: 500, width: 260, height: 360 };
+    const right = dashSpan(start, { x: 1320, y: 605, width: 120, height: 150 });
+    expect(right.bounds).toEqual({ x: 800, y: 500, width: 640, height: 360 });
+    expect([right.offsetX, right.targetX]).toEqual([0, 520]);
+    const left = dashSpan(start, { x: 0, y: 605, width: 120, height: 150 });
+    expect(left.bounds).toEqual({ x: 0, y: 500, width: 1060, height: 360 });
+    expect([left.offsetX, left.targetX]).toEqual([800, 0]);
+    // Already at the edge: the span is just the companion itself.
+    const near = dashSpan({ x: 1180, y: 500, width: 260, height: 360 }, { x: 1320, y: 605, width: 120, height: 150 });
+    expect(near.bounds.width).toBe(260);
   });
 });

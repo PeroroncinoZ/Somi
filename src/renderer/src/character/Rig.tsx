@@ -23,8 +23,21 @@ export function Rig({ url, state, expression, reduced }: { url: string; state: C
   return (
     <div className={`rig st-${state} ${action ? `do-${action}` : ''}`} data-action={action ?? ''} role="img" aria-label={`Somi is ${state}`}>
       <div className="part part-body">{img}</div>
+      {/* Arm: upper arm > forearm > hand, nested so each joint bends relative to its parent. */}
       <div className="part part-arm">
-        <div className="act">{img}</div>
+        <div className="act">
+          <span className="seg seg-upper">{img}</span>
+          <div className="part fore">
+            <div className="act">
+              <span className="seg seg-fore">{img}</span>
+              <div className="part hand">
+                <div className="act">
+                  <span className="seg seg-hand">{img}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
       <div className="part part-head">
         <div className="look" style={{ rotate: `${look}deg` }}>
@@ -38,6 +51,11 @@ export function Rig({ url, state, expression, reduced }: { url: string; state: C
             </span>
           </div>
         </div>
+      </div>
+      <div className="streaks" aria-hidden>
+        {[0, 1, 2, 3, 4, 5].map((i) => (
+          <i key={i} />
+        ))}
       </div>
       <div className="shards" aria-hidden>
         {SHARDS.map(([dx, dy], i) => (

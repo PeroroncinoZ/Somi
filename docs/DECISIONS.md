@@ -152,3 +152,17 @@ Feedback: in Companion mode Somi "just looks like a floating PNG": less bobbing,
 - **Double-click → Compact with a jump.** Somi crouches (150 ms) and launches into a leaning, arm-up pose. Main then flies the companion window along a 110 px parabolic arc (`jumpPoint`, 460 ms, about 60 fps `setPosition`) to the nearest edge, then switches to Compact (saved like any display-mode change). The peek lands from the edge with a small overshoot. Returning to Companion goes back to where the jump started. Under Reduce Motion there's no crouch, flight, or landing: it switches straight to the peek.
 - **Double-click the peek** jumps back out to Companion, or brings Somi back when it tucked itself away. This was my addition, for symmetry.
 - **Single click vs double click.** A single click now waits 260 ms to rule out a second click before opening chat (`makeClickSorter`). Keyboard Enter/Space still opens chat immediately.
+
+## D-039 — Motion modelled on the user's reference clip: dash to the edge, jointed arm, red/green glitch (2026-12-01, user request)
+The user supplied a screen recording (kept in gitignored `somi_images/video_references/`, reference only, never shipped). Frames were extracted locally with a small AVFoundation script and studied. What was taken from it:
+- **The dash (clip around 60.0–60.6 s).** The construct collapses into tall red streaks and thin red speed lines with a sliver of green, vanishes, and reappears at the destination with a green flash (around 61.8 s). In Somi, a double-click now dashes instead of jumping:
+  1. A 160 ms two-frame wind-up: lean away, red/green split, green eyes.
+  2. Main stretches the companion window across to the peek spot (`dashSpan`) for 380 ms, ignoring mouse events. The renderer smears the figure sideways into red afterimages and races 9 streak bars to the edge, then retracts them.
+  3. Compact: the peek glitches in from the inner side with a red streak tail and a green flash.
+
+  Returning (double-click the peek) glitches the figure back in. Under Reduce Motion it is an instant switch.
+- **The hand (around 62.4–63.4 s).** A clawed hand beside the face, snapping between held poses, bending at the elbow and wrist. The arm is now three nested segments (upper arm, forearm, hand) cut across the limb at the measured shoulder (45/33.3), elbow (31/37.6) and wrist (20.5/41.8). The arm draws above the head.
+  - **Wave**, rewritten: the shoulder raises, the forearm swings at the elbow, and the hand flicks at the wrist. Poses snap at about 10 fps (`steps()`), as in the clip, with a red/green afterimage on the swing.
+  - **New "claw" idle action**: hand up beside the face, snapping between three held poses, head turned toward it, green eye glow.
+- **Glitch timing (around 15.7–16.5 s, 65–66 s).** Red shapes blink on alternate frames, and green slashes cut through. The glitch idle action and the error state are now red-dominant with a little green, and blink speed-streak bars. **New "flicker" idle action**: a stepped sideways glitch-step and back, with red streaks blinking.
+- The rest of the design is unchanged: idle actions run only in the idle state and never under Reduce Motion.

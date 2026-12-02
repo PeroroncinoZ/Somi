@@ -5,6 +5,7 @@ import { ART } from './character/art';
 import { greetingFrames } from './character/art-map';
 import { isPointerNear } from './character/idle';
 import { Character } from './character/Character';
+import { DashFx } from './character/DashFx';
 import { FaceCard } from './character/FaceCard';
 import { Peek } from './character/Peek';
 import { useDragMove } from './character/useDragMove';
@@ -45,14 +46,15 @@ export function CompanionApp() {
   const [leap, setLeap] = useState<'left' | 'right' | null>(null);
 
   const onClick = () => void (tucked ? window.somi.untuck() : window.somi.openChat());
-  // Double-click: leap to the nearest screen edge and peek (Compact).
+  // Double-click: wind up, then dash to the nearest screen edge and peek (Compact).
   const onDouble = () => {
     if (leap) return;
     if (reduced) return void window.somi.jumpToEdge(false);
     setLeap(nearestSideOfWindow());
-    // Crouch first, then main flies the window along an arc to the edge.
-    setTimeout(() => void window.somi.jumpToEdge(true).finally(() => setLeap(null)), 150);
+    // A snappy two-frame wind-up first, then main stretches the window and the streaks fly.
+    setTimeout(() => void window.somi.jumpToEdge(true).finally(() => setLeap(null)), 160);
   };
+  const dash = state?.shell.companion.dash ?? null;
   // Double-click the peek: jump back out (or come back when tucked).
   const onPeekDouble = () => void (tucked ? window.somi.untuck() : window.somi.setDisplayMode('companion'));
   const title = tucked
@@ -60,6 +62,8 @@ export function CompanionApp() {
     : 'Click to open chat · double-click to send to the screen edge · drag to move';
   const peekTitle = tucked ? title : 'Click to open chat · double-click to jump back out · drag to move';
   const boxDrag = useDragMove(onClick, onDouble);
+
+  if (dash) return <DashFx dash={dash} art={ART} />;
 
   if (peekSide) {
     return <Peek art={ART} side={peekSide} state={character} done={done} reduced={reduced} onClick={onClick} onDouble={onPeekDouble} title={`${label}. ${peekTitle}`} />;

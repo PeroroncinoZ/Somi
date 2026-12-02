@@ -16,17 +16,20 @@ export function peekBounds(side: PeekSide, area: Rectangle, cy: number): Rectang
   return { x, y, width, height };
 }
 
-export const JUMP_MS = 460;
+export const DASH_MS = 380;
 
 /**
- * Window position along a jump from `from` to `to` at t ∈ [0, 1]: eased
- * sideways travel plus a parabolic arc `arc` px high.
+ * Double-click dash: the companion window briefly stretches across the gap
+ * between where Somi stands and the peek spot at the screen edge, so red
+ * streaks can shoot all the way there. Returns that span and where the
+ * figure (offsetX) and the landing spot (targetX) sit inside it.
  */
-export function jumpPoint(from: { x: number; y: number }, to: { x: number; y: number }, t: number, arc: number): { x: number; y: number } {
-  const c = Math.min(1, Math.max(0, t));
-  const ease = c < 0.5 ? 2 * c * c : 1 - (-2 * c + 2) ** 2 / 2;
+export function dashSpan(start: Rectangle, target: Rectangle): { bounds: Rectangle; offsetX: number; targetX: number } {
+  const x0 = Math.min(start.x, target.x);
+  const x1 = Math.max(start.x + start.width, target.x + target.width);
   return {
-    x: Math.round(from.x + (to.x - from.x) * ease),
-    y: Math.round(from.y + (to.y - from.y) * c - arc * 4 * c * (1 - c)),
+    bounds: { x: x0, y: start.y, width: x1 - x0, height: start.height },
+    offsetX: start.x - x0,
+    targetX: target.x - x0,
   };
 }

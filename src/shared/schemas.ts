@@ -299,6 +299,8 @@ export const ShellState = z.object({
     peekSide: z.enum(['left', 'right']).nullable(),
     /** True when Somi tucked itself away (not Compact); a click brings it back out. */
     tucked: z.boolean(),
+    /** During the double-click dash only: the window spans to the edge; figure and landing spot inside it (px). */
+    dash: z.object({ side: z.enum(['left', 'right']), offsetX: z.number().int(), targetX: z.number().int(), width: z.number().int() }).nullable(),
   }),
 });
 export type ShellState = z.infer<typeof ShellState>;
