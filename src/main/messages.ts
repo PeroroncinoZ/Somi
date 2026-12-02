@@ -26,8 +26,10 @@ const SENT_MARKER = 'SOMI_SENT';
 
 /**
  * Everything before `send` is a precheck: any error there means nothing was
- * sent. Prechecks rethrow -1743 (Automation denied) and Somi's own 9000-range
- * codes unchanged and map anything else to 9003 (handle not resolvable).
+ * sent. Accounts whose properties Messages can't read (observed live: -10000
+ * "AppleEvent handler failed" on some accounts) are skipped. Prechecks rethrow
+ * -1743 (Automation denied) and Somi's own 9000-range codes unchanged; a failed
+ * participant lookup is 9003; any other precheck error is 9004, with its text.
  */
 export const SEND_SCRIPT_LINES: readonly string[] = [
   'on run argv',
@@ -38,17 +40,24 @@ export const SEND_SCRIPT_LINES: readonly string[] = [
   'try',
   'set svc to missing value',
   'repeat with acct in accounts',
-  'if service type of acct is iMessage and enabled of acct then',
-  'set svc to contents of acct',
-  'exit repeat',
-  'end if',
+  'try',
+  'if service type of acct is iMessage and enabled of acct then set svc to contents of acct',
+  'on error acctMsg number acctNum',
+  'if acctNum is -1743 then error acctMsg number acctNum',
+  'end try',
+  'if svc is not missing value then exit repeat',
   'end repeat',
   'if svc is missing value then error "Somi: no enabled iMessage account in Messages" number 9001',
   'if connection status of svc is not connected then error "Somi: iMessage is not connected in Messages" number 9002',
+  'try',
   'set recipient to participant targetHandle of svc',
+  'on error lookupMsg number lookupNum',
+  'if lookupNum is -1743 then error lookupMsg number lookupNum',
+  'error "Somi: Messages could not find this recipient: " & lookupMsg number 9003',
+  'end try',
   'on error errMsg number errNum',
   'if errNum is -1743 or (errNum ≥ 9000 and errNum < 9100) then error errMsg number errNum',
-  'error "Somi: Messages could not find this recipient" number 9003',
+  'error "Somi: Messages check failed: " & errMsg number 9004',
   'end try',
   'send messageText to recipient',
   'end tell',
@@ -84,6 +93,12 @@ export class MessagesExecutor {
   }
 }
 
+/** The AppleScript error text after "Somi: …: ", bounded, for the user to see. */
+function detail(stderr: string): string {
+  const m = /Somi: [^:]+: (.+) \(\d+\)\s*$/.exec(stderr.trim());
+  return m?.[1] ? ` (Messages said: ${m[1].slice(0, 200)})` : '';
+}
+
 /** Maps an osascript outcome to a send result. Only errors raised by the prechecks count as definitely not sent. */
 export function classifyOsascript(out: { exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }): WakeSendResult {
   if (out.timedOut) return { ok: false, code: 'uncertain', message: 'Messages did not finish within 90 s.' };
@@ -101,7 +116,9 @@ export function classifyOsascript(out: { exitCode: number | null; stdout: string
     case '9002':
       return { ok: false, code: 'not_signed_in', message: 'Messages has no connected iMessage account on this Mac.' };
     case '9003':
-      return { ok: false, code: 'unknown_handle', message: "Messages couldn't find Instinct's handle on your iMessage account." };
+      return { ok: false, code: 'unknown_handle', message: `Messages couldn't find Instinct's handle on your iMessage account.${detail(out.stderr)}` };
+    case '9004':
+      return { ok: false, code: 'unavailable', message: `Messages failed a check before sending, so nothing was sent.${detail(out.stderr)}` };
     case '9000':
       return { ok: false, code: 'invalid', message: 'The send script received unexpected arguments.' };
     default:

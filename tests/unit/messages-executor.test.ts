@@ -85,6 +85,23 @@ describe('Messages executor (main)', () => {
     expect(await exec.send({ to: HANDLE, text: TEXT })).toMatchObject({ ok: false, code: 'uncertain' });
   });
 
+  it('skips accounts Messages cannot read and keeps the real error text (live finding 2026-12-02)', () => {
+    // Some accounts answer property reads with -10000; the loop must skip them rather than abort the send.
+    const loop = SEND_SCRIPT_LINES.slice(SEND_SCRIPT_LINES.indexOf('repeat with acct in accounts'), SEND_SCRIPT_LINES.indexOf('end repeat') + 1);
+    expect(loop[1]).toBe('try');
+    expect(loop.some((l) => l.includes('service type of acct'))).toBe(true);
+    const r = (stderr: string) => classifyOsascript({ exitCode: 1, stdout: '', stderr, timedOut: false });
+    expect(r('execution error: Somi: Messages could not find this recipient: Can’t get participant "+1". (9003)')).toEqual({
+      ok: false,
+      code: 'unknown_handle',
+      message: 'Messages couldn\'t find Instinct\'s handle on your iMessage account. (Messages said: Can’t get participant "+1".)',
+    });
+    expect(r('execution error: Somi: Messages check failed: Messages got an error: AppleEvent handler failed. (9004)')).toMatchObject({
+      code: 'unavailable',
+      message: expect.stringContaining('nothing was sent. (Messages said: Messages got an error: AppleEvent handler failed.)'),
+    });
+  });
+
   it('normalizes handles and the wake template matches the pattern', () => {
     expect(normalizeHandle(' +1 (206) 555-0123 ')).toBe('+12065550123');
     expect(normalizeHandle('Instinct@Example.com')).toBe('instinct@example.com');
