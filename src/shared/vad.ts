@@ -6,6 +6,8 @@
  * - speech starts once the level stays above the threshold for SPEECH_MS;
  * - after speech, SILENCE_MS below the threshold ends it ("silence");
  * - with no speech at all, NO_SPEECH_MS ends it ("no_speech").
+ * A wake-word recording (D-068) starts while the user may already be talking,
+ * so it passes the floor measured before the wake word instead of calibrating.
  * Pure: no timers or audio here, so tests drive it with fake levels and times.
  */
 
@@ -18,6 +20,11 @@ export const MIN_THRESHOLD = 0.012;
 
 export type VadVerdict = 'continue' | 'silence' | 'no_speech';
 
+/** Speech must clearly beat the room: 3× the floor, at least floor + 0.01, never below MIN_THRESHOLD. */
+export function thresholdFor(floor: number): number {
+  return Math.max(floor * 3, floor + 0.01, MIN_THRESHOLD);
+}
+
 export class SilenceDetector {
   private start: number | null = null;
   private floorSum = 0;
@@ -26,6 +33,11 @@ export class SilenceDetector {
   private aboveSince: number | null = null;
   private lastLoud: number | null = null;
   speechStarted = false;
+
+  /** `floor`: a noise floor already measured (skips calibration). */
+  constructor(floor: number | null = null) {
+    if (floor !== null && Number.isFinite(floor) && floor >= 0) this.threshold = thresholdFor(floor);
+  }
 
   /** One level sample (RMS of the latest audio frame, 0..1) at time `t` ms. */
   push(t: number, rms: number): VadVerdict {
@@ -38,8 +50,7 @@ export class SilenceDetector {
         return 'continue';
       }
       const floor = this.floorCount > 0 ? this.floorSum / this.floorCount : 0;
-      // Speech must clearly beat the room: 3× the floor, at least floor + 0.01, never below MIN_THRESHOLD.
-      this.threshold = Math.max(floor * 3, floor + 0.01, MIN_THRESHOLD);
+      this.threshold = thresholdFor(floor);
     }
     const loud = rms >= this.threshold;
     if (!this.speechStarted) {

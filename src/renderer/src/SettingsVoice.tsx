@@ -5,6 +5,7 @@
 import { useState } from 'react';
 import type { AppState } from '../../shared/schemas';
 import { TTS_MODEL_LABELS, TTS_MODELS, type TtsModel, type VoiceInfo, type VoiceResult } from '../../shared/voice';
+import { DEFAULT_WAKE_SETTINGS, WakeSensitivity, type WakeWordSettings } from '../../shared/wake';
 import { prettyAccelerator } from './voice';
 
 function unwrap<T>(res: { ok: true; value: unknown } | { ok: false; error: string }): VoiceResult<T> {
@@ -161,6 +162,8 @@ export function VoiceSection({ state }: { state: AppState }) {
         {voice.ptt.error && <div className="alert warn">{voice.ptt.error}</div>}
       </div>
 
+      <WakeWordField state={state} />
+
       <div className="muted" data-testid="voice-usage">
         This month (estimate, counted on this Mac): {voice.usage.ttsChars.toLocaleString('en-US')} characters spoken · {Math.round(voice.usage.sttSeconds)} s transcribed. Your
         ElevenLabs dashboard has the exact figures.
@@ -174,9 +177,101 @@ export function VoiceSection({ state }: { state: AppState }) {
   );
 }
 
+const SENSITIVITY_LABEL: Record<WakeSensitivity, string> = {
+  low: 'Low: fewer false starts; say it clearly',
+  medium: 'Medium',
+  high: 'High: hears you from further away; may start by mistake more often',
+};
+
+/** "Hey Somi" (M8, D-068): off by default; the first time it's turned on, Somi explains what that means. */
+function WakeWordField({ state }: { state: AppState }) {
+  const settings = state.snapshot?.preferences.wakeWord ?? DEFAULT_WAKE_SETTINGS;
+  const wake = state.shell.wake;
+  const [explaining, setExplaining] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const save = async (next: WakeWordSettings) => {
+    setError(null);
+    const res = await window.somi.setWakeWord(next);
+    if (!res.ok) setError(res.error);
+  };
+  const toggle = (on: boolean) => {
+    if (on && !settings.explained) return setExplaining(true);
+    void save({ ...settings, enabled: on });
+  };
+
+  const stateText =
+    wake.state === 'listening'
+      ? 'Listening for “Hey Somi”. The microphone is open.'
+      : wake.state === 'paused'
+        ? `${wake.reason ?? 'Paused.'}${wake.micOpen ? ' The microphone stays open.' : ' The microphone is closed.'}`
+        : wake.state === 'unavailable'
+          ? (wake.reason ?? 'Unavailable.')
+          : 'Off. The microphone is closed.';
+
+  return (
+    <div className="field" data-testid="wake-settings">
+      <label className="check" htmlFor="wake-word">
+        <input id="wake-word" type="checkbox" checked={settings.enabled || explaining} onChange={(e) => toggle(e.target.checked)} data-testid="wake-toggle" />
+        Listen for &quot;Hey Somi&quot;
+      </label>
+      {explaining && (
+        <div className="alert" role="dialog" aria-label="About Hey Somi" data-testid="wake-explain">
+          <p>
+            <strong>While this is on, the microphone stays open</strong> whenever Somi is on screen. A small detector on this Mac listens for &quot;Hey Somi&quot;. The detection happens
+            here and nothing is sent anywhere. Audio is not saved.
+          </p>
+          <p>
+            When it hears &quot;Hey Somi&quot;, Somi chimes and records what you say next, until you pause. Only that part goes to ElevenLabs to be transcribed, the same as push-to-talk.
+          </p>
+          <p>
+            It pauses while Somi is hidden, while the screen is locked or the Mac is asleep, while you use push-to-talk, and while Somi is speaking. You&apos;ll see a &quot;Hey Somi&quot;
+            badge on Somi and a dot in the menu bar whenever the microphone is open.
+          </p>
+          <div className="button-row">
+            <button
+              className="primary"
+              data-testid="wake-accept"
+              onClick={() => {
+                setExplaining(false);
+                void save({ ...settings, enabled: true, explained: true });
+              }}
+            >
+              Turn on
+            </button>
+            <button data-testid="wake-cancel" onClick={() => setExplaining(false)}>
+              Not now
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="row">
+        <label htmlFor="wake-sensitivity">Sensitivity</label>
+        <select
+          id="wake-sensitivity"
+          value={settings.sensitivity}
+          onChange={(e) => void save({ ...settings, sensitivity: WakeSensitivity.parse(e.target.value) })}
+          data-testid="wake-sensitivity"
+        >
+          {WakeSensitivity.options.map((s) => (
+            <option key={s} value={s}>
+              {SENSITIVITY_LABEL[s]}
+            </option>
+          ))}
+        </select>
+      </div>
+      <p className={wake.state === 'unavailable' ? 'warn-text' : 'muted'} data-testid="wake-status">
+        {stateText}
+        {wake.cpu && ` CPU while listening: detector ${wake.cpu.detector}% · companion window ${wake.cpu.window}% (of one core).`}
+      </p>
+      {error && <div className="alert warn">{error}</div>}
+    </div>
+  );
+}
+
 export function voiceConnectionReason(state: AppState): string {
   const v = state.shell.voice;
   if (v.mode === 'demo') return 'Demo mode: a fixture transcript and a tone. No microphone, no network.';
   if (v.mode === 'unconfigured') return 'Add an ElevenLabs API key in Settings → Voice. Typing works without it.';
-  return 'ElevenLabs Scribe v3 (speech to text) and text to speech, called from the main process with your key. Push-to-talk only.';
+  return 'ElevenLabs Scribe v3 (speech to text) and text to speech, called from the main process with your key. Push-to-talk, or "Hey Somi" if you turn it on (detected on this Mac).';
 }

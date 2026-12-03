@@ -39,6 +39,9 @@ import { ElevenLabsProvider, FixtureSpeechProvider, type FetchLike } from './voi
 import { FileUsageStore } from './voice/ptt';
 import { VoiceService, type MicStatus } from './voice/service';
 import { DEFAULT_VOICE_SETTINGS } from '../shared/voice';
+import { DEFAULT_WAKE_SETTINGS, IPC_EVENT_WAKE } from '../shared/wake';
+import { WakeController } from './wake/controller';
+import { WakeDetectorHost } from './wake/host';
 
 const execFileAsync = promisify(execFile);
 
@@ -60,6 +63,16 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 async function main(): Promise<void> {
+  // Test hook (unpackaged only): Chromium's fake microphone, optionally playing a file, stands in for the real one
+  // so the wake-word pipeline can run end to end without a person or a real mic (D-068).
+  const fakeMic = !app.isPackaged && process.env.SOMI_E2E_FAKE_MIC === '1';
+  if (fakeMic) {
+    app.commandLine.appendSwitch('use-fake-device-for-media-stream');
+    const file = process.env.SOMI_E2E_FAKE_MIC_FILE;
+    if (file) app.commandLine.appendSwitch('use-file-for-fake-audio-capture', file);
+    // The sandboxed audio service can't read that file; in-process audio can (test builds only).
+    app.commandLine.appendSwitch('disable-features', 'AudioServiceOutOfProcess,AudioServiceSandbox');
+  }
   const { config, warnings } = loadConfig(dataDir, app.getAppPath());
   for (const w of warnings) console.warn(`[somi] ${w}`);
 
@@ -167,6 +180,10 @@ async function main(): Promise<void> {
     openChat: (tab) => windows.showChat(tab),
     setDisplayMode: (mode) => void setDisplayMode(mode),
     setChatStyle: (style) => void setChatStyle(style),
+    stopWakeWord: () => {
+      const cur = snapshot?.preferences.wakeWord ?? DEFAULT_WAKE_SETTINGS;
+      void runtime.request({ method: 'prefs.update', params: { wakeWord: { ...cur, enabled: false } } });
+    },
     quit: () => app.quit(),
   });
 
@@ -247,6 +264,45 @@ async function main(): Promise<void> {
     publish: () => publish(),
   });
   const pttShortcut = new ShortcutManager(globalShortcut, () => void voiceControl.onPttPress());
+
+  // "Hey Somi" (M8, D-068): a local detector in its own utility process; the companion holds the microphone.
+  const wakeModelDir = app.isPackaged ? join(process.resourcesPath, 'wake') : join(app.getAppPath(), 'resources', 'wake');
+  const wakeDetector = new WakeDetectorHost(join(__dirname, 'wake.js'), wakeModelDir, (id) => webContents.fromId(id), {
+    onDetected: () => wake.onDetected(),
+    onProblem: (message) => wake.onProblem(message),
+  });
+  const companionId = (): number | null => {
+    const w = windows.companion;
+    return w && !w.isDestroyed() ? w.webContents.id : null;
+  };
+  const wake: WakeController = new WakeController({
+    settings: () => snapshot?.preferences.wakeWord ?? DEFAULT_WAKE_SETTINGS,
+    voiceMode: () => voice.mode(),
+    mic: micStatus,
+    hidden: () => windows.displayMode === 'hidden',
+    listenerWindow: companionId,
+    voice: () => ({ capturing: voice.currentSession !== null || voice.currentPhase === 'arming', speaking: voice.currentPhase === 'speaking' }),
+    detector: wakeDetector,
+    send: (id, e) => {
+      const wc = webContents.fromId(id);
+      if (wc && !wc.isDestroyed()) wc.send(IPC_EVENT_WAKE, e);
+    },
+    allowMic: (id) => voice.setWakeListener(id),
+    wake: (id) => voiceControl.onWake(id),
+    onChange: () => publish(),
+    now: () => Date.now(),
+    fakeMic,
+  });
+  // CPU while listening (percent of one core since the last sample), for Settings → Voice.
+  setInterval(() => {
+    const win = wake.listeningWindow;
+    if (win === null) return;
+    const metrics = app.getAppMetrics();
+    const wc = webContents.fromId(win);
+    const cpuOf = (pid: number | null | undefined) => metrics.find((m) => m.pid === pid)?.cpu.percentCPUUsage ?? 0;
+    wake.setCpu({ detector: Math.round(cpuOf(wake.detectorPid) * 10) / 10, window: Math.round(cpuOf(wc?.getOSProcessId()) * 10) / 10 });
+    publish();
+  }, 5_000).unref();
 
   const runtime = new RuntimeHost(
     join(__dirname, 'runtime.js'),
@@ -333,6 +389,7 @@ async function main(): Promise<void> {
       companion: { peekSide: windows.peekSide, tucked: windows.isTucked, dash: windows.dash },
       bubble: { side: windows.bubbleSide, composing: windows.composing },
       voice: (voice.setPttStatus(pttShortcut.state), voice.status()),
+      wake: wake.update(),
       app: appStatus(),
     };
   }
@@ -441,6 +498,7 @@ async function main(): Promise<void> {
       shortcuts.dispose();
       pttShortcut.dispose();
       voiceControl.dispose();
+      wake.dispose();
       await runtime.shutdown(); // saves state; local monitoring stops here
       tray.destroy();
       shutdownComplete = true;
@@ -464,7 +522,12 @@ async function main(): Promise<void> {
     const png = readArt(artDir(dataDir), req.url);
     return png ? new Response(new Uint8Array(png), { headers: { 'content-type': 'image/png' } }) : new Response(null, { status: 404 });
   });
-  // Everything is denied except audio-only capture for a session main armed (push-to-talk or a held mic button).
+  // The wake word pauses while the screen is locked or the Mac sleeps (D-068).
+  for (const ev of ['lock-screen', 'unlock-screen', 'suspend', 'resume'] as const) powerMonitor.on(ev as 'suspend', () => wake.setSystem(ev));
+  // A reloaded companion has lost its stream: open it again.
+  app.on('web-contents-created', (_e, wc) => wc.on('did-finish-load', () => wc.id === companionId() && wake.windowReloaded()));
+  // Everything is denied except audio-only capture for a session main armed (push-to-talk, a held mic button, or a wake-word recording),
+  // and the companion's wake-word stream while "Hey Somi" is on and listening.
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
     const mediaTypes = 'mediaTypes' in details ? details.mediaTypes : undefined;
     callback(voice.permitMedia(wc.id, permission, mediaTypes));
@@ -670,6 +733,15 @@ async function main(): Promise<void> {
         return { configured: false };
       },
       'voice:test-key': () => voice.testKey(),
+      'wake:set': async (req) => {
+        // Turning it on is the moment to ask macOS for the microphone (first time only).
+        if (req.enabled && effectiveMode() === 'live' && micStatus() === 'not-determined' && process.platform === 'darwin') {
+          await systemPreferences.askForMediaAccess('microphone');
+        }
+        await runtime.request({ method: 'prefs.update', params: { wakeWord: req } });
+        publish();
+        return wake.status();
+      },
       'voice:preview': () => voice.preview(),
       'setup:open': () => windows.showSetup(),
       'setup:close': () => windows.closeSetup(),

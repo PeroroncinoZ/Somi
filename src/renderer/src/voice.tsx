@@ -9,6 +9,7 @@ import { VoicePlayEvent, VoicePttEvent } from '../../shared/ipc';
 import type { AppState } from '../../shared/schemas';
 import { MIN_RECORDING_MS, type AudioMime, type VoiceResult, type VoiceShellStatus } from '../../shared/voice';
 import { rms, SilenceDetector } from '../../shared/vad';
+import { cloneWakeStream, wakeNoiseFloor } from './wake';
 
 interface Recording {
   sessionId: string;
@@ -24,18 +25,22 @@ interface Recording {
 
 const METER_MS = 50;
 
+/** A demo wake recording has no microphone: it "ends" after this long, like a short utterance. */
+const FIXTURE_WAKE_MS = 800;
+
 /**
  * Watches the microphone level and calls `onEnd` once: 1.5 s of silence after
  * speech, or 8 s with no speech. Audio stays in this window; only levels are read.
+ * `floor`: the room level measured before the wake word (skips calibration).
  */
-function startMeter(stream: MediaStream, onEnd: (why: 'silence' | 'no_speech') => void): Recording['meter'] {
+function startMeter(stream: MediaStream, onEnd: (why: 'silence' | 'no_speech') => void, floor: number | null = null): Recording['meter'] {
   try {
     const ctx = new AudioContext();
     const analyser = ctx.createAnalyser();
     analyser.fftSize = 1024;
     ctx.createMediaStreamSource(stream).connect(analyser);
     const buf = new Float32Array(analyser.fftSize);
-    const vad = new SilenceDetector();
+    const vad = new SilenceDetector(floor);
     const t0 = performance.now();
     let done = false;
     const timer = setInterval(() => {
@@ -148,29 +153,37 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
   }, []);
 
   const start = useCallback(
-    async (sessionId: string, fixture: boolean) => {
+    async (sessionId: string, fixture: boolean, source: 'hotkey' | 'button' | 'wake' = 'button') => {
       const base = { sessionId, fixture, startedAt: Date.now(), chunks: [] as Blob[], mime: pickMime() };
       opening.current = { sessionId, then: null };
+      const wake = source === 'wake';
       if (fixture) {
         rec.current = { ...base, recorder: null, stream: null };
         setRecording(true);
+        // Demo: no microphone, so nothing would end a wake recording but the cap.
+        if (wake) setTimeout(() => void finish(sessionId), FIXTURE_WAKE_MS);
       } else {
         try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+          // After "Hey Somi" the wake-word stream is already open: record from a clone of it, so no words are lost to a mic start.
+          const stream = (wake ? cloneWakeStream() : null) ?? (await navigator.mediaDevices.getUserMedia({ audio: true, video: false }));
           const recorder = new MediaRecorder(stream, { mimeType: base.mime });
           const r: Recording = { ...base, recorder, stream, startedAt: Date.now() };
           recorder.addEventListener('dataavailable', (e) => {
             if (e.data.size > 0) r.chunks.push(e.data);
           });
           recorder.start(250);
-          r.meter = startMeter(stream, (why) => {
-            if (rec.current?.sessionId !== sessionId) return;
-            if (why === 'silence') void finish(sessionId);
-            else {
-              cancel(sessionId, true);
-              setNote("I didn't hear anything, so nothing was sent.");
-            }
-          });
+          r.meter = startMeter(
+            stream,
+            (why) => {
+              if (rec.current?.sessionId !== sessionId) return;
+              if (why === 'silence') void finish(sessionId);
+              else {
+                cancel(sessionId, true);
+                setNote("I didn't hear anything, so nothing was sent.");
+              }
+            },
+            wake ? wakeNoiseFloor() : null,
+          );
           rec.current = r;
           setRecording(true);
         } catch {
@@ -203,7 +216,7 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
       window.somi.onVoicePtt((raw) => {
         const e = VoicePttEvent.safeParse(raw);
         if (!e.success) return;
-        if (e.data.action === 'start') void start(e.data.sessionId, e.data.fixture);
+        if (e.data.action === 'start') void start(e.data.sessionId, e.data.fixture, e.data.source ?? 'hotkey');
         else if (e.data.action === 'stop') stop(e.data.sessionId);
         else cancel(e.data.sessionId, false);
       }),

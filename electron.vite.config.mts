@@ -18,6 +18,7 @@ export default defineConfig({
         input: {
           index: resolve(root, 'src/main/index.ts'),
           runtime: resolve(root, 'src/runtime/worker.ts'),
+          wake: resolve(root, 'src/wake/worker.ts'),
         },
       },
     },

@@ -680,6 +680,9 @@ html[data-motion='reduced'] .portrait[data-state='working'] .scan, html[data-mot
 .speak-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--blue); flex: none; }
 @keyframes rec-pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 79, 122, 0.6); } 100% { box-shadow: 0 0 0 8px rgba(255, 79, 122, 0); } }
 .companion-mic { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 4px 9px; background: var(--ink); color: var(--text); border: 1.5px solid var(--magenta); font: 700 11px/1 ui-monospace, 'SF Mono', monospace; letter-spacing: 0.05em; text-transform: uppercase; pointer-events: none; }
+/* "Hey Somi" (D-068): always shown while the wake-word microphone is open; quieter than the recording badge. */
+.companion-mic.wake { border-color: var(--blue); padding: 3px 7px; font-size: 10px; opacity: 0.9; text-transform: none; letter-spacing: 0.02em; }
+.wake-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--blue); flex: none; }
 .sb-mic { background: none; border: 0; color: var(--ink); padding: 2px 4px; cursor: pointer; }
 .sb-mic.recording { color: var(--magenta); }
 .sb-mic:disabled { opacity: 0.4; cursor: default; }

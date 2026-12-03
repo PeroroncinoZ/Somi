@@ -142,6 +142,24 @@ export class VoiceController {
     this.deps.publish();
   }
 
+  /**
+   * "Hey Somi" was heard (D-068): the same capture session as push-to-talk,
+   * recorded by the window that holds the wake-word stream (the companion).
+   * There is no key to release: end of speech, Esc, Send or the cap end it.
+   */
+  async onWake(webContentsId: number): Promise<boolean> {
+    const { voice } = this.deps;
+    voice.dropStaleSession();
+    if (voice.currentSession) return false;
+    const res = await voice.beginCapture('wake', { webContentsId, senderVisible: true, senderFocused: true });
+    this.deps.publish();
+    if (!res.ok) return false;
+    const sessionId = res.value.sessionId;
+    this.setWatch({ sessionId, win: null, listener: null, timer: this.timer(() => this.release(sessionId), res.value.maxMs) });
+    this.send(webContentsId, { action: 'start', sessionId, maxMs: MAX_RECORDING_MS, fixture: res.value.fixture, source: 'wake' });
+    return true;
+  }
+
   /** The mic button started a session in a window: the cap applies there too. */
   buttonSessionStarted(sessionId: string, maxMs: number): void {
     this.setWatch({ sessionId, win: null, listener: null, timer: this.timer(() => this.release(sessionId), maxMs) });

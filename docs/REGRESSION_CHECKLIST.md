@@ -28,6 +28,19 @@ Run this on the installed `/Applications/Somi.app` after a rebuild, before relyi
 - [ ] Speak replies on: the reply is spoken in the chosen voice, and Esc stops it.
 - [ ] With the ElevenLabs key removed, typing still works and Voice says "unconfigured".
 
+## 2b. "Hey Somi" (D-068)
+- [ ] Settings → Voice: "Listen for 'Hey Somi'" is off on a fresh install. Turning it on shows the explanation first. "Not now" leaves it off.
+- [ ] On: macOS asks for the microphone if it never has. The blue "Hey Somi" badge shows on Somi, ● shows in the menu bar, and Settings says "Listening…".
+- [ ] Say "Hey Somi, what's due this week?" from your normal seat. A chime plays, Somi shows "Mic on", it stops about 1.5 s after you finish, and the request appears in chat.
+- [ ] Say "Hey Somi" and then nothing: about 8 s later nothing is sent.
+- [ ] Normal conversation, a video and music for 10 minutes: no false starts at Medium. Note any, and try Low.
+- [ ] Speak replies on: Somi's own spoken reply (even one containing "Somi") never starts a recording.
+- [ ] Character → Hidden: the badge and the ● go away and Settings says paused. The orange macOS mic dot goes off.
+- [ ] Lock the screen, then unlock: it pauses, then resumes. Same for sleep and wake.
+- [ ] Hold ⌥Space while it's on: push-to-talk works and the wake word doesn't interrupt.
+- [ ] Menu bar → "Turn off 'Hey Somi'": the mic closes (the orange dot goes off).
+- [ ] Settings shows the CPU while listening: detector plus companion window under 5% of one core.
+
 ## 3. Muse (Seori)
 - [ ] "Test Muse connection" adds a row to the task sheet and sends one email. Seori answers, and Somi shows the verified result.
 - [ ] Cancel a running Muse task: the report lists what already went out.

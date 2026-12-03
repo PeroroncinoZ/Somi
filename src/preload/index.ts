@@ -9,11 +9,31 @@ import type { SomiApi } from './api';
 
 const invoke = (channel: IpcChannel, payload: unknown = {}) => ipcRenderer.invoke(channel, payload) as Promise<IpcResult>;
 
-const subscribe = (channel: 'state:changed' | 'ui:open-tab' | 'ui:focus-task' | 'companion:pointer' | 'voice:ptt' | 'voice:play' | 'voice:stop-playback', cb: (value: unknown) => void) => {
+const subscribe = (
+  channel: 'state:changed' | 'ui:open-tab' | 'ui:focus-task' | 'companion:pointer' | 'voice:ptt' | 'voice:play' | 'voice:stop-playback' | 'wake:control',
+  cb: (value: unknown) => void,
+) => {
   const listener = (_e: IpcRendererEvent, value: unknown) => cb(value);
   ipcRenderer.on(channel, listener);
   return () => void ipcRenderer.removeListener(channel, listener);
 };
+
+/**
+ * "Hey Somi" (D-068): main hands this window one end of a MessageChannel whose
+ * other end is the local wake-word detector. Frames go straight there (main
+ * never sees them). Only the companion window ever receives a port.
+ */
+let wakePort: MessagePort | null = null;
+ipcRenderer.on('wake:port', (e: IpcRendererEvent) => {
+  wakePort?.close();
+  wakePort = e.ports[0] ?? null;
+});
+const MAX_WAKE_FRAME = 4800;
+/** The latest microphone instruction, replayed to a late subscriber (the page may mount after main sent it). */
+let lastWakeMic: unknown = null;
+ipcRenderer.on('wake:control', (_e: IpcRendererEvent, v: unknown) => {
+  if (typeof v === 'object' && v !== null && (v as { action?: unknown }).action === 'mic') lastWakeMic = v;
+});
 
 /** Runtime character art the packaged app found (main passes the file stems at launch; D-034, M7). */
 const artArg = process.argv.find((a) => a.startsWith('--somi-art='));
@@ -73,6 +93,17 @@ const api: SomiApi = {
   setLaunchAtLogin: (open) => invoke('app:set-login-item', { open }),
   exportDiagnostics: () => invoke('app:export-diagnostics'),
   deleteAllData: () => invoke('app:delete-all-data'),
+  setWakeWord: (settings) => invoke('wake:set', settings),
+  onWakeControl: (cb) => {
+    const off = subscribe('wake:control', cb);
+    if (lastWakeMic) cb(lastWakeMic);
+    return off;
+  },
+  wakeFeed: (samples) => {
+    if (!wakePort || !(samples instanceof Float32Array) || samples.length === 0 || samples.length > MAX_WAKE_FRAME) return false;
+    wakePort.postMessage(samples); // copied: a port to a utility process can't take transferred ArrayBuffers
+    return true;
+  },
   onVoicePtt: (cb) => subscribe('voice:ptt', cb),
   onVoicePlay: (cb) => subscribe('voice:play', cb),
   onVoiceStop: (cb) => subscribe('voice:stop-playback', () => cb()),

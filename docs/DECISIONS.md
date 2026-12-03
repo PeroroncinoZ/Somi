@@ -537,3 +537,40 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
 - **Silence detection:** `src/shared/vad.ts`, pure and tested with fake levels. The renderer samples an `AnalyserNode` every 50 ms. The threshold is `max(3 × floor, floor + 0.01, 0.012)`, with the floor taken from the first 300 ms. Speech means 150 ms above the threshold. Only levels are read; audio stays in the window as before.
 - **Applies to** hotkey and mic-button sessions alike, so a pause of 1.5 s or more ends a recording.
 
+
+## D-068 — "Hey Somi" wake word, detected on this Mac (M8 Part 2)
+**Date:** 2026-12-03 · **Status:** accepted (user request, M8). Supersedes D-056's "no wake word and no always-on listening" for this opt-in setting only. Push-to-talk is unchanged.
+
+- **Setting:** Settings → Voice → "Listen for 'Hey Somi'". Off by default.
+  - The first time it's turned on, Somi explains what that means before enabling it: the microphone stays open; detection is local; nothing is sent until the wake word; it pauses in certain states; the indicators.
+  - Sensitivity: low, medium or high. A tray item turns it off.
+  - Stored as `preferences.wakeWord`, a top-level key, so older saved `voice` rows parse unchanged.
+- **Detector:** sherpa-onnx keyword spotting (`sherpa-onnx-node` 2.0.3, exact pin) with the English model `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`, int8, 5 MB in `resources/wake/`. Evidence is in docs/INTEGRATIONS.md → Wake word.
+  - The code is Apache-2.0, and so is the model (stated in its README).
+  - It ships a darwin-arm64 prebuilt N-API addon whose dylibs sit beside it (`@loader_path`), so no DYLD_LIBRARY_PATH is needed and it loads in Electron and in the signed, hardened-runtime app (checked by `npm run package`).
+  - Open vocabulary without training: the phrase is given as BPE tokens. The spotter accepts pre-tokenized keywords only, so "HEY SOMI" was tokenized once with the model's `bpe.model` (`▁HE Y ▁SO M I`) and stored as a constant. There is no Python at runtime.
+- **Rejected:**
+  - **openWakeWord.** The pretrained models are CC BY-NC-SA 4.0, a new phrase needs training, and it has no Node binding (Python).
+  - **Picovoice Porcupine.** Free AccessKeys reportedly stop after 2026-06-30, with no non-commercial tier confirmed, so it isn't verified free for personal use.
+- **Pipeline and privacy:**
+  - **Where the audio goes:** the companion window opens the microphone (16 kHz AudioContext, AudioWorklet, 100 ms frames) only while main says so. It sends the frames over a MessagePort straight to a dedicated utility process ("Somi Wake Word", `src/wake/worker.ts`), which feeds the spotter and tells main only "detected".
+  - **What's kept:** main never sees a frame, and frames are dropped once decoded. Nothing is written or logged, and the detector imports no network module (a test checks this). The companion keeps only the last 3 s of frame levels (numbers), as the noise floor for the recording that follows.
+  - **Wording:** "never leaves the process" is implemented as "never leaves Somi's own processes on this Mac": renderer → detector via MessagePort, which needs one hop. Running the detector inside the sandboxed renderer would mean WASM plus a CSP change, so it was rejected.
+- **On detection:** after a 3 s debounce, a chime of under 150 ms (so the speech detector ignores it), then `VoiceController.onWake`. That is the same `beginCapture` session as push-to-talk (source `wake`), recorded by the companion.
+  - The recording uses a clone of the already-open stream, so no words are lost to a mic start.
+  - It ends by the D-067 rules (silence after speech, Esc, Send, the cap). Its VAD takes the floor measured before the wake word, because the user may already be talking.
+  - Only that recording goes to ElevenLabs STT, and the transcript goes through `chat:send` like typing. Somi doesn't take focus.
+- **Pauses** (`decideWake`, pure and tested):
+  - **Microphone closed:** while Hidden, while the screen is locked, while the Mac sleeps (powerMonitor), when it's off, in demo mode, with no ElevenLabs key, without microphone permission, or when the detector failed.
+  - **Microphone kept, detector not fed:** during any capture (push-to-talk, the mic button, a wake recording, transcribing) and while Somi speaks, plus 1 s after.
+  - **Not waking itself:** detections while paused are ignored, and the detector's state is reset whenever feeding resumes, so Somi's own voice can't wake it.
+- **Indicators:**
+  - a blue "Hey Somi" badge on the companion whenever the wake-word mic is open (the red "Mic on" replaces it while recording);
+  - a ● title beside the menu-bar icon, plus a "Microphone open…" menu line with "Turn off".
+  - The Peek view (Compact/tucked) shows no badge; the menu bar always does.
+- **Permission:** Electron's handler allows audio-only media for the window the wake controller names, and only while it's listening or paused-with-mic-open. macOS is asked when the user turns the setting on (`wake:set`), not before.
+- **CPU (target under 5% of one core):**
+  - in the app (Electron app metrics over 30 s, fake microphone): the detector is 0.3%; the companion window is 1.6% with listening on and 1.9% with it off, so there's no measurable difference;
+  - standalone real-time harness: the detector is 3.6%.
+  - Settings shows live numbers while listening. A measurement with the real microphone is the user's check.
+- **Test hook (unpackaged only):** `SOMI_E2E_FAKE_MIC=1`, with an optional `SOMI_E2E_FAKE_MIC_FILE`, swaps in Chromium's fake microphone and allows listening in demo mode. The e2e test plays a `say` clip through the real worklet → port → detector → capture chain.

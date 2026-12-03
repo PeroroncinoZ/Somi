@@ -11,6 +11,7 @@ import { DEFAULT_MUSE_SETTINGS, GoogleShellStatus, MuseSettings } from './muse';
 import { DEFAULT_INSTINCT_SETTINGS, InstinctSettings } from './messages';
 import { Accelerator } from './accelerator';
 import { DEFAULT_VOICE_SETTINGS, VoiceSettings, VoiceShellStatus } from './voice';
+import { DEFAULT_WAKE_SETTINGS, WakeShellStatus, WakeWordSettings } from './wake';
 import { SpotifyShellStatus } from './spotify';
 
 // ---------------------------------------------------------------------------
@@ -185,6 +186,8 @@ export const Preferences = z.object({
   chatStyle: z.enum(['window', 'bubbles']),
   /** Voice (M6): push-to-talk and spoken replies through ElevenLabs. */
   voice: VoiceSettings,
+  /** "Hey Somi" wake word (M8, D-068). Off by default. */
+  wakeWord: WakeWordSettings,
   /** Browser for private windows and "open … in a browser" when none is named (D-060); null → the system default. */
   preferredBrowser: z.string().trim().min(1).max(200).nullable(),
   /** First-run setup checklist (M7). */
@@ -209,6 +212,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   headsUps: DEFAULT_HEADS_UP_SETTINGS,
   chatStyle: 'window',
   voice: DEFAULT_VOICE_SETTINGS,
+  wakeWord: DEFAULT_WAKE_SETTINGS,
   preferredBrowser: null,
   setup: DEFAULT_SETUP,
 };
@@ -356,6 +360,8 @@ export const ShellState = z.object({
   bubble: z.object({ side: z.enum(['left', 'right']), composing: z.boolean() }),
   /** Voice (M6): status only; the ElevenLabs key never leaves main. */
   voice: VoiceShellStatus,
+  /** "Hey Somi" (D-068): whether the wake-word microphone is open, and why not. */
+  wake: WakeShellStatus,
   /** The installed app (M7): packaging and login-item status. */
   app: z.object({
     packaged: z.boolean(),

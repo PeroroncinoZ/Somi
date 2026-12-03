@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
 import { activeConstructs, deriveExpression } from '../../shared/expression';
 import { voiceCharacterState } from '../../shared/voice';
@@ -12,6 +12,8 @@ import { Peek } from './character/Peek';
 import { useDragMove } from './character/useDragMove';
 import { useReducedMotion } from './character/useReducedMotion';
 import { useAppState } from './useAppState';
+import { useVoiceInput } from './voice';
+import { useWakeListener } from './wake';
 
 const LABEL: Record<string, string> = {
   idle: 'Idle',
@@ -33,6 +35,12 @@ export function CompanionApp() {
   const reduced = useReducedMotion(prefs?.reduceMotion);
   // Voice (M6): listening/speaking come from main's real voice phase, never a decorative loop.
   const voicePhase = state?.shell.voice.phase;
+  // "Hey Somi" (D-068): this window holds the wake-word microphone while main says so, and records
+  // the utterance after the wake word; the transcript goes through the same chat:send as typing.
+  useWakeListener();
+  const sendSpoken = useCallback((text: string) => void window.somi.sendChat(text), []);
+  useVoiceInput(sendSpoken);
+  const wakeOpen = state?.shell.wake?.micOpen ?? false;
   const character = voiceCharacterState(snap?.characterState ?? 'idle', voicePhase);
   const style = prefs?.companionStyle ?? 'character';
   const tasks = useMemo(() => snap?.tasks ?? [], [snap]);
@@ -90,10 +98,16 @@ export function CompanionApp() {
         {label}
         {snap?.mode === 'demo' && <span className="demo-chip">DEMO</span>}
       </div>
-      {(voicePhase === 'listening' || voicePhase === 'arming') && (
+      {voicePhase === 'listening' || voicePhase === 'arming' ? (
         <div className="companion-mic" role="status" aria-label="Somi is listening" data-testid="companion-mic">
           <span className="rec-dot" aria-hidden="true" /> Mic on
         </div>
+      ) : (
+        wakeOpen && (
+          <div className="companion-mic wake" role="status" aria-label="Microphone open for Hey Somi" title="The microphone is open for “Hey Somi” (heard on this Mac only)" data-testid="companion-wake">
+            <span className="wake-dot" aria-hidden="true" /> Hey Somi
+          </div>
+        )
       )}
     </div>
   );

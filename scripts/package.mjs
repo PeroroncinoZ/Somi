@@ -83,6 +83,10 @@ await build({
     electronVersion,
     electronDist: join(root, 'node_modules/electron/dist'),
     asar: true,
+    // "Hey Somi" (D-068): the native detector addon and its dylibs load from disk, not from inside app.asar,
+    // and the wake-word model ships as plain files in Resources/wake.
+    asarUnpack: ['node_modules/sherpa-onnx-node/**', 'node_modules/sherpa-onnx-darwin-arm64/**'],
+    extraResources: [{ from: 'resources/wake', to: 'wake', filter: ['*.onnx', 'tokens.txt', 'README.md'] }],
     mac: {
       category: 'public.app-category.productivity',
       identity: identity.hash,
@@ -133,6 +137,19 @@ if (asarImages.length > 0 || leaks.length > 0) {
   console.error(`Character art found in the app: ${[...asarImages, ...leaks].join(', ')}`);
   process.exit(1);
 }
+// The wake-word detector (D-068): model files present, addon unpacked and loadable by the signed app binary.
+for (const f of ['encoder.int8.onnx', 'decoder.int8.onnx', 'joiner.int8.onnx', 'tokens.txt']) {
+  if (!existsSync(join(app, 'Contents/Resources/wake', f))) throw new Error(`The wake-word model file ${f} is missing from the app.`);
+}
+const unpacked = join(app, 'Contents/Resources/app.asar.unpacked/node_modules/sherpa-onnx-darwin-arm64/sherpa-onnx.node');
+if (!existsSync(unpacked)) throw new Error('The wake-word detector addon was not unpacked from app.asar.');
+const probe = spawnSync(join(app, 'Contents/MacOS/Somi'), ['-e', `require(${JSON.stringify(join(app, 'Contents/Resources/app.asar/node_modules/sherpa-onnx-node'))}).KeywordSpotter ? process.exit(0) : process.exit(3)`], {
+  env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+  encoding: 'utf8',
+  timeout: 30_000,
+});
+if (probe.status !== 0) throw new Error(`The packaged app could not load the wake-word detector: ${(probe.stderr || probe.stdout || '').slice(0, 400)}`);
+console.log('Wake word: model in Resources/wake; the detector addon loads in the signed app.');
 run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app]);
 // codesign -dv reports on stderr. The authority line holds the certificate's name (an email for Apple Development), so it isn't printed.
 const dv = spawnSync('/usr/bin/codesign', ['-dv', '--verbose=2', app], { encoding: 'utf8' }).stderr;

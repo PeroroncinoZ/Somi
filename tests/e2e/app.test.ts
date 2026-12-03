@@ -5,6 +5,7 @@
  * tools. These exercise real windows on the host; they need a desktop session.
  */
 import { DatabaseSync } from 'node:sqlite';
+import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -474,6 +475,56 @@ describe('Somi desktop shell (built app)', () => {
     await chat.evaluate(() => window.somi.openChat());
     await chat.getByTestId('tab-settings').click();
     await expect.poll(() => chat.getByTestId('voice-status').textContent()).toMatch(/demo/);
+    await quit(app);
+  });
+
+  it('"Hey Somi" (fake microphone): the explanation, then a real local detection starts the same voice pipeline; Hidden and off close the mic', async () => {
+    // Chromium's fake microphone plays a macOS `say` clip on a loop: silence, "Hey Somi", silence.
+    // Everything after the microphone is the real pipeline: worklet → MessagePort → detector process → capture.
+    const dataDir = newDataDir();
+    const aiff = join(dataDir, 'hey.aiff');
+    const wav = join(dataDir, 'hey.wav');
+    execFileSync('/usr/bin/say', ['-o', aiff, '[[slnc 1500]] Hey Somi. [[slnc 5000]]']);
+    execFileSync('/usr/bin/afconvert', ['-f', 'WAVE', '-d', 'LEI16@16000', '-c', '1', aiff, wav]);
+    const { app, chat, companion, logs } = await launch(dataDir, { SOMI_E2E_FAKE_MIC: '1', SOMI_E2E_FAKE_MIC_FILE: wav });
+    type Wake = { state: string; reason: string | null; micOpen: boolean };
+    const wake = async () => ((await state(chat)).shell as unknown as { wake: Wake }).wake;
+    const detector = () => app.evaluate(({ app: a }) => a.getAppMetrics().some((m) => m.serviceName === 'Somi Wake Word' || m.name === 'Somi Wake Word'));
+    await waitFor(() => state(chat), (s) => s.snapshot !== null);
+    // Off by default: no stream, no detector, no badge.
+    expect(await wake()).toMatchObject({ state: 'off', micOpen: false });
+    expect(await detector()).toBe(false);
+    expect(await companion!.getByTestId('companion-wake').count()).toBe(0);
+
+    // Turning it on explains first; "Not now" leaves it off.
+    await chat.getByTestId('tab-settings').click();
+    await chat.getByTestId('wake-toggle').click();
+    await chat.getByTestId('wake-explain').waitFor();
+    expect(await chat.getByTestId('wake-explain').textContent()).toMatch(/microphone stays open/);
+    await chat.getByTestId('wake-cancel').click();
+    expect((await wake()).state).toBe('off');
+    await chat.getByTestId('wake-toggle').click();
+    await chat.getByTestId('wake-accept').click();
+    await expect.poll(async () => (await wake()).micOpen, { timeout: 15_000 }).toBe(true);
+    await companion!.getByTestId('companion-wake').waitFor({ timeout: 10_000 });
+    await expect.poll(detector, { timeout: 10_000 }).toBe(true);
+
+    // The clip says "Hey Somi": the local detector hears it, Somi records (demo: fixture transcript) and sends it like typing.
+    const user = await waitFor(() => state(chat), (s) => s.snapshot!.messages.some((m) => m.role === 'user'), 45_000);
+    expect(user.snapshot!.messages.find((m) => m.role === 'user')!.content).toBe('When is my DEMO 101 midterm? Put it on my calendar');
+
+    // Hidden closes the microphone; back on screen opens it again.
+    await chat.evaluate(() => window.somi.setDisplayMode('hidden'));
+    await expect.poll(wake, { timeout: 10_000 }).toMatchObject({ state: 'paused', micOpen: false });
+    await chat.evaluate(() => window.somi.setDisplayMode('companion'));
+    await expect.poll(async () => (await wake()).micOpen, { timeout: 10_000 }).toBe(true);
+
+    // Off: the mic closes, the badge goes, the detector process exits.
+    await chat.getByTestId('wake-toggle').click();
+    await expect.poll(wake, { timeout: 10_000 }).toMatchObject({ state: 'off', micOpen: false });
+    await expect.poll(() => companion!.getByTestId('companion-wake').count()).toBe(0);
+    await expect.poll(detector, { timeout: 10_000 }).toBe(false);
+    expect(logs.join('')).not.toMatch(/blocked renderer network request/);
     await quit(app);
   });
 

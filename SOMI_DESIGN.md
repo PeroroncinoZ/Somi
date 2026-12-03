@@ -15,7 +15,7 @@ This document is intended for Codex, Claude Code, and a human developer. Impleme
 | Topic | User requirement | Proposed implementation default |
 | --- | --- | --- |
 | Platform | macOS first | Apple silicon development target; verify Intel separately if added |
-| Interaction | Voice and chat | Chat first; push-to-talk voice through ElevenLabs (M6); no wake word |
+| Interaction | Voice and chat | Chat first; push-to-talk voice through ElevenLabs (M6); optional "Hey Somi" wake word detected on this Mac (M8, D-068) |
 | Appearance | Character can remain visible or be hidden | Draggable 2D holographic portrait, compact mode, menu bar fallback |
 | Orchestration | Delegate to multiple agents, including Instinct and Muse | Capability-based adapter registry; built-in workers available independently |
 | Computer access | Open browsers, apps, websites | Explicit URL and app-launch tools first; deeper UI control later |
@@ -43,13 +43,13 @@ User-supplied products: https://app.instinct.com/workspace and https://muse.ai/.
 
 - Supported external-agent delegation to Instinct or Muse.
 - Broader Canvas and Gradescope integrations.
-- Native UI automation, screen context shared on request, wake word, richer animation.
+- Native UI automation, screen context shared on request, richer animation.
 - Always-on remote watchers, cross-device operation, additional operating systems.
 - MCP or A2A compatibility when an actual integration needs it.
 
 ### Out of scope initially
 
-Training a model; universal autonomous computer control; always-on microphone or screen recording; multi-user accounts; payments; automatic assignment submission; a plugin marketplace; a cloud deployment; a 3D character pipeline.
+Training a model; universal autonomous computer control; screen recording; an always-on microphone except the opt-in, locally detected wake word (D-068); multi-user accounts; payments; automatic assignment submission; a plugin marketplace; a cloud deployment; a 3D character pipeline.
 
 ## 4. Integration reality and release gates
 
@@ -375,7 +375,7 @@ Local monitoring pauses when the Mac sleeps or Somi quits. On wake/restart, proc
 
 Implemented in M6 (D-055, D-056, D-057). Speech goes through a `SpeechProvider` interface: ElevenLabs in live mode, chosen by the user, and a labeled fixture provider in demo mode and tests. Main brokers every call; the runtime never sees audio or the key.
 
-- **Push-to-talk only.** Hold the global shortcut (default ⌥Space, configurable), or hold the mic button in chat or the type-here bubble. There's no wake word and no always-on listening.
+- **Push-to-talk.** Hold the global shortcut (default ⌥Space, configurable), or hold the mic button in chat or the type-here bubble.
   - Main arms a short capture session, and Electron's permission handler allows audio only for that window. The shortcut may start while Somi is hidden, because the user pressed it. The mic button needs a visible, focused window.
   - Recording stops on the first of (D-067):
     - the key release, when Somi's window sees it;
@@ -384,6 +384,12 @@ Implemented in M6 (D-055, D-056, D-057). Speech goes through a `SpeechProvider` 
     - Esc, which cancels;
     - 60 s.
   - 8 s with no speech at all cancels, and nothing is sent. Esc is a global shortcut only while Somi is listening or speaking.
+- **"Hey Somi" (optional, off by default; M8, D-068).**
+  - **Detection:** Settings → Voice → "Listen for 'Hey Somi'", explained once before it turns on. A local detector hears the phrase: sherpa-onnx keyword spotting with an Apache-2.0 model, in its own utility process.
+  - **Audio path:** the companion window holds the microphone and streams 16 kHz frames to the detector over a MessagePort. Main never sees them, nothing is stored or sent, and the detector process has no network code.
+  - **After a detection:** a chime, then the same capture session as push-to-talk, recorded by the companion until the user pauses. Only that utterance goes to ElevenLabs and then `chat:send`. Detections are debounced by 3 s, with low/medium/high sensitivity.
+  - **Pauses:** the microphone closes while Hidden, while the screen is locked, during sleep, and when the setting is off or unavailable. The detector stops being fed during any recording and while Somi speaks (plus 1 s), so Somi can't wake itself.
+  - **Indicators:** a "Hey Somi" badge on the companion and a ● in the menu bar whenever that microphone is open. Settings shows the state, the reason and live CPU.
 - **A visible listening state:** the character's listening pose, a "Mic on" badge on the companion, and a listening line beside the input with Send and Cancel. Reduce Motion stops the pulse, not the indicator.
 - **Same pipeline as typing.** Audio is transcribed (ElevenLabs Scribe v3) and dropped. The transcript appears in the input and goes through `chat:send` like typed text, so voice creates the same messages, tasks and history. "Cancel that task" cancels the newest unfinished task through the same code as the Cancel button, and reports what had already gone out.
 - **Spoken replies** ("Speak replies", off by default): Somi speaks only a message's `speech` text, which the runtime fills with Somi's own words. That means the planner's reply, the model-phrased result, or a code-written line.
@@ -392,7 +398,7 @@ Implemented in M6 (D-055, D-056, D-057). Speech goes through a `SpeechProvider` 
   - Stop or Esc aborts the request and stops playback at once. Listening also cuts speech off.
 - **Privacy:** Somi writes no audio to disk and puts none in logs. ElevenLabs may keep request audio and transcripts in the account's history, because zero retention is enterprise-only (D-058). Transcripts are kept exactly like typed chat. Settings shows an estimate of this month's usage (characters spoken, seconds transcribed), counted on this Mac.
 - **Unavailable voice never blocks chat.** Missing permission, key, credits or network each show a plain reason near the mic, and typing keeps working. Microphone permission is requested on first use only. If it's denied, Somi explains how to re-enable it in System Settings.
-- **Later features:** wake-word listening and full-duplex conversation.
+- **Later features:** full-duplex conversation.
 
 ## 13. Memory
 

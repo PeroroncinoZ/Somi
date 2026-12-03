@@ -223,3 +223,52 @@ Tests performed: automated only, with fakes:
 - No live Spotify request or playback was run (no developer app or Client ID exists yet).
 Status: **implemented, not verified live.** Connection state: unconfigured (no Client ID or not signed in), live (signed in, live mode). Demo mode makes no Spotify request; pasted links still play.
 
+
+## Wake word (D-068)
+Product: local software only. No account, key or network service is involved.
+Required capability: hear "Hey Somi" on this Mac (macOS arm64), from Electron, with no training, under a license that allows personal use and bundling.
+
+**Chosen: sherpa-onnx keyword spotting (k2-fsa / Next-gen Kaldi).** Verified 2026-12-03:
+- License: Apache-2.0 (https://github.com/k2-fsa/sherpa-onnx/blob/master/LICENSE). The npm registry also lists `license = 'Apache-2.0'` for `sherpa-onnx-node` and `sherpa-onnx-darwin-arm64` 2.0.3 (`npm view`).
+- Node binding: `sherpa-onnx-node` 2.0.3 has an optional dependency per platform. `sherpa-onnx-darwin-arm64` ships `sherpa-onnx.node` (arm64 Mach-O, built on node-addon-api/N-API, so ABI-stable across Node and Electron) plus `libsherpa-onnx-c-api.dylib` and `libonnxruntime.dylib`.
+  - Checked on this Mac with `otool`: the addon links them via `@rpath` with `LC_RPATH @loader_path`, so the docs' DYLD_LIBRARY_PATH advice isn't needed when the dylibs sit beside it.
+  - The npm packages have no install scripts.
+  - Loaded in Node 26, in Electron 45's utility process (e2e), and in the signed hardened-runtime Somi.app (`npm run package` probe).
+- The JS API (read in the package source): `new KeywordSpotter(config)`, `createStream()`, `stream.acceptWaveform({sampleRate, samples})`, `isReady`, `decode`, `getResult(stream).keyword` and `reset`. The addon binary contains the `keywordsBuf`/`keywordsBufSize` config keys; Somi passes the keyword that way, with no keywords file.
+- Keywords must be pre-tokenized. keyword-spotter.cc says the spotter "reads keywords that are already split into tokens and never builds a BPE encoder". The keyword line format, from https://k2-fsa.github.io/sherpa/onnx/kws/index.html, is `tokens :boost #threshold @name`.
+  - "HEY SOMI" was tokenized once with the model's `bpe.model` (sentencepiece in a scratch venv): `▁HE Y ▁SO M I`.
+- Model: `sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01`, from https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/index.html.
+  - Download: https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models/sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2 (sha256 `f170013b…6561a`).
+  - Its README declares `license: Apache License 2.0`. The docs page itself states no license.
+  - Only the int8 encoder, decoder, joiner and tokens.txt are bundled (5 MB). Hashes are in `resources/wake/README.md`.
+
+**Measured on this Mac (M-series, macOS 26):**
+- **Detection, macOS `say` voices, medium sensitivity:**
+  - "Hey Somi, what is on my calendar today?" → 1 hit;
+  - "… Hey Somi." (Samantha) → 1 hit;
+  - "Hey Siri … Somebody … Hey sunny morning, so many things" → 0 hits;
+  - two LibriSpeech test clips (23 s) → 0 hits, at low, medium and high.
+- **CPU:**
+  - real-time harness: 3.6% of one core;
+  - in the app (Electron app metrics, 30 s): the detector is 0.3%; the companion window is 1.6% with listening and 1.9% without.
+- **Not measured:** real voices, accents, a noisy room and the false-trigger rate over hours. These are on the user's checklist.
+
+**Rejected:**
+- **openWakeWord** (https://github.com/dscripka/openWakeWord):
+  - the code is Apache-2.0, but the pretrained models are CC BY-NC-SA 4.0 (model card: https://huggingface.co/davidscripka/openwakeword);
+  - a custom phrase like "Hey Somi" needs training a model;
+  - it is a Python library with no Node/Electron binding.
+- **Picovoice Porcupine:** Home Assistant forum reports (https://community.home-assistant.io/t/fyi-picovoice-confirmed-free-tier-accesskeys-will-stop-working-after-june-30-2026/1012744) say free-tier AccessKeys stop working after 2026-06-30 with no non-commercial tier. The pricing page (https://picovoice.ai/pricing) couldn't confirm a free personal tier. Not verified free for personal use, so not used.
+
+**Interface:**
+- `src/wake/worker.ts` is a utility process, fed over a MessagePort from the companion window. Its protocol (`src/wake/protocol.ts`) carries only start, port, reset, ready, detected and error.
+- `src/main/wake/` decides when it runs.
+
+**Data sent:** none. Audio before the wake word stays in Somi's processes on this Mac and is never stored. After the wake word, the following utterance goes to ElevenLabs exactly like push-to-talk (see Voice provider).
+
+**Tests performed:**
+- `tests/unit/wake.test.ts`: the fixture detector with the real controllers, plus the real model on `say` audio.
+- `tests/e2e/app.test.ts` "Hey Somi": Chromium's fake microphone through the full chain.
+- No real-microphone check was done (it needs the user).
+
+**Status:** implemented and verified locally with synthetic speech. Real-voice accuracy is not yet verified.

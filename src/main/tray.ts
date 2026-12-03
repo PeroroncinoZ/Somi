@@ -29,6 +29,8 @@ export interface TrayActions {
   openChat(tab?: string): void;
   setDisplayMode(mode: DisplayMode): void;
   setChatStyle(style: 'window' | 'bubbles'): void;
+  /** Turns "Hey Somi" off (D-068). */
+  stopWakeWord(): void;
   quit(): void;
 }
 
@@ -47,7 +49,17 @@ export class TrayController {
     const snap = state.snapshot;
     const active = snap?.tasks.filter((t) => !['succeeded', 'failed', 'cancelled'].includes(t.status)).length ?? 0;
     const shortcut = state.shell.shortcut;
+    // "Hey Somi" (D-068): whenever the wake-word microphone is open, the menu bar says so.
+    const wakeOpen = state.shell.wake.micOpen;
+    const wakeItems: Electron.MenuItemConstructorOptions[] = wakeOpen
+      ? [
+          { label: state.shell.wake.state === 'listening' ? '● Microphone open: listening for “Hey Somi”' : `● Microphone open (${state.shell.wake.reason ?? 'paused'})`, enabled: false },
+          { label: 'Turn off “Hey Somi”', click: () => this.actions.stopWakeWord() },
+          { type: 'separator' },
+        ]
+      : [];
     const menu = Menu.buildFromTemplate([
+      ...wakeItems,
       { label: snap?.mode === 'demo' ? 'Demo mode — no external actions' : 'Somi', enabled: false },
       {
         label: state.shell.runtimeAvailable
@@ -85,7 +97,8 @@ export class TrayController {
       { label: 'Quit Somi (stops local monitoring)', accelerator: 'CommandOrControl+Q', click: () => this.actions.quit() },
     ]);
     this.tray.setContextMenu(menu);
-    this.tray.setToolTip(`Somi — ${snap?.characterState ?? 'starting'}`);
+    this.tray.setToolTip(`Somi — ${snap?.characterState ?? 'starting'}${wakeOpen ? ' · microphone open for “Hey Somi”' : ''}`);
+    this.tray.setTitle(wakeOpen ? '●' : '');
   }
 
   destroy(): void {

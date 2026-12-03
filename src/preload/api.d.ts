@@ -76,6 +76,12 @@ export interface SomiApi {
   exportDiagnostics(): Promise<IpcResult>;
   /** Main confirms in a native dialog, wipes the data folder and restarts Somi. */
   deleteAllData(): Promise<IpcResult>;
+  /** "Hey Somi" (D-068): saves the setting; turning it on may show the macOS microphone prompt. */
+  setWakeWord(settings: { enabled: boolean; sensitivity: 'low' | 'medium' | 'high'; explained: boolean }): Promise<IpcResult>;
+  /** Companion window: main opens/closes the wake-word microphone, starts/stops feeding, plays the chime. */
+  onWakeControl(cb: (e: unknown) => void): () => void;
+  /** Companion window: one 16 kHz frame to the local detector (false when there's no detector channel). */
+  wakeFeed(samples: Float32Array): boolean;
   onVoicePtt(cb: (e: unknown) => void): () => void;
   onVoicePlay(cb: (e: unknown) => void): () => void;
   onVoiceStop(cb: () => void): () => void;

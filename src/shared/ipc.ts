@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { Accelerator, CalloutEvent, DisplayMode, PreferencesPatch, TaskId } from './schemas';
 import { AudioMime, MAX_AUDIO_BYTES, MAX_RECORDING_MS } from './voice';
 import { SpotifyClientId } from './spotify';
+import { WakeWordSettings } from './wake';
 
 export const ChatSendRequest = z.object({ text: z.string().trim().min(1).max(4000) }).strict();
 export const TaskControlRequest = z
@@ -87,6 +88,8 @@ export const ipcRequestSchemas = {
   'voice:set-ptt': SetShortcutRequest,
   /** Settings: speak a fixed sample sentence with the chosen voice and model. */
   'voice:preview': EmptyRequest,
+  /** "Hey Somi" (D-068): the wake-word setting. Main may ask macOS for the microphone when it's turned on. */
+  'wake:set': WakeWordSettings.strict(),
   /** Settings → Desktop (D-060): the installed browsers and app count; refresh rescans the app folders. */
   'desktop:apps': EmptyRequest,
   'desktop:refresh-apps': EmptyRequest,
@@ -119,7 +122,7 @@ export const IPC_EVENT_VOICE_PTT = 'voice:ptt';
 export const IPC_EVENT_VOICE_PLAY = 'voice:play';
 export const IPC_EVENT_VOICE_STOP = 'voice:stop-playback';
 export const VoicePttEvent = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('start'), sessionId: VoiceSessionId, maxMs: z.number().int(), fixture: z.boolean() }),
+  z.object({ action: z.literal('start'), sessionId: VoiceSessionId, maxMs: z.number().int(), fixture: z.boolean(), source: z.enum(['hotkey', 'wake']).optional() }),
   z.object({ action: z.enum(['stop', 'cancel']), sessionId: VoiceSessionId }),
 ]);
 export type VoicePttEvent = z.infer<typeof VoicePttEvent>;

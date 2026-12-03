@@ -721,3 +721,40 @@ M7 is the last milestone in IMPLEMENTATION_PLAN.md. What's left is the unverifie
   - The live check: hold ⌥Space while Safari or VS Code has focus, speak, release, and see recording end within 2 s. I can't press keys or speak, so it hasn't been run.
   - Whether the default silence threshold suits your microphone and room.
 
+### Part 2 — "Hey Somi" wake word (2026-12-03, D-068)
+- **What works:** Settings → Voice → "Listen for 'Hey Somi'", off by default.
+  - **Turning it on:** it explains once first, then asks for microphone permission when needed.
+  - **Detection:** a local detector (sherpa-onnx keyword spotting, Apache-2.0 code and model) runs in its own utility process. It is fed by the companion window over a MessagePort, and nothing is sent or stored before the wake word.
+  - **After a detection:** a chime, then the same capture as push-to-talk, recorded until you pause. The transcript goes through chat.
+  - **Pauses:** the mic closes when Hidden, locked, asleep or off. The detector stops being fed while recording and while Somi speaks, plus 1 s.
+  - **Settings and indicators:** debounce 3 s, low/medium/high sensitivity, a companion badge, a ● in the menu bar with "Turn off", and live CPU in Settings.
+- **How to try:** in live mode with an ElevenLabs key, turn it on in Settings → Voice and say "Hey Somi, …". A fresh build with Part 2 is in `release/` (built by `npm run package`). /Applications/Somi.app doesn't have it until you reinstall (docs/INSTALL.md).
+- **Checks:**
+  - `npm run typecheck`, `npm run lint`, `npm test` (wake tests included), `npm run build`, `npm run test:e2e`, and `npm run package`. The package probe confirmed the signed app binary loads the detector addon.
+  - `tests/unit/wake.test.ts` (13), with a fixture detector and the real controllers:
+    - a detection starts the capture;
+    - no ElevenLabs request before detection, then exactly one;
+    - Hidden, lock, sleep and push-to-talk don't listen;
+    - off releases the mic and stops the detector;
+    - Somi's speech and the 1 s tail can't trigger it;
+    - debounce;
+    - detector failure;
+    - a static no-network check of the detector;
+    - the real model on macOS `say` audio (hits "Hey Somi", ignores "Hey Siri" and look-alikes).
+  - Mutation check: removing the pause guard, the debounce, the speech tail, the companion-only permission or the reset-on-resume each failed tests.
+  - The e2e test "Hey Somi (fake microphone)" covers the explanation, the real detection through Chromium's fake mic → worklet → port → detector → capture → chat, Hidden closing the mic, and off ending the detector process.
+- **CPU (target < 5% of one core):**
+  - in the app, with a fake mic and 30 s of Electron app metrics: the detector is 0.3%; the companion window is 1.6% on and 1.9% off;
+  - standalone real-time harness: 3.6%.
+- **Not yet verified (needs you, on this Mac):**
+  - Real-voice detection from your normal seat, and false starts over normal use. Only synthetic `say` voices were tested.
+  - The CPU readout in Settings with the real microphone.
+  - The orange macOS mic dot going off when Hidden, when locked, and when turned off.
+  - Lock/unlock and sleep/wake resuming (powerMonitor events; unit-tested only).
+  - That a cloned-stream recording right after the chime keeps your first word. Words spoken before the chime aren't recorded.
+- **Limitations:**
+  - **English only**, with the phrase fixed to "Hey Somi". Changing it means re-tokenizing (resources/wake/README.md).
+  - **The Peek view** (Compact/tucked) shows no badge; the menu-bar ● does.
+  - **The mic closes while Hidden,** so "Hey Somi" doesn't work then. Push-to-talk does.
+  - **If the companion's microphone fails to open after permission was granted,** the indicator still shows open. That errs toward showing the mic as open.
+

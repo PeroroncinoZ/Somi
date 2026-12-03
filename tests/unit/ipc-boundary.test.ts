@@ -43,6 +43,7 @@ function setup() {
     'voice:import-key': vi.fn(() => null),
     'voice:clear-key': vi.fn(() => null),
     'voice:test-key': vi.fn(() => null),
+    'wake:set': vi.fn(() => null),
     'voice:list-voices': vi.fn(() => null),
     'voice:set-ptt': vi.fn(() => null),
     'voice:preview': vi.fn(() => null),

@@ -72,7 +72,7 @@ export interface VoiceDeps {
   setEscapeActive?(active: boolean): void;
 }
 
-export type CaptureSource = 'hotkey' | 'button';
+export type CaptureSource = 'hotkey' | 'button' | 'wake';
 export interface CaptureContext {
   /** The window that will record (webContents id). */
   webContentsId: number;
@@ -108,6 +108,8 @@ export class VoiceService {
   private readonly spoken = new Set<string>();
   private provider: { key: string; provider: SpeechProvider } | null = null;
   private pttStatus: VoiceShellStatus['ptt'] = { accelerator: '', registered: false, error: null };
+  /** The window allowed to hold the "Hey Somi" stream (D-068), or null. Set only by the wake controller. */
+  private wakeListener: number | null = null;
 
   constructor(private readonly deps: VoiceDeps) {}
 
@@ -141,6 +143,10 @@ export class VoiceService {
       ptt: this.pttStatus,
       usage: this.currentUsage(),
     };
+  }
+
+  get currentPhase(): VoicePhase {
+    return this.phase;
   }
 
   get listening(): boolean {
@@ -199,7 +205,9 @@ export class VoiceService {
   /**
    * Starts a capture session. The mic button needs a visible, focused window;
    * the hotkey always may (the user deliberately pressed it, even while Somi
-   * is hidden). Asks for microphone permission on first use only.
+   * is hidden), and so may the wake word (the wake controller only reports a
+   * detection while it's on and listening). Asks for microphone permission
+   * on first use only.
    */
   async beginCapture(source: CaptureSource, ctx: CaptureContext): Promise<VoiceResult<{ sessionId: string; maxMs: number; fixture: boolean }>> {
     if (source === 'button' && !(ctx.senderVisible && ctx.senderFocused)) {
@@ -237,12 +245,20 @@ export class VoiceService {
     return fail(code, message);
   }
 
+  /** The wake controller opens (window id) or closes (null) the wake-word microphone. */
+  setWakeListener(webContentsId: number | null): void {
+    this.wakeListener = webContentsId;
+  }
+
   /**
    * Electron's permission handler: audio-only media, only for the window
-   * holding a live (unexpired, not yet transcribing) session.
+   * holding a live (unexpired, not yet transcribing) session, or the window
+   * the wake controller is listening in while "Hey Somi" is on.
    */
   permitMedia(webContentsId: number, permission: string, mediaTypes: readonly string[] | undefined): boolean {
     if (permission !== 'media') return false;
+    const audioOnly = (mediaTypes ?? []).length > 0 && (mediaTypes ?? []).every((t) => t === 'audio');
+    if (this.wakeListener !== null && webContentsId === this.wakeListener && audioOnly) return true;
     const s = this.session;
     if (!s || s.transcribing || s.webContentsId !== webContentsId) return false;
     if (this.deps.now().getTime() > s.expiresAt) return false;

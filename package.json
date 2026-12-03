@@ -3,7 +3,7 @@
   "productName": "Somi",
   "version": "0.1.0",
   "private": true,
-  "description": "Somi \u2014 macOS-first desktop AI companion (prototype)",
+  "description": "Somi — macOS-first desktop AI companion (prototype)",
   "main": "out/main/index.js",
   "engines": {
     "node": ">=24.0.0"
@@ -45,6 +45,7 @@
     "@anthropic-ai/sdk": "1.16.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "sherpa-onnx-node": "2.0.3",
     "zod": "^4.6.7"
   }
 }

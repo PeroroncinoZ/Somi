@@ -50,6 +50,7 @@ function shell(over: Partial<ShellState> = {}): ShellState {
       mode: 'live', keyConfigured: true, secureStorageAvailable: true, phase: 'idle', message: `ElevenLabs rejected ${SECRETS.eleven}`, mic: 'granted',
       ptt: { accelerator: 'Alt+Space', registered: true, error: null }, usage: { month: '2026-12', ttsChars: 10, sttSeconds: 3 },
     },
+    wake: { state: 'listening', reason: null, micOpen: true, cpu: { detector: 1.2, window: 3.4 } },
     app: { packaged: true, version: '0.1.0', launchAtLogin: false, loginItemSupported: true, loginItemNote: null, artInstalled: false },
     ...over,
   };
