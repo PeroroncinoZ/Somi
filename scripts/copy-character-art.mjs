@@ -6,7 +6,7 @@
  * (it falls back to the vector portrait). See docs/DECISIONS.md D-034.
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -43,18 +43,24 @@ for (const [stem, size] of Object.entries(FILES)) {
   execFileSync('/usr/bin/sips', ['-Z', String(size), from, '--out', join(dest, `${stem}.png`)], { stdio: 'ignore' });
   copied++;
 }
-// Construct designs from images/ (also gitignored): Sera is already a cutout;
-// Seori sits on a flat dark background with a caption, so her copy is keyed
-// to transparency and cropped (the original is only read).
+// Construct designs from images/ (also gitignored). Both copies are redrawn in
+// Somi's flat cel style by scripts/cel-shade.swift (D-049): Seori's soft,
+// glowing art gets Somi's palette and thick outline (after her dark background
+// and caption are keyed off), and Sera gets lavender hair and faces the other
+// way so she doesn't read as Somi with a ponytail. The originals are only read.
 const constructs = join(root, 'images');
 const sera = join(constructs, 'Ice-blue ponytail geometric character.png');
 const seori = join(constructs, 'Seori’s Flowing Ice-Blue Melody.png');
+const swift = (script, ...rest) => execFileSync('/usr/bin/swift', [join(root, 'scripts', script), ...rest], { stdio: 'ignore' });
 if (existsSync(sera)) {
-  execFileSync('/usr/bin/sips', ['-Z', '900', sera, '--out', join(dest, 'sera-cutout.png')], { stdio: 'ignore' });
+  swift('cel-shade.swift', sera, join(dest, 'sera-cutout.png'), '900', '--hair', 'c9b4fa,a98cf0', '--mirror');
   copied++;
 } else console.warn('images/: Sera design not found — the board uses a recoloured face');
 if (existsSync(seori)) {
-  execFileSync('/usr/bin/swift', [join(root, 'scripts/key-background.swift'), seori, join(dest, 'seori-cutout.png'), '900', '0.86'], { stdio: 'ignore' });
+  const keyed = join(dest, 'seori-keyed.tmp.png');
+  swift('key-background.swift', seori, keyed, '900', '0.86');
+  swift('cel-shade.swift', keyed, join(dest, 'seori-cutout.png'), '900', '--outline', '3', '--thicken');
+  rmSync(keyed);
   copied++;
 } else console.warn('images/: Seori design not found — the board uses a recoloured face');
 console.log(`Copied ${copied} images to ${dest} (gitignored).`);

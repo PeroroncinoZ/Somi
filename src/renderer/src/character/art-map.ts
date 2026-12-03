@@ -40,8 +40,8 @@ export const FACE_ART: Record<Expression, string> = {
  */
 export const AGENT_ART = {
   core: { stem: 'capri-cutout', crop: { width: 200, left: -56, top: -34 }, fallback: { stem: 'capri-face', tint: null } },
-  seori: { stem: 'seori-cutout', crop: { width: 430, left: -160, top: -22 }, fallback: { stem: 'face-laugh', tint: '#ff5cb4' } },
-  sera: { stem: 'sera-cutout', crop: { width: 200, left: -54, top: -32 }, fallback: { stem: 'face-look', tint: '#9b6bff' } },
+  seori: { stem: 'seori-cutout', crop: { width: 370, left: -132, top: -6 }, fallback: { stem: 'face-laugh', tint: '#ff5cb4' } },
+  sera: { stem: 'sera-cutout', crop: { width: 200, left: -40, top: -30 }, fallback: { stem: 'face-look', tint: '#9b6bff' } },
 } as const;
 
 export type CutinKind = CalloutKind | 'many';

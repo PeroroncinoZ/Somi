@@ -250,3 +250,12 @@ The user asked for a switch so Somi never shows an approval card. Settings → M
   - Duo waits, and the manual doorbell (only the user can send that message)
 - **Unchanged:** unknown capabilities are still refused, and resource-scoped grants still apply.
 - **Residual risk (stated in the confirmation and in Settings):** posts, replies, submissions, messages, emails and calendar changes through Sera and Seori go out with no preview. Cancel stops a running task but can't undo what an agent already did. Agent results still can't create steps or grants (D-042).
+
+## D-049 — Construct heads redrawn in Somi's style; Sera made distinct
+**Date:** 2026-12-02 · **Status:** accepted (user request)
+
+Seori's design is painted differently from Somi and Sera: thin soft lines, glow and shaded hair. Sera's design is nearly Somi's own body and pose with a ponytail added. The user asked for Seori to match the others' style and for Sera to look less like Somi.
+- `scripts/cel-shade.swift` (run by `npm run art:copy`, on the copies only) redraws a cutout in Somi's flat cel style. It snaps every colour to Somi's palette (sampled from `capri-cutout`), flattens the speckles that leaves (a majority filter over fill colours), thickens dark line work by a pixel, and can add a solid dark-purple outline around the silhouette.
+- **Seori:** keyed, then cel-shaded with a 3 px outline and thickened lines. Her design stays the same (long hair, pink accents, cards); only the rendering changes.
+- **Sera:** her light-blue hair and panels become lavender (`#c9b4fa` / `#a98cf0`, matching her violet card accent), and she is mirrored so she faces the other way with her ponytail in frame. Somi keeps the ice-blue hair.
+- Head crops were re-tuned so all three faces sit at a similar scale. The originals in `images/` are only read.

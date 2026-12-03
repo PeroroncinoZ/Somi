@@ -293,6 +293,10 @@ Run the manual checks above. Next milestone per IMPLEMENTATION_PLAN.md: M2 (live
 - Checks: `npm run typecheck`, `npm run lint`, `npm test` (258, including 6 new `chat-timeline` tests), `npm run build`, and `npm run test:e2e` (5 pass). Screenshots of the demo task show the live line changing and then only the DEMO result.
 - Manual: in live mode, send a Muse request and confirm the chat shows only the live line and then "Done …".
 
+### Agents heads restyled (2026-12-02, D-049)
+- Seori's head is redrawn on copy in Somi's flat cel style (palette, thick outline). Sera has lavender hair and is mirrored so she reads as distinct from Somi. Run `npm run art:copy` to regenerate the copies.
+- Checks: `npm run typecheck`, `npm run lint`, `npm run build`, `npm test` (264 pass), `npm run test:e2e` (5 pass, with and without the art). A zoomed screenshot of the three heads was checked.
+
 ## M2 — Live model planner and approval policy — 2026-12-02
 
 Scope (user): Somi's own LLM, planning and routing to the existing Muse/Instinct bridges and desktop tools, and the approval policy. Out of scope: voice, the Ed-to-calendar workflow, new integrations, other agents.
