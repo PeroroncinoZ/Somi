@@ -307,6 +307,10 @@ Run the manual checks above. Next milestone per IMPLEMENTATION_PLAN.md: M2 (live
 - **Checks:** `npm run typecheck`, `npm run lint`, `npm run build`, `npm test` (289 pass, including the new `bubbles` tests for what shows and where the window goes, and IPC rejections for `bubble:layout` / `bubble:compose`), and `npm run test:e2e` (6 pass with and without the art). The new GUI test covers bubble chat: the chat window stays closed, the heads-up goes to the bubbles and not the callout, typing sends and clears, then the working line and the DEMO result, the window sits beside Somi, Hidden hides it, and switching back turns it off. Screenshots were checked for the heads-up, typing, working, the result, the window-mode callout and the chat list.
 - **Manual:** on your desktop, check where the bubbles sit next to Somi (left and right of the screen, and when peeking), and that the shortcut opens the type-here bubble and focuses it.
 
+### Seori's head from the long-haired design (2026-12-02, D-054)
+- The control board's Seori head now comes from `images/Long-haired angular pink-blue character.png`. Run `npm run art:copy` to regenerate it.
+- Checks: `npm run typecheck`, `npm run lint`, `npm test`, and a screenshot of the three board heads.
+
 ### Agent rows checked every 10 s at first (2026-12-02, D-050)
 - Muse and Instinct rows are checked 10 s after the wake, then every 10 s (±10% jitter) for 3 minutes, then at the configured interval (default 60 s). At most ~18 extra Sheets reads per task; no model calls.
 - Checks: `npm run typecheck`, `npm run lint`, `npm test` (including the new fast-window test in `tests/integration/muse-bridge.test.ts`), `npm run build` and `npm run test:e2e`, run on this change alone in a clean worktree.
@@ -675,7 +679,7 @@ Scope (user): a real Somi.app installed in /Applications on this Mac, for person
 M7 is the last milestone in IMPLEMENTATION_PLAN.md. What's left is the unverified items above, plus anything new you choose to scope. One example is posting a question on Ed and watching for a reply, which IMPLEMENTATION_PLAN.md (M5 note) records as not built. Another is Developer ID signing and notarization, if you ever distribute.
 
 ## Polish after M7 — 2026-12-03 (D-064)
-- **Seori's board head:** the installed build used the crop for her old art with the new long-haired cutout (D-054), which zoomed in on her torso. The installed build was made with D-054's crop, 200 / −50 / −30. D-054 (another session's change) isn't part of this commit.
+- **Seori's board head:** the installed build used the crop for her old art with the new long-haired cutout (D-054), which zoomed in on her torso. The installed build uses D-054's crop, 200 / −50 / −30.
 - **Done face:** Somi goes back to calm 10 s after a task finishes, even if you haven't opened it.
 - **Opening apps and pages:** said once ("Opening Notes."). There's no "running now" line, no completion message, and no "The details are in chat." Failures and dry runs are still reported.
 - **Checks:** `npm run typecheck`, `npm run lint`, `npm test` (439 pass; new tests in `callouts.test.ts` and `desktop-powers.test.ts`), `npm run build`, `npm run test:e2e` (8 pass), and `npm run package`. The rebuilt app is installed in /Applications.

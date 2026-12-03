@@ -301,6 +301,13 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
 - **Look:** a comic bubble in the art's style: pale fill, thick dark-purple outline (a four-way drop-shadow, so cut corners and tails are outlined), hard shadow, italic name tag (Somi blue, Sera violet), and a stepped pop-in that Reduce Motion turns off. `AgentHead` moved to `character/AgentHead.tsx` so the board and the bubbles share it.
 
 
+## D-054 — Seori's head uses the long-haired design
+**Date:** 2026-12-02 · **Status:** accepted (user request: "use the Long-haired image in the images folder to replace the look of seori in the control board")
+
+- `npm run art:copy` now takes Seori from `images/Long-haired angular pink-blue character.png`, which replaces "Seori's Flowing Ice-Blue Melody" (D-049). It is already a transparent cutout in Somi's style, so it only goes through `cel-shade.swift`'s palette snap. It needs no background keying, extra outline or recolour. `scripts/key-background.swift` had no other use and was removed.
+- Her board crop matches Sera's, since both designs share the same canvas and pose (`AGENT_ART.seori.crop` = 200 / −50 / −30). She stays distinct from Sera through her long ice-blue hair with pink ribbons and by facing the original way; Sera has a lavender ponytail and is mirrored.
+- The art stays gitignored and the original is only read. Without it, the pink palette-swapped face still stands in.
+
 ## D-055 — ElevenLabs for speech to text and text to speech
 **Date:** 2026-12-02 · **Status:** accepted (user decision: "ElevenLabs for both directions")
 
@@ -366,6 +373,7 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
   3. **Old timers:** an old session's 60 s timer could clear a newer session's release listener. Timers and listeners now belong to one session.
   4. **Nothing came back:** a recording that never arrived kept Somi "listening" forever. After a release, the window has 15 s to deliver it, or the session is dropped with a message. An expired session never blocks the next press.
 - **Tests:** controller regressions (old timer, delivery watchdog, expired session, a transcription in progress is kept). The e2e voice test now holds, quick-taps, and holds again.
+
 
 ## D-060 — Installed apps are the open_app allowlist; private windows (user request)
 **Date:** 2026-12-03 · **Status:** accepted (user request: "like Jarvis"). Deviates from the fixed app allowlist in AGENTS.md ("validated, allowlisted executors") and SOMI_DESIGN.md §11.
