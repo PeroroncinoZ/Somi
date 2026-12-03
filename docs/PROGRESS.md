@@ -11,7 +11,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | Instinct automatic doorbell (iMessage from this Mac) (user-requested) | complete; **live test passed hands-off 2026-12-02** (after fixes D-032, D-033) |
 | Companion and UI pass (user-requested) | complete (manual Mac checks listed in its section are still pending) |
 | M2 — Live model planner and approval policy (user-scoped) | complete; **live test passed 2026-12-02** (wording bug found live, fixed in D-044) |
-| Course date → calendar (Sera finds it, Seori adds it) (user-scoped; replaces M3, covers M4/M5 course-date parts) | complete for automated acceptance; **live test pending (user runs docs/CALENDAR_SETUP.md)** |
+| Course date → calendar (Sera finds it, Seori adds it) (user-scoped; replaces M3, covers M4/M5 course-date parts) | complete; **live test passed 2026-12-02** (all-day event) |
 | M6–M7 | pending (M3/M4/M5 reconciled in IMPLEMENTATION_PLAN.md) |
 
 ## M0 — Repository, contracts, and fixtures (complete)
@@ -368,14 +368,22 @@ Scope (user): Somi's own LLM, planning and routing to the existing Muse/Instinct
 - Mutation check: removing the grant-resource filter (7 failures), ignoring the author role (1), and skipping the event-link check (1) were all caught, then restored.
 - `npm run test:e2e`: 5 GUI tests pass.
 
+### Live check (user, 2026-12-02; confirmed from the local records, read-only)
+- The user reported "I ran the calendar live test and it worked." The task was "CSE 311 final exam" (`course_calendar`). It ran from 17:27 to 17:31 PST and **succeeded**, with all 11 steps passing.
+  - Sera's lookup: one row and one iMessage. Instinct's answer came on the 13th check, in the exact one-line format, fresh, with an Ed source. START, END and AUTHOR_ROLE were `unknown`.
+  - Validation asked `start_unknown`, and the user chose **all-day**. The duplicate check found no earlier event.
+  - "Ask before: never" was on, so approval logged `policy:never_ask` for `calendar:<event task ID>`. No preview card was shown.
+  - Seori got one row and one email. It answered on the 7th check with an event link, and `verify_event` accepted it.
+  - The mapping is stored: live, 2026-12-14, all-day, America/Los_Angeles.
+  - Effects: 4, all confirmed, none repeated.
+- **Differences from the procedure:** it used the user's own calendar rather than a separate "Somi Test" calendar. It also ran with "Ask before: never", so the preview card wasn't exercised live.
+
 ### Not yet verified
-- **The live run:** not run, by instruction. The user follows docs/CALENDAR_SETUP.md with a separate "Somi Test" calendar and a real upcoming date.
-- Whether Instinct follows the one-line format and Muse returns an event link on real pages.
+- A timed event (START known), an instructor or TA source, the live preview card, the update path for a changed date, and a real duplicate.
 - The calendar preview card and the Settings field are covered by typecheck and build, not by a GUI test.
 
 ### Exact next action
-1. The user runs docs/CALENDAR_SETUP.md.
-2. The agent confirms it from the local records (task steps, grants, `calendar_workflows`) and updates INTEGRATIONS.md.
+- Optional live follow-ups: a date with a known start time, with "Ask before" set back to *important*, to see the preview card; then ask for the same item again to see the duplicate question.
 
 ## "Run tasks without asking me" switch — 2026-12-02 (D-051)
 - **What works:** Settings → Model → a checkbox (with a one-time confirmation) sets `askBefore: 'never'`. Every known capability runs with no approval card (grant `policy:never_ask`, plus an activity entry). Fixed commands and the calendar workflow's preview are skipped too. Uncertain sends, failed validation, duplicate or missing-link questions, Duo and the manual doorbell still come to the user. Unknown capabilities are still refused.
