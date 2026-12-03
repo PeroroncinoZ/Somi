@@ -63,7 +63,7 @@ describe('renderer → main IPC boundary', () => {
     ['token passed to connect', 'google:connect', { refreshToken: 'x' }],
     ['API key passed through the renderer', 'model:import-key', { key: 'sk-ant-api03-xxxxxxxxxxxxxxxxxxxxxxxx' }],
     ['model preference smuggled into clear-key', 'model:clear-key', { model: 'other' }],
-    ['unknown askBefore value', 'prefs:update', { askBefore: 'never' }],
+    ['unknown askBefore value', 'prefs:update', { askBefore: 'sometimes' }],
     ['token budget below the floor', 'prefs:update', { modelDailyTokenBudget: 5 }],
     ['uppercase/invalid choice', 'task:resolve', { taskId: 'task_0000000001', choice: 'APPROVE; rm' }],
     ['incomplete Muse settings object', 'prefs:update', { muse: { spreadsheetId: 'x' } }],

@@ -241,3 +241,12 @@ The user wants the chat to read like a messaging app: no hand-off notes ("I'll a
 - **Thinking…** shows only while a send is in flight. No timers drive any status text.
 - Replies without a task (help, setup errors) show as they are.
 
+## D-051 — "Run tasks without asking me" (askBefore: never) (2026-12-02, user request)
+The user asked for a switch so Somi never shows an approval card. Settings → Model now has **Run tasks without asking me**: a checkbox that asks once for confirmation and sets `askBefore: 'never'`. It's off by default; unchecking returns to "Important actions only".
+- **When on:** `tierFor()` returns AUTO for every known capability, including `act`, `write_external`, and steps the planner flagged with `needs_user_reason`. Fixed commands' `muse.approve_dispatch` and the calendar workflow's approval step create the grant themselves. Each such grant has source `policy:never_ask`, plus an activity entry, so task history shows why nothing was asked.
+- **Still asks, because these are questions about facts, not permission:**
+  - an uncertain send (the never-resend rules are unchanged)
+  - an agent answer that fails validation, a missing event link, a duplicate event or a date change
+  - Duo waits, and the manual doorbell (only the user can send that message)
+- **Unchanged:** unknown capabilities are still refused, and resource-scoped grants still apply.
+- **Residual risk (stated in the confirmation and in Settings):** posts, replies, submissions, messages, emails and calendar changes through Sera and Seori go out with no preview. Cancel stops a running task but can't undo what an agent already did. Agent results still can't create steps or grants (D-042).

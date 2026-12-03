@@ -175,8 +175,11 @@ export const Preferences = z.object({
   /** In-app Reduce Motion. macOS Reduce Motion also applies when this is off. */
   reduceMotion: z.boolean(),
   tuckAfterMinutes: TuckAfterMinutes,
-  /** M2 approval policy: ask only for important actions (default), or before every agent task. */
-  askBefore: z.enum(['important', 'every_agent_task']),
+  /**
+   * Approval policy: ask only for important actions (default), before every agent task, or never
+   * (D-051: Somi runs every task without an approval card; factual questions still come to the user).
+   */
+  askBefore: z.enum(['important', 'every_agent_task', 'never']),
   /** Model tokens (input + output) Somi may use in any 24 h window; at the limit it pauses and explains. */
   modelDailyTokenBudget: z.number().int().min(10_000).max(5_000_000),
   /** The Google Calendar Seori adds course dates to (by name). Unset → every calendar write asks first (D-046). */

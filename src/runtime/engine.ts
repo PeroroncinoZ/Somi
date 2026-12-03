@@ -361,10 +361,7 @@ export class TaskEngine {
           this.repo.insertGrant({
             id: this.opts.ids('grant'), taskId, source: 'user_approval',
             // Instinct approvals cover the sheet row, plus one wake iMessage only when the automatic doorbell was approved.
-            toolScope:
-              scope.agent === 'instinct'
-                ? ['muse.create_row', ...(scope.imessageTo ? ['bridge.send_imessage'] : [])]
-                : ['muse.create_row', 'muse.send_email'],
+            toolScope: approvalScopes(scope),
             resourceScope: museResourceScope(scope), now,
           });
           break;
@@ -561,6 +558,14 @@ export class TaskEngine {
         if (grant.ok) return { kind: 'completed', output: { approvedAt: this.nowIso(), grantIds: grant.grantIds }, receipts: [] };
         const scope = MuseScope.safeParse(input.scope);
         if (!scope.success) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'Invalid bridge task scope.' };
+        if (this.repo.getPreferences().askBefore === 'never') {
+          // Never-ask mode (D-051): record the same grant an approval would, with a source that says why.
+          const now = this.nowIso();
+          const id = this.opts.ids('grant');
+          this.repo.insertGrant({ id, taskId: task.id, source: 'policy:never_ask', toolScope: approvalScopes(scope.data), resourceScope: museResourceScope(scope.data), now });
+          this.repo.logActivity({ taskId: task.id, kind: 'policy', detail: 'Ran without asking: "Ask before: never" is on (policy:never_ask).', now });
+          return { kind: 'completed', output: { approvedAt: now, grantIds: [id] }, receipts: [] };
+        }
         const sc = scope.data;
         if (sc.agent === 'instinct' && sc.imessageTo) {
           return {
@@ -793,11 +798,20 @@ export class TaskEngine {
       start !== null &&
       dup.data.mode === 'create' &&
       !dup.data.asked &&
-      prefs.askBefore !== 'every_agent_task';
-    if (auto) {
+      prefs.askBefore === 'important';
+    const neverAsk = prefs.askBefore === 'never';
+    if (auto || neverAsk) {
       const now = this.nowIso();
-      this.repo.insertGrant({ id: this.opts.ids('grant'), taskId: task.id, source: 'policy:auto_notify', toolScope: demo ? ['calendar.create_event'] : ['muse.create_row', 'muse.send_email'], resourceScope: resource, now });
-      this.repo.logActivity({ taskId: task.id, kind: 'policy', detail: 'Adds the event without asking (policy:auto_notify): saved calendar, instructor/TA source, known start.', now });
+      const source = neverAsk ? 'policy:never_ask' : 'policy:auto_notify';
+      this.repo.insertGrant({ id: this.opts.ids('grant'), taskId: task.id, source, toolScope: demo ? ['calendar.create_event'] : ['muse.create_row', 'muse.send_email'], resourceScope: resource, now });
+      this.repo.logActivity({
+        taskId: task.id,
+        kind: 'policy',
+        detail: neverAsk
+          ? 'Adds the event without asking: "Ask before: never" is on (policy:never_ask).'
+          : 'Adds the event without asking (policy:auto_notify): saved calendar, instructor/TA source, known start.',
+        now,
+      });
       return { kind: 'completed', receipts: [], output };
     }
     const data: Record<string, string> = { ...Object.fromEntries(Object.entries(preview).map(([k, val]) => [k, String(val)])), resource, demo: String(demo) };
@@ -1096,6 +1110,11 @@ export class TaskEngine {
 }
 
 const CANCEL = { id: 'cancel', label: 'Cancel task' };
+
+/** What approving a bridge task covers: the row, plus the one wake (email for Muse; iMessage when Instinct's automatic doorbell is on). */
+function approvalScopes(scope: MuseScope): string[] {
+  return scope.agent === 'instinct' ? ['muse.create_row', ...(scope.imessageTo ? ['bridge.send_imessage'] : [])] : ['muse.create_row', 'muse.send_email'];
+}
 
 /** Choices offered for each kind of input request. */
 export function choicesFor(code: string, capability: string, data?: Record<string, string>): { id: string; label: string }[] {

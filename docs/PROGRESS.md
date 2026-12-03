@@ -373,3 +373,7 @@ Scope (user): Somi's own LLM, planning and routing to the existing Muse/Instinct
 1. The user runs docs/CALENDAR_SETUP.md.
 2. The agent confirms it from the local records (task steps, grants, `calendar_workflows`) and updates INTEGRATIONS.md.
 
+## "Run tasks without asking me" switch — 2026-12-02 (D-051)
+- **What works:** Settings → Model → a checkbox (with a one-time confirmation) sets `askBefore: 'never'`. Every known capability runs with no approval card (grant `policy:never_ask`, plus an activity entry). Fixed commands and the calendar workflow's preview are skipped too. Uncertain sends, failed validation, duplicate or missing-link questions, Duo and the manual doorbell still come to the user. Unknown capabilities are still refused.
+- **Checks actually executed:** `npm run typecheck`, `npm run lint`, `npm run build` pass. `npm test`: 263 pass, including the new `tests/integration/never-ask.test.ts` (5): the policy; an action step runs with `policy:never_ask`; a fixed command skips its card; a student-sourced calendar event is added without a preview while a malformed answer still asks; an uncertain email still asks and isn't resent. The IPC boundary test's invalid example changed from 'never' to 'sometimes'. `npm run test:e2e`: 5 pass.
+- **Live (2026-12-02):** the user turned the switch on in the real app and confirmed it works.

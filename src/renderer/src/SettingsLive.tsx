@@ -76,20 +76,49 @@ function ModelSection({ state }: { state: AppState }) {
         </div>
       </div>
       <div className="field">
-        <label htmlFor="ask-before">Ask before</label>
-        <select
-          id="ask-before"
-          value={prefs?.askBefore ?? 'important'}
-          onChange={(e) => void window.somi.updatePreferences({ askBefore: e.target.value as 'important' | 'every_agent_task' })}
-          data-testid="ask-before"
-        >
-          <option value="important">Important actions only (default)</option>
-          <option value="every_agent_task">Every agent task</option>
-        </select>
-        <div className="muted">
-          Important actions: posting, replying, submitting, messaging or emailing people, buying, booking, deleting, or changing settings. Read-only lookups and
-          connection tests run without asking; read-only rows tell the agent not to change anything.
-        </div>
+        <label className="check" htmlFor="never-ask">
+          <input
+            id="never-ask"
+            type="checkbox"
+            checked={prefs?.askBefore === 'never'}
+            onChange={(e) => {
+              if (e.target.checked) {
+                const ok = window.confirm(
+                  'Run every task without asking?\n\nSomi will post, reply, submit, send messages and email, and add or change calendar events through Sera and Seori with no approval card. Use Cancel on a task to stop it. Somi still asks when an answer fails its checks, when a send can’t be confirmed, and for Duo.',
+                );
+                if (!ok) return;
+                void window.somi.updatePreferences({ askBefore: 'never' });
+              } else {
+                void window.somi.updatePreferences({ askBefore: 'important' });
+              }
+            }}
+            data-testid="never-ask"
+          />
+          Run tasks without asking me
+        </label>
+        {prefs?.askBefore === 'never' ? (
+          <div className="alert warn" data-testid="never-ask-on">
+            On: Somi runs every task, including posts, messages, emails and calendar changes, without an approval card. Cancel stops a running task. Somi still asks
+            when an agent's answer fails its checks, when a send can't be confirmed (it never resends on its own), and for Duo.
+          </div>
+        ) : (
+          <>
+            <label htmlFor="ask-before">Ask before</label>
+            <select
+              id="ask-before"
+              value={prefs?.askBefore ?? 'important'}
+              onChange={(e) => void window.somi.updatePreferences({ askBefore: e.target.value as 'important' | 'every_agent_task' })}
+              data-testid="ask-before"
+            >
+              <option value="important">Important actions only (default)</option>
+              <option value="every_agent_task">Every agent task</option>
+            </select>
+            <div className="muted">
+              Important actions: posting, replying, submitting, messaging or emailing people, buying, booking, deleting, or changing settings. Read-only lookups and
+              connection tests run without asking; read-only rows tell the agent not to change anything.
+            </div>
+          </>
+        )}
       </div>
       {msg && <div className="alert warn">{msg}</div>}
     </section>

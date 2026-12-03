@@ -193,6 +193,8 @@ Code assigns each planned step a tier from its capability and its declared effec
 
 Fixed commands keep their explicit approval card. The never-resend rules are unchanged in every tier.
 
+**Never-ask mode (D-051).** Settings → "Run tasks without asking me" (`askBefore: never`, off by default) makes every known capability AUTO, with grant source `policy:never_ask`, and removes approval cards, fixed commands' cards included. Questions about facts still come to the user: uncertain sends, failed validation, duplicates, a missing event link, and Duo.
+
 ## 8. Shared contracts
 
 Put runtime schemas alongside these TypeScript types. Validate model output, IPC payloads, adapter results, and persisted records at their boundaries. Examples describe required semantics; implementations may refine names consistently.

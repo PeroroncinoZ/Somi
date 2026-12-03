@@ -91,6 +91,8 @@ export function tierFor(step: PlannerStep, prefs: Preferences, table: readonly C
   let tier = higher(spec.baseTier, tierForEffect(step.effect, spec, step, prefs));
   if (step.needs_user_reason && step.needs_user_reason.trim()) tier = 'ask';
   if (prefs.askBefore === 'every_agent_task' && step.agent !== 'desktop') tier = 'ask';
+  // Never-ask mode (D-051): the user turned approvals off. Known capabilities run; unknown ones are still refused.
+  if (prefs.askBefore === 'never') tier = 'auto';
   return tier;
 }
 

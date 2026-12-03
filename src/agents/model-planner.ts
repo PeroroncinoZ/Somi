@@ -152,7 +152,7 @@ export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ 
     const plan = planCourseCalendarLive(req, settings as typeof settings & { spreadsheetId: string; sheetName: string }, doorbell, ctx.now, ctx.randomBytes);
     const scopes = BRIDGE_SCOPES.instinct(doorbell.doorbell === 'imessage' && doorbell.handle !== null);
     // The tier here covers Sera's read-only lookup only; the calendar write is decided after validation.
-    return tier === 'ask' ? { plan, tier } : { plan: { ...plan, grantScopes: scopes, grantSource: `policy:${tier}` }, tier };
+    return tier === 'ask' ? { plan, tier } : { plan: { ...plan, grantScopes: scopes, grantSource: policySource(tier, ctx.prefs) }, tier };
   }
   const readOnly = spec.readOnly === true;
   const intent =
@@ -182,7 +182,12 @@ export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ 
   }
   if (plan.kind !== 'task') return { problem: plan.reply };
   // ASK: no grant, so the existing approval card stops the task. AUTO: a policy grant lets it run.
-  return tier === 'ask' ? { plan, tier } : { plan: { ...plan, grantScopes: scopes, grantSource: `policy:${tier}` }, tier };
+  return tier === 'ask' ? { plan, tier } : { plan: { ...plan, grantScopes: scopes, grantSource: policySource(tier, ctx.prefs) }, tier };
+}
+
+/** The grant source a policy decision records, so task history shows why it ran without asking. */
+function policySource(tier: Tier, prefs: Preferences): string {
+  return prefs.askBefore === 'never' ? 'policy:never_ask' : `policy:${tier}`;
 }
 
 /** What happens to a created task, as code knows it: running now, or waiting for approval. */
