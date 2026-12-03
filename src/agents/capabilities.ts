@@ -32,11 +32,11 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
   {
     agent: 'muse',
     capability: 'read',
-    description: 'Ask Seori (Muse) to search the web, research or summarize, or check the calendar, email or reminders, changing nothing. instruction = a self-contained request.',
+    description: 'Ask Seori (Muse) to search the web, research or summarize, check the calendar, email or reminders, or look at Facebook or Instagram, changing nothing. instruction = a self-contained request.',
     baseTier: 'auto',
     readOnly: true,
   },
-  { agent: 'muse', capability: 'act', description: 'Ask Seori (Muse) to create or change calendar events and reminders, send email, or do errands such as bookings, or anything else that changes, creates, sends or deletes something outside course sites. instruction = a self-contained request.', baseTier: 'ask' },
+  { agent: 'muse', capability: 'act', description: 'Ask Seori (Muse) to create or change calendar events and reminders, send email, post or message on Facebook or Instagram, or do errands such as bookings, or anything else that changes, creates, sends or deletes something outside course sites. instruction = a self-contained request.', baseTier: 'ask' },
   { agent: 'instinct', capability: 'connection_test', description: 'Check that Sera (Instinct) answers through the task sheet. instruction = "".', baseTier: 'auto' },
   {
     agent: 'instinct',
