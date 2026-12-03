@@ -65,6 +65,7 @@ export function buildDiagnostics(input: DiagnosticsInput): Record<string, unknow
     connections: {
       model: { keyStored: shell.model.configured, secureStorage: shell.model.secureStorageAvailable, provider: snapshot?.modelUsage?.provider ?? null, callsLast24h: snapshot?.modelUsage?.calls ?? null },
       google: { clientConfigured: shell.google.clientConfigured, connected: shell.google.connected, connecting: shell.google.connecting, error: shell.google.error },
+      spotify: { clientConfigured: shell.spotify.clientConfigured, connected: shell.spotify.connected, appInstalled: shell.spotify.appInstalled, error: shell.spotify.error },
       voice: { mode: shell.voice.mode, keyStored: shell.voice.keyConfigured, mic: shell.voice.mic, pttRegistered: shell.voice.ptt.registered, phase: shell.voice.phase, message: shell.voice.message },
       desktopTools: { available: shell.desktopToolsAvailable },
       shortcut: { registered: shell.shortcut.registered },

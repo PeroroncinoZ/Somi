@@ -43,6 +43,7 @@ const HELP =
   '• "Open <website>" — open an http(s) URL in your default browser.\n' +
   '• "Open <app>" — open any app installed on this Mac.\n' +
   '• "Open a private window [with <website>] [in <browser>]", or "Open <website> in <browser>".\n' +
+  '• "Play <Spotify link>" — in the Spotify app. With Spotify connected in live mode: "Play <playlist name>".\n' +
   'In live mode with Muse configured: "Test Muse connection" or "Ask Muse to <instruction>".\n' +
   'In live mode with the task sheet configured: "Test Instinct connection" or "Ask Sera to <instruction>" (you send Instinct the wake message yourself).\n' +
   'Live planning with a language model is not connected yet (milestone M2).';
@@ -66,7 +67,7 @@ export function planOpenApp(app: AppRef): Extract<Plan, { kind: 'task' }> {
     kind: 'task',
     taskKind: 'desktop',
     title: `Open ${app.name}`,
-    reply: `Opening ${app.name}. This is a local action on this Mac.`,
+    reply: `Opening ${app.name}.`,
     grantScopes: [],
     steps: [{ capability: 'desktop.open_app', title: `Open ${app.name}`, owner: 'desktop', connectionId: 'local', input: { app }, delayMs: 0 }],
   };
@@ -78,7 +79,7 @@ export function planOpenUrl(url: string): Extract<Plan, { kind: 'task' }> {
     kind: 'task',
     taskKind: 'desktop',
     title: `Open ${new URL(url).hostname}`,
-    reply: `Opening ${url} in your default browser. This is a local action; Somi itself makes no request.`,
+    reply: `Opening ${url}.`,
     grantScopes: [],
     steps: [{ capability: 'desktop.open_url', title: `Open ${url}`, owner: 'desktop', connectionId: 'local', input: { url }, delayMs: 0 }],
   };
@@ -87,7 +88,33 @@ export function planOpenUrl(url: string): Extract<Plan, { kind: 'task' }> {
 const choiceList = (names: string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`);
 
 function resolutionReply(res: Exclude<ResolveResult, { kind: 'one' }>): Plan {
-  return res.kind === 'many' ? { kind: 'reply', reply: `Which one did you mean: ${choiceList(res.choices)}?` } : { kind: 'reply', reply: res.reason };
+  if (res.kind === 'many') return { kind: 'reply', reply: `Which one did you mean: ${choiceList(res.choices)}?` };
+  return { kind: 'reply', reply: res.kind === 'none' ? res.reason : "That's a Spotify item, not an app." };
+}
+
+/** Play a Spotify playlist (or a pasted link) in the Spotify app (D-065). */
+export function planPlaySpotify(media: Extract<ResolveResult, { kind: 'media' }>): Extract<Plan, { kind: 'task' }> {
+  const label = media.source === 'link' ? 'a Spotify link' : `“${media.name}”`;
+  const by = media.source === 'search' && media.owner ? ` by ${media.owner}` : '';
+  return {
+    kind: 'task',
+    taskKind: 'desktop',
+    title: `Play ${label} on Spotify`,
+    reply: `Putting on ${label}${by}.`,
+    grantScopes: [],
+    steps: [{ capability: 'desktop.play_spotify', title: `Play ${label} on Spotify`, owner: 'desktop', connectionId: 'local', input: { uri: media.uri, name: media.source === 'link' ? 'that Spotify link' : media.name }, delayMs: 0 }],
+  };
+}
+
+/** A playlist name or link: your playlist, the top public match, a question when several of yours match, or why not. */
+export async function planPlayNamed(query: string, desktop: DesktopPlanning | undefined): Promise<Plan> {
+  if (!desktop) return { kind: 'reply', reply: "I can't reach Spotify right now." };
+  const q = query.trim();
+  if (!q) return { kind: 'reply', reply: 'Which playlist should I play?' };
+  const res = await desktop.resolve({ role: 'spotify', name: q.slice(0, 300) });
+  if (res.kind === 'media') return planPlaySpotify(res);
+  if (res.kind === 'many') return { kind: 'reply', reply: `Which playlist: ${choiceList(res.choices)}?` };
+  return { kind: 'reply', reply: res.kind === 'none' ? res.reason : "I couldn't find that on Spotify." };
 }
 
 /** An app by name: one installed app, a question when several match, or why not. */
@@ -133,7 +160,7 @@ export async function planBrowserWindow(kind: 'open_private' | 'open_url_in', ra
     kind: 'task',
     taskKind: 'desktop',
     title: `Open ${where}`,
-    reply: `Opening ${url ? `${url} in ${browser.name}` : browser.name}. This is a local action on this Mac.`,
+    reply: `Opening ${url ? `${url} in ${browser.name}` : browser.name}.`,
     grantScopes: [],
     steps: [{ capability: 'desktop.open_url_in', title: url ? `Open ${url} in ${browser.name}` : `Open ${browser.name}`, owner: 'desktop', connectionId: 'local', input: { browser, url }, delayMs: 0 }],
   };
@@ -142,6 +169,8 @@ export async function planBrowserWindow(kind: 'open_private' | 'open_url_in', ra
 const PRIVATE_WINDOW = /^(?:please\s+)?(?:open\s+|start\s+)?(?:(?:an?|new)\s+)*(?:private|incognito|inprivate)\s+(?:browser\s+)?(?:window|tab)(?:\s+(?:with|to|for|on|at)\s+(\S+?))?(?:\s+in\s+(.+?))?[.!]?$/i;
 const OPEN_PRIVATELY = /^(?:please\s+)?(?:open|launch)\s+(\S+)\s+(?:privately|in\s+(?:an?\s+)?(?:private|incognito|inprivate)(?:\s+(?:window|mode|tab))?)(?:\s+in\s+(.+?))?[.!]?$/i;
 const OPEN_IN = /^(?:please\s+)?(?:open|launch)\s+(\S+)\s+in\s+(.+?)[.!]?$/i;
+/** "play my study mix", "open spotify and play lofi beats", "put on <link> on spotify" (D-065). */
+const PLAY = /^(?:please\s+|can you\s+|could you\s+)?(?:(?:open|launch)\s+spotify\s+(?:and|then)\s+)?(?:play|put on)\s+(.+?)(?:\s+(?:on|in)\s+spotify)?(?:\s+please)?[.!?]?$/i;
 
 export async function planDemoRequest(text: string, now: Date, pacing: DemoPacing = DEFAULT_PACING, desktop?: DesktopPlanning): Promise<Plan> {
   const t = text.trim();
@@ -175,6 +204,9 @@ export async function planDemoRequest(text: string, now: Date, pacing: DemoPacin
     }
     return { kind: 'reply', reply: 'In demo mode I only know the fixture course. Try "When is my DEMO 101 midterm? Put it on my calendar."' };
   }
+
+  const play = PLAY.exec(t);
+  if (play?.[1]) return planPlayNamed(play[1], desktop);
 
   const priv = PRIVATE_WINDOW.exec(t) ?? OPEN_PRIVATELY.exec(t);
   if (priv) return planBrowserWindow('open_private', priv[1] ?? '', priv[2] ?? '', desktop);

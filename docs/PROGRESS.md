@@ -674,3 +674,34 @@ Scope (user): a real Somi.app installed in /Applications on this Mac, for person
 
 M7 is the last milestone in IMPLEMENTATION_PLAN.md. What's left is the unverified items above, plus anything new you choose to scope. One example is posting a question on Ed and watching for a reply, which IMPLEMENTATION_PLAN.md (M5 note) records as not built. Another is Developer ID signing and notarization, if you ever distribute.
 
+## Polish after M7 — 2026-12-03 (D-064)
+- **Seori's board head:** the installed build used the crop for her old art with the new long-haired cutout (D-054), which zoomed in on her torso. The installed build was made with D-054's crop, 200 / −50 / −30. D-054 (another session's change) isn't part of this commit.
+- **Done face:** Somi goes back to calm 10 s after a task finishes, even if you haven't opened it.
+- **Opening apps and pages:** said once ("Opening Notes."). There's no "running now" line, no completion message, and no "The details are in chat." Failures and dry runs are still reported.
+- **Checks:** `npm run typecheck`, `npm run lint`, `npm test` (439 pass; new tests in `callouts.test.ts` and `desktop-powers.test.ts`), `npm run build`, `npm run test:e2e` (8 pass), and `npm run package`. The rebuilt app is installed in /Applications.
+
+## Spotify playlists — 2026-12-03 (D-065)
+- **What works (with fakes):** "play my study mix", "open spotify and play …", or a pasted Spotify link.
+  - Somi finds the playlist in your account (or a public one), opens the Spotify app if needed, starts the playlist, and checks that Spotify reports it is playing.
+  - Several matches get a question. Failures (Automation denied, paused, not installed) are reported.
+  - Settings → Spotify has the developer-app steps, Client ID entry, Connect, Disconnect and Remove Client ID.
+- **Checks:**
+  - `npm run typecheck`, `npm run lint`, `npm test` (481 pass; new: `tests/unit/spotify.test.ts`, Spotify cases in `desktop-powers` and `ipc-boundary`), `npm run build`.
+  - `npm run test:e2e` (8 pass; the truthful-live test now checks Settings → Spotify shows unconfigured and refuses a bad Client ID). A screenshot of the section was checked.
+- **Not verified:** any live Spotify request, sign-in or playback. No developer app or Client ID exists yet, and live tests are yours to run (REGRESSION_CHECKLIST §8b).
+- **Fix, same day:** the dashboard rejected the port-less redirect `http://127.0.0.1/callback` as "not secure". Somi now listens on a fixed port, and the redirect is `http://127.0.0.1:47823/callback`. If another app holds the port, Somi says so.
+- **Next action:** create the Spotify developer app (Settings → Spotify lists the steps), paste the Client ID, Connect, and try "play <playlist>".
+
+## iMessage doorbell by default — 2026-12-03 (D-066)
+- **Why:** the installed app's doorbell was Manual, although Instinct's handle was set. That is why "check Gradescope" waited for you to send Instinct the message.
+- **Now:** iMessage is the default. The first launch of the new build switches a saved Manual-with-handle to iMessage once. Without a handle, tasks fall back to the manual doorbell instead of refusing.
+- **Checks:**
+  - `npm run typecheck`, `npm run lint`, `npm test` (new default and migration tests in `instinct-imessage.test.ts`), `npm run build`, `npm run test:e2e`.
+  - The installed app was rebuilt.
+- **Needs you:** the first automatic send from the installed app makes macOS ask whether Somi may control Messages. Choose Allow. The task that was already waiting still needs its manual send, or cancel it and ask again.
+
+## E2E test copies no longer leak — 2026-12-03
+- **Bug:** an e2e test that failed before `quit()` left its forced-demo Somi running. One from 11:33 stayed on the desktop next to the installed app, with a "Demo mode" banner that ignored the mode switch.
+- **Fix:** `tests/e2e/app.test.ts` tracks every launched app and kills any still running after each test, pass or fail.
+- **Checks:** a full `npm run test:e2e` (8 pass, 0 orphans). A deliberately failing test also left 0 orphans; that change was reverted. The stray instance and 23 leftover `somi-e2e-*` temp folders were removed.
+

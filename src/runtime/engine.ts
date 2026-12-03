@@ -3,6 +3,7 @@
  * execution, the effect journal and scheduling. Ordinary code does the
  * waiting and retrying; no model polling loops (AGENTS.md).
  */
+import { effectiveDoorbell } from '../shared/messages';
 import { createHash, randomBytes as cryptoRandomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { Db } from '../storage/database';
@@ -47,6 +48,8 @@ function desktopRequestFor(capability: string, input: Record<string, unknown>): 
       return { tool: 'open_app', app: input.app };
     case 'desktop.open_private':
       return { tool: 'open_private', browser: input.browser, url: input.url ?? null };
+    case 'desktop.play_spotify':
+      return { tool: 'play_spotify', uri: input.uri, name: input.name };
     default:
       return { tool: 'open_url_in', browser: input.browser, url: input.url ?? null };
   }
@@ -98,6 +101,8 @@ function effectLabel(operation: string): string {
   return labels[operation] ?? `${operation} ran`;
 }
 
+/** A desktop step's output from a real open (not a dry run). */
+const isOpened = (output: unknown) => z.object({ dryRun: z.literal(false) }).safeParse(output).success;
 const failedSpeech = (title: string) => `"${title}" didn't finish. The details are in chat.`;
 
 const MAX_TIMER_MS = 2 ** 31 - 1;
@@ -337,6 +342,7 @@ export class TaskEngine {
     }
     if (task.kind === 'muse_connection_test') return 'The Muse connection test passed.';
     if (task.kind === 'instinct_connection_test') return 'The Instinct connection test passed.';
+    if (task.kind === 'desktop') return 'Dry run: nothing was opened.';
     if (task.kind === 'demo_exam') return 'Demo task complete. The details are in chat.';
     return `"${task.title}" is done. The details are in chat.`;
   }
@@ -399,10 +405,7 @@ export class TaskEngine {
     if (!ready.ok) return { kind: 'reply', reply: `I can't prepare a ${label} task yet: ${ready.reason}` };
     const random = this.opts.randomBytes ?? cryptoRandomBytes;
     if (agent === 'instinct') {
-      const doorbell = this.repo.getPreferences().instinct;
-      if (doorbell.doorbell === 'imessage' && !doorbell.handle) {
-        return { kind: 'reply', reply: "The automatic Instinct doorbell is on, but Instinct's iMessage handle isn't set. Set it in Settings, or switch back to the manual doorbell." };
-      }
+      const doorbell = effectiveDoorbell(this.repo.getPreferences().instinct);
       return planInstinctTask(intent, settings as typeof settings & { spreadsheetId: string; sheetName: string }, this.opts.clock.now(), random, doorbell);
     }
     return planMuseTask(intent, settings as Parameters<typeof planMuseTask>[1], this.opts.clock.now(), random);
@@ -720,7 +723,8 @@ export class TaskEngine {
       case 'desktop.open_url':
       case 'desktop.open_app':
       case 'desktop.open_private':
-      case 'desktop.open_url_in': {
+      case 'desktop.open_url_in':
+      case 'desktop.play_spotify': {
         const req = DesktopRequest.safeParse(desktopRequestFor(step.capability, input));
         if (!req.success) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'Rejected desktop request.' };
         const res = await this.opts.desktop.execute(req.data);
@@ -1089,9 +1093,13 @@ export class TaskEngine {
             if (paused) this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'completed_while_paused', detail: 'Final step finished after pause was requested.', now });
             const output = this.assembleOutput(task, result);
             this.repo.updateTask(task.id, { status: 'succeeded', output_json: JSON.stringify(output), status_reason: null, next_check_at: null }, now);
-            const messageId = this.opts.ids('msg');
-            this.repo.insertMessage({ id: messageId, role: 'somi', content: this.completionMessage(task, output), taskId: task.id, now, speech: this.willPhrase(task) ? null : this.completionSpeech(task, output) });
-            phrase = { taskId: task.id, messageId, outcome: 'completed' };
+            // An app or page that opened is its own confirmation: the reply already said "Opening …",
+            // so no second message or speech (D-064). A dry run still says nothing was opened.
+            if (!(task.kind === 'desktop' && isOpened(output))) {
+              const messageId = this.opts.ids('msg');
+              this.repo.insertMessage({ id: messageId, role: 'somi', content: this.completionMessage(task, output), taskId: task.id, now, speech: this.willPhrase(task) ? null : this.completionSpeech(task, output) });
+              phrase = { taskId: task.id, messageId, outcome: 'completed' };
+            }
           }
           this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'step_succeeded', detail: step.capability, now });
           break;

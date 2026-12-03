@@ -696,3 +696,5 @@ html[data-view='setup'] body { background: var(--ink); }
 .setup-app button.primary { background: var(--blue); color: #0b0a12; border-color: var(--blue); font-weight: 700; }
 .data-controls { display: flex; flex-wrap: wrap; gap: 8px; }
 .danger { border-color: var(--magenta) !important; color: var(--magenta); }
+.setup-steps { padding-left: 18px; margin: 8px 0; font-size: 12px; }
+.setup-steps li { margin: 3px 0; }

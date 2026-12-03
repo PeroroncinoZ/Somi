@@ -375,6 +375,31 @@ export class Repository {
     return Preferences.parse(merged);
   }
 
+  /**
+   * One-time (D-066): iMessage became the default doorbell. A saved "manual"
+   * with Sera's handle set came from the old opt-in default, so it switches to
+   * iMessage once. Choosing manual again afterwards sticks. Returns true if changed.
+   */
+  migrateDoorbellDefault(now: string): boolean {
+    const marker = 'migration:doorbell-imessage';
+    if (this.db.prepare('SELECT 1 FROM preferences WHERE key = ?').get(marker)) return false;
+    const row = this.db.prepare("SELECT value_json FROM preferences WHERE key = 'instinct'").get() as { value_json: string } | undefined;
+    let changed = false;
+    if (row) {
+      try {
+        const v = JSON.parse(row.value_json) as { doorbell?: unknown; handle?: unknown };
+        if (v.doorbell === 'manual' && typeof v.handle === 'string' && v.handle) {
+          this.setPreference('instinct', { ...v, doorbell: 'imessage' }, now);
+          changed = true;
+        }
+      } catch {
+        // A corrupt row is ignored by getPreferences anyway.
+      }
+    }
+    this.setPreference(marker, true, now);
+    return changed;
+  }
+
   setPreference(key: string, value: unknown, now: string): void {
     this.db
       .prepare(

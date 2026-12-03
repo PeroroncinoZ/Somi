@@ -9,7 +9,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../../src/storage/database';
 import type {} from '../../src/preload/api'; // window.somi typings
 
@@ -17,6 +17,17 @@ const ROOT = resolve(__dirname, '../..');
 const ELECTRON = join(ROOT, 'node_modules/electron/dist/Electron.app/Contents/MacOS/Electron');
 const dirs: string[] = [];
 afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+
+// A test that fails before quit() used to leave its forced-demo Somi running on the
+// user's desktop, where it was mistaken for the installed app (2026-12-03).
+const running = new Set<ElectronApplication>();
+afterEach(() => {
+  for (const a of running) {
+    const p = a.process();
+    if (p.exitCode === null && p.signalCode === null) p.kill('SIGKILL');
+  }
+  running.clear();
+});
 
 function newDataDir(): string {
   const d = mkdtempSync(join(tmpdir(), 'somi-e2e-'));
@@ -38,6 +49,7 @@ async function launch(dataDir: string, extraEnv: Record<string, string> = {}): P
     cwd: ROOT,
     env: { ...process.env, SOMI_DATA_DIR: dataDir, SOMI_DESKTOP_DRY_RUN: '1', SOMI_FORCE_DEMO: '1', ...extraEnv } as Record<string, string>,
   });
+  running.add(app);
   const logs: string[] = [];
   app.process().stdout?.on('data', (b: Buffer) => logs.push(b.toString()));
   app.process().stderr?.on('data', (b: Buffer) => logs.push(b.toString()));
@@ -87,6 +99,7 @@ async function quit(app: ElectronApplication): Promise<void> {
   const closed = new Promise<void>((r) => app.process().once('exit', () => r()));
   await app.evaluate(({ app: a }) => a.quit());
   await closed;
+  running.delete(app);
 }
 
 function seedPref(dataDir: string, key: string, value: unknown): void {
@@ -325,8 +338,17 @@ describe('Somi desktop shell (built app)', () => {
 
     await chat.getByTestId('tab-settings').click();
     await expect.poll(() => chat.getByTestId('google-status').textContent()).toMatch(/not imported.*not connected/);
-    // The automatic Instinct doorbell is opt-in: the default stays manual.
-    await expect.poll(() => chat.getByTestId('instinct-doorbell').inputValue()).toBe('manual');
+    // iMessage is the default doorbell (D-066); without a handle tasks fall back to the manual doorbell.
+    await expect.poll(() => chat.getByTestId('instinct-doorbell').inputValue()).toBe('imessage');
+    // Spotify (D-065): nothing stored, nothing claimed; a malformed Client ID is refused and nothing is saved.
+    const spotify = () => (s.shell as unknown as { spotify: { clientConfigured: boolean; connected: boolean } }).spotify;
+    expect(spotify()).toMatchObject({ clientConfigured: false, connected: false });
+    await expect.poll(() => chat.getByTestId('spotify-status').textContent()).toMatch(/not installed|Unconfigured/);
+    await chat.getByTestId('spotify-client-id').fill('not-a-client-id');
+    await chat.getByTestId('spotify-settings').getByRole('button', { name: 'Save' }).click();
+    await expect.poll(() => chat.getByTestId('spotify-settings').getByRole('status').textContent()).toMatch(/32 letters/);
+    expect(((await state(chat)).shell as unknown as { spotify: { clientConfigured: boolean } }).spotify.clientConfigured).toBe(false);
+    if (process.env.SOMI_E2E_SHOTS) await chat.getByTestId('spotify-settings').screenshot({ path: join(process.env.SOMI_E2E_SHOTS, 'spotify-settings.png') });
     await quit(app);
   });
   it('bubble chat: talk to Somi in speech bubbles; heads-ups join them; Hidden hides them', async () => {
@@ -464,7 +486,8 @@ describe('Somi desktop shell (built app)', () => {
     await s.getByTestId('setup').waitFor();
     // A fresh demo install: nothing configured, said plainly.
     for (const id of ['claude', 'elevenlabs', 'google', 'sheet']) await expect.poll(() => s.getByTestId(`setup-${id}`).locator('.badge').textContent()).toBe('unconfigured');
-    await expect.poll(() => s.getByTestId('setup-doorbell').locator('.badge').textContent()).toBe('demo');
+    // iMessage is the default doorbell (D-066) and no handle is set yet: unconfigured, not ready.
+    await expect.poll(() => s.getByTestId('setup-doorbell').locator('.badge').textContent()).toBe('unconfigured');
     await s.getByTestId('setup-google').getByRole('button', { name: 'Skip' }).click();
     await expect.poll(() => s.getByTestId('setup-google').locator('.badge').textContent()).toBe('skipped');
     await s.getByTestId('setup-done').click();

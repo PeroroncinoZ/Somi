@@ -49,6 +49,106 @@ describe('open any installed app (fixed commands, no model)', () => {
   });
 });
 
+describe('what Somi says when it opens something (D-064)', () => {
+  const somi = (rt: Runtime) => rt.engine.snapshot().messages.filter((m) => m.role === 'somi');
+
+  it('a real open is said once: the reply, with no "running now" line, completion message or "details are in chat"', async () => {
+    const s = setup();
+    s.desktop.outcome = 'real';
+    await s.rt.engine.handleChat('open notes');
+    await drain(s.rt, s.clock, { maxMs: 2000 });
+    expect(s.rt.engine.snapshot().tasks[0]!.status).toBe('succeeded');
+    expect(somi(s.rt).map((m) => [m.content, m.speech])).toEqual([['Opening Notes.', 'Opening Notes.']]);
+  });
+
+  it('a failed open is still reported and spoken', async () => {
+    const s = setup();
+    s.desktop.outcome = 'fail';
+    await s.rt.engine.handleChat('open notes');
+    await drain(s.rt, s.clock, { maxMs: 2000 });
+    const msgs = somi(s.rt);
+    expect(msgs).toHaveLength(2);
+    expect(msgs[1]!.content).toMatch(/failed: open exited with code 1/);
+    expect(msgs[1]!.speech).toMatch(/didn't finish/);
+  });
+
+  it('a dry run says nothing was opened', async () => {
+    const s = setup();
+    await s.rt.engine.handleChat('open notes');
+    await drain(s.rt, s.clock, { maxMs: 2000 });
+    const msgs = somi(s.rt);
+    expect(msgs).toHaveLength(2);
+    expect(msgs[1]!.content).toMatch(/dry run — nothing was actually opened/);
+    expect(msgs[1]!.speech).toBe('Dry run: nothing was opened.');
+  });
+
+  it('live: the model reply is the whole answer', async () => {
+    const s = setup('live');
+    s.desktop.outcome = 'real';
+    s.model.plans.push(FakeModel.plan(oneStep('desktop', 'open_app', 'Notes', 'read', 'Opened Notes. Go jot something brilliant.')));
+    await s.rt.engine.handleChat('open notes');
+    await drain(s.rt, s.clock, { maxMs: 2000 });
+    expect(somi(s.rt).map((m) => m.speech)).toEqual(['Opened Notes. Go jot something brilliant.']);
+  });
+});
+
+describe('playing Spotify (D-065)', () => {
+  const plays = (s: ReturnType<typeof setup>) => s.desktop.calls.filter((c) => c.tool === 'play_spotify');
+
+  it.each(['play my study mix', 'open spotify and play study mix', 'play the study mix playlist on spotify', 'can you put on Study Mix please'])('"%s" plays your playlist in the Spotify app', async (text) => {
+    const s = setup();
+    s.desktop.outcome = 'real';
+    await s.rt.engine.handleChat(text);
+    await drain(s.rt, s.clock, { maxMs: 2000 });
+    expect(plays(s)).toEqual([{ tool: 'play_spotify', uri: 'spotify:playlist:AAAAAAAAAAAAAAAAAAAAAA', name: 'Study Mix' }]);
+    expect(s.desktop.calls).toHaveLength(1); // one step: no separate "open Spotify"
+    const task = s.rt.engine.snapshot().tasks[0]!;
+    expect(task.title).toBe('Play “Study Mix” on Spotify');
+    expect(task.status).toBe('succeeded');
+    expect(lastSomi(s.rt)).toBe('Putting on “Study Mix”.');
+  });
+
+  it('a pasted link plays without looking anything up', async () => {
+    const s = setup();
+    s.desktop.playlists = null;
+    await s.rt.engine.handleChat('play https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=x');
+    await drain(s.rt, s.clock, { maxMs: 2000 });
+    expect(plays(s)).toEqual([{ tool: 'play_spotify', uri: 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M', name: 'that Spotify link' }]);
+  });
+
+  it('several matches → asks which; unknown or not connected → says why; nothing plays', async () => {
+    const s = setup();
+    await s.rt.engine.handleChat('play lofi');
+    expect(lastSomi(s.rt)).toBe('Which playlist: Lofi Morning or Lofi Night?');
+    await s.rt.engine.handleChat('play polka classics');
+    expect(lastSomi(s.rt)).toMatch(/couldn't find a Spotify playlist called "polka classics"/);
+    s.desktop.playlists = null;
+    await s.rt.engine.handleChat('play study mix');
+    expect(lastSomi(s.rt)).toMatch(/Spotify isn't connected/);
+    expect(s.rt.engine.snapshot().tasks).toHaveLength(0);
+    expect(s.desktop.calls).toHaveLength(0);
+  });
+
+  it('a failed play is reported (for example Automation denied)', async () => {
+    const s = setup();
+    s.desktop.outcome = 'fail';
+    await s.rt.engine.handleChat('play study mix');
+    await drain(s.rt, s.clock, { maxMs: 2000 });
+    expect(s.rt.engine.snapshot().tasks[0]!.status).toBe('failed');
+    expect(lastSomi(s.rt)).toMatch(/failed/);
+  });
+
+  it('live: the model routes music to desktop play_spotify with the name as said', async () => {
+    const s = setup('live');
+    s.desktop.outcome = 'real';
+    s.model.plans.push(FakeModel.plan(oneStep('desktop', 'play_spotify', 'my study mix', 'read', 'Study Mix, coming right up.')));
+    await s.rt.engine.handleChat('put on my study mix');
+    await drain(s.rt, s.clock, { maxMs: 2000 });
+    expect(plays(s)).toEqual([{ tool: 'play_spotify', uri: 'spotify:playlist:AAAAAAAAAAAAAAAAAAAAAA', name: 'Study Mix' }]);
+    expect(s.rt.engine.snapshot().messages.filter((m) => m.role === 'somi').map((m) => m.content)).toEqual(['Study Mix, coming right up.']);
+  });
+});
+
 describe('private windows', () => {
   it('opens one with the browser flag, and keeps the URL out of the log, board, journal and stored step', async () => {
     const s = setup();

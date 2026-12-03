@@ -27,6 +27,10 @@ export type AppRef = z.infer<typeof AppRef>;
 
 const OptionalUrl = z.string().max(2048).nullable();
 
+/** The only Spotify URIs Somi plays (D-065). Lives here so spotify.ts can import desktop.ts without a cycle. */
+export const SPOTIFY_URI_RE = /^spotify:(playlist|album|artist|track):[A-Za-z0-9]{22}$/;
+const SpotifyUriSchema = z.string().regex(SPOTIFY_URI_RE, 'not a Spotify URI');
+
 export const DesktopRequest = z.discriminatedUnion('tool', [
   z.object({ tool: z.literal('open_url'), url: z.string().max(2048) }).strict(),
   z.object({ tool: z.literal('open_app'), app: AppRef }).strict(),
@@ -34,6 +38,8 @@ export const DesktopRequest = z.discriminatedUnion('tool', [
   z.object({ tool: z.literal('open_private'), browser: AppRef, url: OptionalUrl }).strict(),
   /** A normal window in the named browser; url null → just open the browser. */
   z.object({ tool: z.literal('open_url_in'), browser: AppRef, url: OptionalUrl }).strict(),
+  /** Play a playlist (or album, artist, track) in the Spotify app; name is for messages only (D-065). */
+  z.object({ tool: z.literal('play_spotify'), uri: SpotifyUriSchema, name: z.string().min(1).max(200) }).strict(),
 ]);
 export type DesktopRequest = z.infer<typeof DesktopRequest>;
 
@@ -43,12 +49,26 @@ export const DesktopResult = z.discriminatedUnion('ok', [
 ]);
 export type DesktopResult = z.infer<typeof DesktopResult>;
 
-/** Planning asks main to resolve a name against the installed apps. Empty browser name → the default browser. */
-export const ResolveRequest = z.object({ role: z.enum(['app', 'browser']), name: z.string().max(200) }).strict();
+/**
+ * Planning asks main to resolve a name: against the installed apps (empty
+ * browser name → the default browser), or a Spotify playlist name or link
+ * against the user's Spotify library and search (D-065).
+ */
+export const ResolveRequest = z.object({ role: z.enum(['app', 'browser', 'spotify']), name: z.string().max(300) }).strict();
 export type ResolveRequest = z.infer<typeof ResolveRequest>;
 
 export const ResolveResult = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('one'), app: AppRef, privateWindows: z.boolean() }).strict(),
+  /** A Spotify item to play: from a pasted link, the user's own playlists, or a public search. */
+  z
+    .object({
+      kind: z.literal('media'),
+      name: z.string().min(1).max(200),
+      uri: SpotifyUriSchema,
+      owner: z.string().max(200).nullable(),
+      source: z.enum(['link', 'library', 'search']),
+    })
+    .strict(),
   z.object({ kind: z.literal('none'), reason: z.string().max(300) }).strict(),
   z.object({ kind: z.literal('many'), choices: z.array(z.string().max(200)).max(5) }).strict(),
 ]);

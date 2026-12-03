@@ -473,3 +473,43 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
   - **Never included:** titles, requests, status reasons, outputs, messages, emails, the doorbell handle, the sheet ID or the calendar name.
   - Every string then passes a redactor: keys, tokens, URLs, emails, phone numbers, home paths, and long ID-like runs.
   - A test plants keys, tokens, an email, a phone number, a sheet ID, a transcript, an agent result and a title, and checks the zip for them. A mutation check confirmed it fails without redaction.
+
+## D-064 — Quieter desktop opens; the "done" face lasts 10 s
+**Date:** 2026-12-03 · **Status:** accepted (user request: "go back to its original form … in 10s when a task is finished"; no "running now" after "opened"; no "check the details in chat" every time it opens something)
+
+- **Done face:** main's `CalloutController` clears each finished task from `unseenDone` 10 s after it finishes (`UNSEEN_DONE_MS`) and republishes, so Somi goes back to calm. Before, it waited until you opened the chat or the task. The chat notice and the callout banner are unchanged. This is the only timer that changes Somi's face; every other face still comes from real task or voice state (SOMI_DESIGN.md §5).
+- **Desktop opens:**
+  - The planner adds no "• Open …: running now (local action)" line for a desktop step that runs right away. A desktop step that needs approval still says so.
+  - A real open posts no completion message and says nothing more. The reply ("Opening Notes.") is the whole answer, and the task row in Tasks keeps the receipt.
+  - A failed open still posts and speaks the failure. A dry run still says nothing was opened.
+  - The fixed-command replies dropped "This is a local action on this Mac."
+- **Not changed:** other tasks still end with "… is done. The details are in chat." Their results are longer than a spoken line.
+
+## D-065 — Play Spotify playlists by name (user request)
+**Date:** 2026-12-03 · **Status:** accepted (user request: "have somi directly play music off of spotify… if I specify a playlist it will play it"; the user chose "Connect my Spotify account" over saved links)
+
+- **Finding the playlist:** Spotify's Web API, in main, with the user's own developer app.
+  - Sign-in: PKCE, the system browser, loopback redirect `http://127.0.0.1:47823/callback` on a fixed port. The docs allow registering a loopback URI without a port, but the dashboard rejected `http://127.0.0.1/callback` as "not secure" when the user tried it (2026-12-03).
+  - Read-only scopes: `playlist-read-private` and `playlist-read-collaborative`.
+  - Search order: your playlists (up to 200, cached 5 min), matched by exact name, then prefix, then all words; several matches get a question. Otherwise, a public search (5 results), preferring a close name.
+  - A pasted Spotify link skips the lookup and works in demo mode too.
+- **Playing:** a fixed AppleScript to the Spotify app. It opens Spotify if needed, runs `play track <uri>`, and checks Spotify's `player state`.
+  - The URI is argv only and must match `spotify:(playlist|album|artist|track):<22 chars>`.
+  - It is one `desktop.play_spotify` step at AUTO tier, like opening an app.
+  - Why not the Web API's `PUT /me/player/play`: it needs Premium for the listening account, and an active device.
+- **Why the user's own developer app:** since February 2026, Development Mode apps need a Premium owner and allow 5 users, and Somi isn't a distributed product with its own Spotify app. This is recorded in Settings → Spotify and in INTEGRATIONS.md.
+- **Deviation:** this is a second use of Apple Events, after the Messages doorbell (`NSAppleEventsUsageDescription` and the entitlement already exist). It controls one hard-coded app with a fixed script; no Accessibility scripting.
+- **Not built:** pause, skip, songs, albums and artists by name, and choosing a playback device. Only links can play albums, artists or tracks.
+
+## D-066 — iMessage is the default Instinct doorbell (user request)
+**Date:** 2026-12-03 · **Status:** accepted (user request: "Why does somi need me to send instinct messages to finish a task such as check gradescope. Somi should automatically send to imessage"). Reverses D-030's opt-in default; D-020's manual doorbell stays as the fallback.
+
+- **Default:** `instinct.doorbell` defaults to `imessage`. A task uses iMessage when Instinct's handle is set (`effectiveDoorbell`); without a handle it falls back to the manual doorbell instead of refusing. Before, iMessage without a handle refused the task.
+- **One-time migration:** a saved `manual` with a handle set is treated as the old default and switched to `imessage` once (`migrateDoorbellDefault`, marker `migration:doorbell-imessage`). Choosing Manual afterwards sticks.
+  - Found on this Mac: the installed app had `manual` with the handle set, so every Instinct task waited for the user to send the message.
+- **Unchanged:**
+  - Each task's doorbell is still frozen at planning; a change before the send blocks it (`config_changed`).
+  - An uncertain send is never repeated.
+  - Somi never reads Messages.
+  - Tasks already waiting on the manual doorbell stay manual.
+

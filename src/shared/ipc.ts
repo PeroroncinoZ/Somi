@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { Accelerator, CalloutEvent, DisplayMode, PreferencesPatch, TaskId } from './schemas';
 import { AudioMime, MAX_AUDIO_BYTES, MAX_RECORDING_MS } from './voice';
+import { SpotifyClientId } from './spotify';
 
 export const ChatSendRequest = z.object({ text: z.string().trim().min(1).max(4000) }).strict();
 export const TaskControlRequest = z
@@ -51,6 +52,10 @@ export const ipcRequestSchemas = {
   'google:import-client': EmptyRequest,
   'google:connect': EmptyRequest,
   'google:disconnect': EmptyRequest,
+  /** Spotify (D-065): the developer app's Client ID (public in PKCE), browser sign-in, sign-out. */
+  'spotify:set-client': z.object({ clientId: SpotifyClientId }).strict(),
+  'spotify:connect': EmptyRequest,
+  'spotify:disconnect': z.object({ forgetClient: z.boolean() }).strict(),
   'muse:check-sheet': CheckSheetRequest,
   'app:relaunch': EmptyRequest,
   /** Reads an Anthropic API key from the clipboard in main and stores it encrypted (never via the renderer). */

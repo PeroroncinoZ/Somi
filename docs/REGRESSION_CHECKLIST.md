@@ -52,6 +52,13 @@ Run this on the installed `/Applications/Somi.app` after a rebuild, before relyi
 - [ ] "Open example.com in incognito in Safari": Somi says Safari isn't supported, offers a normal window, and nothing opens.
 - [ ] The Tasks view and the Agents board say "Open a private window in …", with no address.
 
+## 8b. Spotify (D-065)
+- [ ] Settings → Spotify: paste your developer app's Client ID, then Connect. The browser sign-in returns "Somi is connected to Spotify".
+- [ ] "Play <one of your playlists>": the first time, macOS asks whether Somi may control Spotify. After you allow it, Spotify opens and plays that playlist.
+- [ ] A name matching two of your playlists: Somi asks which one, and nothing plays.
+- [ ] Paste a Spotify playlist link after "play": it plays, even in demo mode.
+- [ ] Deny Automation (System Settings → Privacy & Security → Automation): Somi says where to allow it, and doesn't claim it's playing.
+
 ## 9. Launch at login
 - [ ] Settings → Setup and data → "Open Somi when I log in". Log out and back in, and Somi opens. If macOS asks, approve it in System Settings → General → Login Items.
 - [ ] Turn it off, log out and in, and Somi doesn't open.

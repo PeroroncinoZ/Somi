@@ -10,6 +10,14 @@ import {
   type ResolveRequest,
   type ResolveResult,
 } from '../shared/desktop';
+import { SPOTIFY_BUNDLE_ID } from '../shared/spotify';
+
+export interface ScriptRun {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut: boolean;
+}
 
 export interface DesktopDeps {
   platform: NodeJS.Platform;
@@ -20,7 +28,38 @@ export interface DesktopDeps {
   apps(): Promise<readonly InstalledApp[]>;
   /** The system's default https handler's name (Electron app.getApplicationNameForProtocol), or '' if unknown. */
   defaultBrowserName(): string;
+  /** Spotify playlist lookup in main (D-065); absent → names can't be looked up, links still play. */
+  spotify?: { find(query: string): Promise<ResolveResult> };
+  /** Runs /usr/bin/osascript with fixed arguments (execFile, no shell). */
+  osascript?(args: string[], timeoutMs: number): Promise<ScriptRun>;
 }
+
+/**
+ * Plays a Spotify URI in the Spotify app (D-065). The script is fixed and the
+ * URI arrives as argv, never spliced into the script. If Spotify wasn't
+ * running it is opened first and given time to load. It returns Spotify's own
+ * player state, so "playing" is what Spotify reports, not an assumption.
+ */
+export const SPOTIFY_PLAY_SCRIPT = [
+  'on run argv',
+  'set theUri to item 1 of argv',
+  `set wasRunning to application id "${SPOTIFY_BUNDLE_ID}" is running`,
+  `tell application id "${SPOTIFY_BUNDLE_ID}"`,
+  'if not wasRunning then activate',
+  'repeat with i from 1 to 12',
+  'try',
+  'if i is 1 or player state is not playing then play track theUri',
+  'delay 0.8',
+  'if player state is playing then return "playing"',
+  'end try',
+  'delay 0.7',
+  'end repeat',
+  'return (player state as text)',
+  'end tell',
+  'end run',
+];
+const SPOTIFY_TIMEOUT_MS = 30_000;
+
 
 export interface DesktopPolicy {
   dryRun: boolean;
@@ -45,10 +84,15 @@ export class DesktopExecutor {
       : { ok: false, reason: `App launching is implemented for macOS only (this host is ${this.deps.platform}).` };
   }
 
-  /** Planning: a name → one installed app, a question, or why not. */
+  /** Planning: a name → one installed app (or a Spotify playlist), a question, or why not. */
   async resolve(req: ResolveRequest): Promise<ResolveResult> {
     if (!this.available.ok) return { kind: 'none', reason: this.available.reason ?? 'Unsupported platform.' };
     const apps = await this.deps.apps();
+    if (req.role === 'spotify') {
+      if (!apps.some((a) => a.bundleId === SPOTIFY_BUNDLE_ID)) return { kind: 'none', reason: "The Spotify app isn't installed on this Mac." };
+      if (!this.deps.spotify) return { kind: 'none', reason: "Spotify isn't set up (Settings → Spotify)." };
+      return this.deps.spotify.find(req.name);
+    }
     let name = req.name.trim();
     if (req.role === 'browser' && !name) {
       name = this.deps.defaultBrowserName().trim();
@@ -85,6 +129,7 @@ export class DesktopExecutor {
       }
     }
     if (!this.available.ok) return { ok: false, error: this.available.reason ?? 'Unsupported platform.' };
+    if (req.tool === 'play_spotify') return this.playSpotify(req.uri, req.name);
 
     const target = req.tool === 'open_app' ? req.app : req.browser;
     const app = await this.installed(target);
@@ -114,6 +159,31 @@ export class DesktopExecutor {
     const label = url ? `Opened ${url} in ${app.name}` : `Opened ${app.name}`;
     if (this.policy.dryRun) return { ok: true, detail: `Would open ${url ?? 'a window'} in ${app.name}`, dryRun: true };
     return this.launch(url ? ['-a', app.path, url] : ['-a', app.path], label, `${app.name} could not be opened.`);
+  }
+
+  /** Whether the Spotify app is in the current scan. */
+  async spotifyInstalled(): Promise<boolean> {
+    return (await this.deps.apps()).some((a) => a.bundleId === SPOTIFY_BUNDLE_ID);
+  }
+
+  private async playSpotify(uri: string, name: string): Promise<DesktopResult> {
+    if (!(await this.spotifyInstalled())) return { ok: false, error: "The Spotify app isn't installed on this Mac." };
+    if (this.policy.dryRun) return { ok: true, detail: `Would play ${name} on Spotify`, dryRun: true };
+    if (!this.deps.osascript) return { ok: false, error: 'Controlling Spotify is not available in this build.' };
+    let run: ScriptRun;
+    try {
+      run = await this.deps.osascript([...SPOTIFY_PLAY_SCRIPT.flatMap((line) => ['-e', line]), uri], SPOTIFY_TIMEOUT_MS);
+    } catch {
+      return { ok: false, error: 'Somi could not run the Spotify command.' };
+    }
+    const out = run.stdout.trim();
+    if (run.exitCode === 0 && out === 'playing') return { ok: true, detail: `Playing ${name} on Spotify`, dryRun: false };
+    if (/-1743|not allowed|Not authorized/i.test(run.stderr)) {
+      return { ok: false, error: 'macOS didn\'t let Somi control Spotify. Allow it in System Settings → Privacy & Security → Automation → Somi → Spotify, then ask again.' };
+    }
+    if (run.timedOut) return { ok: false, error: "Spotify didn't respond in time." };
+    if (run.exitCode === 0) return { ok: false, error: `Spotify opened ${name} but reports it is ${out || 'not playing'}. Press play in Spotify, or check that you're signed in.` };
+    return { ok: false, error: 'Spotify could not start playing.' };
   }
 
   /** Installed browsers Somi knows, for Settings. */

@@ -75,6 +75,58 @@ async function approve(s: ReturnType<typeof setup>, text = 'Test Instinct connec
   return taskId!;
 }
 
+describe('iMessage is the default doorbell (D-066)', () => {
+  function fresh() {
+    const { dir, cleanup } = tempDir();
+    cleanups.push(cleanup);
+    const clock = new ManualClock('2026-12-03T18:00:00.000Z');
+    const google = new FakeGoogle();
+    const messages = new FakeMessages();
+    const open = () => openLiveRuntime(dir, clock, google, sequentialIds(), messages);
+    return { open, clock, messages };
+  }
+
+  it('a fresh install defaults to iMessage; once the handle is set, Sera is woken automatically', async () => {
+    const f = fresh();
+    const rt = f.open();
+    expect(rt.engine.snapshot().preferences.instinct).toEqual({ doorbell: 'imessage', handle: null });
+    rt.engine.updatePreferences({ muse: SHEET, instinct: { doorbell: 'imessage', handle: HANDLE } });
+    rt.engine.start();
+    const { taskId } = await rt.engine.handleChat('Test Instinct connection');
+    await rt.engine.runDueWork();
+    rt.engine.resolve(taskId!, 'approve');
+    await until(rt, f.clock, () => f.messages.calls.length === 1);
+    expect(f.messages.calls[0]!.to).toBe(HANDLE);
+    await rt.close();
+  });
+
+  it('a saved "manual" with a handle (the old opt-in default) switches to iMessage once; choosing manual again sticks', async () => {
+    const f = fresh();
+    let rt = f.open();
+    rt.engine.repository.setPreference('instinct', { doorbell: 'manual', handle: HANDLE }, '2026-12-01T00:00:00.000Z');
+    rt.db.prepare("DELETE FROM preferences WHERE key = 'migration:doorbell-imessage'").run();
+    await rt.close();
+    rt = f.open();
+    expect(rt.engine.snapshot().preferences.instinct).toEqual({ doorbell: 'imessage', handle: HANDLE });
+    rt.engine.updatePreferences({ instinct: { doorbell: 'manual', handle: HANDLE } });
+    await rt.close();
+    rt = f.open();
+    expect(rt.engine.snapshot().preferences.instinct).toEqual({ doorbell: 'manual', handle: HANDLE });
+    await rt.close();
+  });
+
+  it('a saved "manual" without a handle is left alone', async () => {
+    const f = fresh();
+    let rt = f.open();
+    rt.engine.repository.setPreference('instinct', { doorbell: 'manual', handle: null }, '2026-12-01T00:00:00.000Z');
+    rt.db.prepare("DELETE FROM preferences WHERE key = 'migration:doorbell-imessage'").run();
+    await rt.close();
+    rt = f.open();
+    expect(rt.engine.snapshot().preferences.instinct).toEqual({ doorbell: 'manual', handle: null });
+    await rt.close();
+  });
+});
+
 describe('Instinct automatic doorbell (iMessage)', () => {
   it('names the recipient and sender account on the approval card; nothing is sent before approval', async () => {
     const s = setup();
@@ -210,9 +262,15 @@ describe('Instinct automatic doorbell (iMessage)', () => {
     await until(s.rt, s.clock, () => task(s.rt, taskId).inputRequest?.code === 'manual_wake');
     expect(s.messages.calls).toEqual([]);
 
+    // iMessage without a handle (the new default, D-066): the task still runs, with the manual doorbell.
     s.rt.engine.updatePreferences({ instinct: { doorbell: 'imessage', handle: null } });
-    expect((await s.rt.engine.handleChat('Ask Sera to check Ed')).taskId).toBeNull();
-    expect(s.rt.engine.snapshot().messages.at(-1)!.content).toMatch(/handle isn't set/);
+    const noHandle = s.rt.engine.snapshot().connections.find((c) => c.id === 'instinct')!;
+    expect(noHandle).toMatchObject({ mode: 'live', label: 'Instinct (manual message + Google Sheet)' });
+    expect(noHandle.reason).toMatch(/^Add Instinct's iMessage handle/);
+    const manualTask = await approve(s, 'Ask Sera to check Ed');
+    expect(scopeOf(s.rt, manualTask).imessageTo).toBeUndefined();
+    await until(s.rt, s.clock, () => task(s.rt, manualTask).inputRequest?.code === 'manual_wake');
+    expect(s.messages.calls).toEqual([]);
     s.rt.engine.updatePreferences({ instinct: AUTO });
     const conn = s.rt.engine.snapshot().connections.find((c) => c.id === 'instinct')!;
     expect(conn).toMatchObject({ label: 'Instinct (iMessage + Google Sheet)', mode: 'live' });

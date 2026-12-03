@@ -8,7 +8,8 @@
  *   approval tier, and builds ordinary tasks with the existing planners.
  *   The model proposes; code decides what runs and what needs approval.
  */
-import { DEFAULT_PACING, planBrowserWindow, planDemoRequest, planOpenAppNamed, planOpenUrl, type DemoPacing, type DesktopPlanning, type Plan } from './demo-planner';
+import { effectiveDoorbell } from '../shared/messages';
+import { DEFAULT_PACING, planBrowserWindow, planDemoRequest, planOpenAppNamed, planOpenUrl, planPlayNamed, type DemoPacing, type DesktopPlanning, type Plan } from './demo-planner';
 import { findCapability, tierFor, type Tier } from './capabilities';
 import { planInstinctTask, planMuseTask } from './muse-planner';
 import { COURSE_CALENDAR_KIND, planCourseCalendarLive } from './course-calendar';
@@ -134,6 +135,8 @@ export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ 
       built = planOpenUrl(url);
     } else if (step.capability === 'open_app') {
       built = await planOpenAppNamed(instruction, ctx.desktop);
+    } else if (step.capability === 'play_spotify') {
+      built = await planPlayNamed(instruction, ctx.desktop);
     } else {
       const parts = parseBrowserInstruction(instruction);
       if (!parts) return { problem: "I couldn't tell which page or browser you meant, so I didn't open anything." };
@@ -142,6 +145,7 @@ export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ 
     if (built.kind !== 'task') return { problem: built.reply };
     const plan = built;
     // Local actions have no approval card; anything that would need one becomes an explicit fixed command.
+    if (tier !== 'auto' && step.capability === 'play_spotify') return { problem: `I'd rather you confirm that one yourself: type "play ${instruction.slice(0, 80)}".` };
     if (tier !== 'auto') return { problem: step.capability === 'open_private' ? "I'd rather you confirm that one yourself: type \"open a private window\" with the address." : `I'd rather you confirm that one yourself: type "Open ${instruction.slice(0, 80)}".` };
     return { plan: { ...plan, grantSource: 'policy:auto' }, tier };
   }
@@ -151,8 +155,7 @@ export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ 
     const req = parseWorkflowInstruction(instruction);
     if (!req) return { problem: 'I need the course and which exam or assignment (for example "CSE 311 midterm 1") before I can look it up.' };
     if (!museSettingsComplete(settings)) return { problem: "Seori (Muse) isn't set up yet, so I can't add calendar events: Settings → Muse bridge." };
-    const doorbell = ctx.prefs.instinct;
-    if (doorbell.doorbell === 'imessage' && !doorbell.handle) return { problem: "Sera's iMessage handle isn't set (Settings → Instinct doorbell)." };
+    const doorbell = effectiveDoorbell(ctx.prefs.instinct);
     const ready = await ctx.bridgeReady();
     if (!ready.ok) return { problem: `I can't reach Sera and Seori yet: ${ready.reason}` };
     const plan = planCourseCalendarLive(req, settings as typeof settings & { spreadsheetId: string; sheetName: string }, doorbell, ctx.now, ctx.randomBytes);
@@ -179,8 +182,7 @@ export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ 
     scopes = BRIDGE_SCOPES.muse;
   } else {
     if (!sheetSettingsComplete(settings)) return { problem: "Sera (Instinct) isn't set up yet: Settings → Muse bridge (shared sheet)." };
-    const doorbell = ctx.prefs.instinct;
-    if (doorbell.doorbell === 'imessage' && !doorbell.handle) return { problem: "Sera's iMessage handle isn't set (Settings → Instinct doorbell)." };
+    const doorbell = effectiveDoorbell(ctx.prefs.instinct);
     const ready = await ctx.bridgeReady();
     if (!ready.ok) return { problem: `I can't reach Sera yet: ${ready.reason}` };
     plan = planInstinctTask(intent, settings as typeof settings & { spreadsheetId: string; sheetName: string }, ctx.now, ctx.randomBytes, doorbell, { readOnly });
@@ -196,11 +198,15 @@ function policySource(tier: Tier, prefs: Preferences): string {
   return prefs.askBefore === 'never' ? 'policy:never_ask' : `policy:${tier}`;
 }
 
-/** What happens to a created task, as code knows it: running now, or waiting for approval. */
-export function statusLine(plan: TaskPlan, tier: Tier, readOnly: boolean): string {
+/**
+ * What happens to a created task, as code knows it: running now, or waiting
+ * for approval. Null for a desktop action that runs right away: it finishes
+ * almost instantly, so a "running now" line only repeats the reply (D-064).
+ */
+export function statusLine(plan: TaskPlan, tier: Tier, readOnly: boolean): string | null {
   if (tier === 'ask') return `• ${plan.title}: waiting for your approval in Tasks.`;
   if (plan.taskKind === COURSE_CALENDAR_KIND) return `• ${plan.title}: running now. Sera looks it up first (read-only); Somi checks the answer before anything is added.`;
-  if (plan.taskKind === 'desktop') return `• ${plan.title}: running now (local action).`;
+  if (plan.taskKind === 'desktop') return null;
   return `• ${plan.title}: running now${readOnly ? ', read-only' : ''}, no approval needed.`;
 }
 
@@ -242,7 +248,8 @@ export class ClaudeProvider implements ModelProvider {
       if ('problem' in built) lines.push(built.problem);
       else {
         tasks.push(built.plan);
-        lines.push(statusLine(built.plan, built.tier, findCapability(step)?.readOnly === true));
+        const line = statusLine(built.plan, built.tier, findCapability(step)?.readOnly === true);
+        if (line) lines.push(line);
       }
     }
     // Approval state is written by code, not the model: only code knows the tier (live finding, D-044).

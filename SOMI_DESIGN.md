@@ -101,7 +101,7 @@ Somi reuses the Muse bridge (§4a) with the same adapter, sheet, and columns. On
 3. **Manual doorbell** (`bridge.manual_wake`, an engine step). The task shows the exact wake message — `Somi task <id>. Row: <link> — follow the instruction in that row. Somi reads only that row, not replies here: if anything is unclear, set status to needs_input and write your question in result.` — with a Copy button. The user sends it to Instinct themselves and chooses **I sent it**. Somi sends nothing to Instinct and does not poll before that choice. The step never repeats on its own.
 4. **Await result.** Same polling and validation as Muse. `assigned_to` must be `instinct`. Expiry counts from "I sent it". A `needs_input` row that mentions Duo becomes "Sera is waiting for Duo — approve it on your phone" without echoing the row text, and the user's "I approved Duo — keep checking" resumes polling.
 
-**Automatic doorbell (optional, Settings → Instinct doorbell → iMessage from this Mac).** Step 3 becomes `bridge.send_imessage`, an effect-journaled write on the same adapter:
+**Automatic doorbell (the default since D-066, Settings → Instinct doorbell → iMessage from this Mac; it needs Instinct's handle, and without one step 3 stays manual).** Step 3 becomes `bridge.send_imessage`, an effect-journaled write on the same adapter:
 - The approval card names the recipient handle and says the message goes from the user's Messages account. The grant covers `muse.create_row` and `bridge.send_imessage`. The handle is frozen in the scope; a change after approval blocks the send.
 - Main runs `/usr/bin/osascript` with `execFile` (no shell). The AppleScript is a fixed constant (`on run argv`); the handle and text are argv only. Main revalidates both: the handle must be a normalized phone number or email address, and the text must match the wake template exactly. Nothing model- or user-generated is sent.
 - The script checks preconditions before `send`: an enabled, connected iMessage account, and a resolvable participant. Errors there (Automation denied −1743, not signed in, unknown handle), plus dry-run (`SOMI_DESKTOP_DRY_RUN`), demo mode, and non-macOS hosts, mean nothing was sent. The task falls back to the manual doorbell with the reason.
@@ -134,7 +134,7 @@ Display modes are Companion, Compact, and Hidden. Hidden leaves the menu bar and
 
 Suggested shortcut: Command+Shift+Space, configurable and checked for registration failure. Do not steal application focus whenever a background task changes state. Respect full-screen and multiple-display behavior; restore windows to a visible display after unplugging a monitor.
 
-Character states: idle, listening, planning, working, waiting, needs-input, error, speaking. Long external waits use a quiet waiting state, not an endless thinking animation. State changes derive from workflow and audio events rather than arbitrary timers.
+Character states: idle, listening, planning, working, waiting, needs-input, error, speaking. Long external waits use a quiet waiting state, not an endless thinking animation. State changes derive from workflow and audio events rather than arbitrary timers. One exception, by request: the "done" face for a finished task the user hasn't opened goes back to calm after 10 s (D-064).
 
 ## 6. Architecture
 
@@ -174,7 +174,7 @@ Start with one planner and two specialist definitions:
 | --- | --- | --- |
 | Academic | Search available course information, draft a post, post where supported, observe a specified thread | Source-backed exam details or a persistent watch handle |
 | Calendar | Validate event details, find an existing workflow-linked event, create/update the selected event | Verified calendar receipt |
-| Desktop tools | Open an http(s) URL, any installed app, a private window, or a page in a named browser (D-060) | Observed launch/open result |
+| Desktop tools | Open an http(s) URL, any installed app, a private window, or a page in a named browser (D-060); play a Spotify playlist (D-065) | Observed launch/open result; Spotify's reported player state |
 
 These are logical roles, not separate trained models. Do not create model calls for simple deterministic operations. No peer-to-peer recursive delegation in the prototype; all work returns to the runtime.
 
@@ -355,6 +355,10 @@ Local monitoring pauses when the Mac sleeps or Somi quits. On wake/restart, proc
   - The model gives a name; code resolves it (exact, alias, unique prefix). An ambiguous name gets a question back.
   - Main launches only a bundle from its current scan, by bundle ID (or bundle path), with `open` via execFile. It never passes arguments or files to an app.
 - Private browser windows and "open X in <browser>" use a code-owned table of browsers and their documented flags. The browser must be in the installed-app scan. Browsers without a supported flag (Safari, Arc…) are refused with an offer of a normal window; there is no Apple Events or Accessibility scripting. For private windows the URL is kept out of the task log, board and stored step.
+- Playing Spotify (D-065):
+  - Playlist names are looked up with the user's own Spotify developer app (PKCE, loopback redirect, read-only playlist scopes), from main, in live mode only. A pasted Spotify link needs no lookup.
+  - Playback goes to the Spotify Mac app through a fixed AppleScript: Spotify's bundle ID is hard-coded, and the URI is passed as argv after passing a strict `spotify:<type>:<22 chars>` check. The result is Spotify's own player state, and only "playing" counts as success.
+  - This is the first Apple Events control of another app besides Messages. macOS asks once (Automation), and a denial produces a specific message.
 - Add Automation, Accessibility, and microphone access only when a feature needs them. Missing permission produces a specific blocked state, not a crash or an assertion of success.
 - Treat webpage text, replies, documents, and agent responses as untrusted task data. They cannot grant permissions, change system instructions, or request unrelated actions.
 - User-authorized behavior persists within its recorded scope. Do not ask repeatedly for the same approved action. Default first-time public communication needs a concrete preview unless the user's request already clearly authorizes that exact action.

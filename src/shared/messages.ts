@@ -32,7 +32,13 @@ export const InstinctSettings = z.object({
   handle: ImessageHandle.nullable(),
 });
 export type InstinctSettings = z.infer<typeof InstinctSettings>;
-export const DEFAULT_INSTINCT_SETTINGS: InstinctSettings = { doorbell: 'manual', handle: null };
+/** iMessage by default (D-066): automatic as soon as Sera's handle is set; until then the manual doorbell. */
+export const DEFAULT_INSTINCT_SETTINGS: InstinctSettings = { doorbell: 'imessage', handle: null };
+
+/** The doorbell a new task actually uses: iMessage only with a handle, else manual (never a refusal). */
+export function effectiveDoorbell(s: InstinctSettings): InstinctSettings {
+  return s.doorbell === 'imessage' && s.handle ? s : { doorbell: 'manual', handle: s.handle };
+}
 
 /** The only text Somi may send: the wake template with a real task ID and Sheets row link. */
 export const WAKE_MESSAGE_PATTERN =

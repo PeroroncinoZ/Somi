@@ -22,6 +22,9 @@ import { MessagesExecutor } from './messages';
 import { API_KEY_PATTERN, ClaudeService } from './claude';
 import { GoogleAuth, GoogleAuthError } from './google/oauth';
 import { GoogleService } from './google/service';
+import { SpotifyAuth, SpotifyAuthError } from './spotify/oauth';
+import { SpotifyLibrary } from './spotify/library';
+import { SPOTIFY_BUNDLE_ID } from '../shared/spotify';
 import { SafeStorageSecretStore } from './secret-store';
 import { makeTrustedUrlCheck, registerIpc } from './ipc';
 import { resolveDataDir } from './paths';
@@ -68,6 +71,19 @@ async function main(): Promise<void> {
   // Installed apps are the open_app allowlist (D-060): scanned now and on demand, kept in memory only.
   const appCatalog = new InstalledAppCatalog();
   if (process.platform === 'darwin') void appCatalog.refresh().catch(() => {});
+  // osascript via execFile (no shell), fixed scripts, argv only: the iMessage doorbell and Spotify (D-065).
+  const runScript = (file: string, args: string[], timeoutMs: number) =>
+    new Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }>((resolve) => {
+      execFile(file, args, { timeout: timeoutMs, maxBuffer: 64 * 1024 }, (err, stdout, stderr) => {
+        const e = err as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;
+        resolve({
+          exitCode: e ? (typeof e.code === 'number' ? e.code : null) : 0,
+          stdout: String(stdout),
+          stderr: String(stderr),
+          timedOut: Boolean(e?.killed),
+        });
+      });
+    });
   const desktop = new DesktopExecutor(
     {
       platform: process.platform,
@@ -75,6 +91,8 @@ async function main(): Promise<void> {
       execFile: async (file, args) => void (await execFileAsync(file, args)),
       apps: () => appCatalog.ready(),
       defaultBrowserName: () => app.getApplicationNameForProtocol('https://'),
+      spotify: { find: (query) => spotifyLibrary.find(query) },
+      osascript: (args, timeoutMs) => runScript('/usr/bin/osascript', args, timeoutMs),
     },
     { dryRun: config.desktop.dryRun },
   );
@@ -108,7 +126,7 @@ async function main(): Promise<void> {
         publish();
       },
     },
-    { now: () => new Date().toISOString(), displayMode: () => windows.displayMode },
+    { now: () => new Date().toISOString(), displayMode: () => windows.displayMode, onChange: () => publish() },
   );
 
   let snapshot: RuntimeSnapshot | null = null;
@@ -131,6 +149,19 @@ async function main(): Promise<void> {
     }
     return { ...s, connecting: googleAuth.connecting, error: googleError, secureStorageAvailable: secrets.available };
   };
+  // Spotify (D-065): the user's own developer app, PKCE sign-in; Client ID and tokens only here, encrypted.
+  const spotifyAuth = new SpotifyAuth(secrets, { fetch: globalThis.fetch, openExternal: (url) => shell.openExternal(url), now: () => Date.now() });
+  const spotifyLibrary = new SpotifyLibrary(spotifyAuth, globalThis.fetch, () => effectiveMode() === 'live');
+  let spotifyError: string | null = null;
+  const spotifyStatus = (): ShellState['spotify'] => {
+    let s = { clientConfigured: false, connected: false };
+    try {
+      s = spotifyAuth.status();
+    } catch (e) {
+      spotifyError = (e as Error).message;
+    }
+    return { ...s, connecting: spotifyAuth.connecting, error: spotifyError, appInstalled: appCatalog.list().some((a) => a.bundleId === SPOTIFY_BUNDLE_ID) };
+  };
   const shortcuts = new ShortcutManager(globalShortcut, () => (windows.bubblesActive ? windows.toggleCompose() : windows.toggleChat()));
   const tray = new TrayController({
     openChat: (tab) => windows.showChat(tab),
@@ -143,18 +174,7 @@ async function main(): Promise<void> {
   const messages = new MessagesExecutor(
     {
       platform: process.platform,
-      run: (file, args, timeoutMs) =>
-        new Promise((resolve) => {
-          execFile(file, args, { timeout: timeoutMs, maxBuffer: 64 * 1024 }, (err, stdout, stderr) => {
-            const e = err as (NodeJS.ErrnoException & { killed?: boolean; code?: number | string }) | null;
-            resolve({
-              exitCode: e ? (typeof e.code === 'number' ? e.code : null) : 0,
-              stdout: String(stdout),
-              stderr: String(stderr),
-              timedOut: Boolean(e?.killed),
-            });
-          });
-        }),
+      run: runScript,
     },
     { dryRun: config.desktop.dryRun, live: () => effectiveMode() === 'live' },
   );
@@ -299,6 +319,7 @@ async function main(): Promise<void> {
       effectiveMode: effectiveMode(),
       forcedDemo,
       google: googleStatus(),
+      spotify: spotifyStatus(),
       model: { configured: claude.status().configured, secureStorageAvailable: secrets.available },
       notices: callouts.notices,
       unseenDone: callouts.unseenDone as ShellState['unseenDone'],
@@ -533,6 +554,43 @@ async function main(): Promise<void> {
         googleError = res.revoked ? null : 'Local tokens deleted, but Google could not be reached to revoke access. Remove Somi at myaccount.google.com/permissions.';
         publish();
         return res;
+      },
+      'spotify:set-client': (req) => {
+        if (!secrets.available) throw new Error('macOS secure storage is unavailable; Somi will not store Spotify sign-in details.');
+        try {
+          spotifyAuth.setClientId(req.clientId);
+        } catch (e) {
+          throw new Error(e instanceof SpotifyAuthError ? e.message : 'Not a Spotify Client ID.', { cause: e });
+        }
+        spotifyLibrary.clear();
+        spotifyError = null;
+        publish();
+        return { configured: true };
+      },
+      'spotify:connect': async () => {
+        if (effectiveMode() !== 'live') throw new Error('Switch to live mode (and relaunch) before connecting Spotify.');
+        spotifyError = null;
+        const pending = spotifyAuth.connect();
+        publish();
+        try {
+          await pending;
+          spotifyLibrary.clear();
+          return { connected: true };
+        } catch (e) {
+          spotifyError = e instanceof SpotifyAuthError ? e.message : 'Spotify sign-in failed.';
+          throw new Error(spotifyError, { cause: e });
+        } finally {
+          publish();
+        }
+      },
+      'spotify:disconnect': (req) => {
+        spotifyAuth.cancelConnect();
+        if (req.forgetClient) spotifyAuth.forget();
+        else spotifyAuth.disconnect();
+        spotifyLibrary.clear();
+        spotifyError = null;
+        publish();
+        return { connected: false };
       },
       'muse:check-sheet': async (req) => {
         if (effectiveMode() !== 'live') throw new Error('Checking the sheet needs live mode.');

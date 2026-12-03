@@ -3,6 +3,7 @@ import { TuckAfterMinutes, type AppState, type CompanionStyle, type DisplayMode 
 import { LiveSettings } from './SettingsLive';
 import { DataSection } from './SettingsData';
 import { DesktopSection } from './SettingsDesktop';
+import { SpotifySection } from './SettingsSpotify';
 import { VoiceSection, voiceConnectionReason } from './SettingsVoice';
 
 const TIME_ZONES: string[] = (() => {
@@ -195,6 +196,7 @@ export function SettingsView({ state }: { state: AppState }) {
       <VoiceSection state={state} />
 
       <DesktopSection state={state} />
+      <SpotifySection state={state} />
 
       <DataSection state={state} />
 

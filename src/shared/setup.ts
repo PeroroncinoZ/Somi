@@ -79,7 +79,7 @@ export function setupItems(state: AppState): SetupItem[] {
       detail: imessage
         ? doorbell?.handle
           ? 'Somi sends Sera one iMessage per task.'
-          : 'iMessage is chosen but no handle is set.'
+          : "Add Sera's iMessage handle so Somi can wake her itself; until then you send the wake message."
         : 'Manual: you send Sera the wake message yourself (Copy, then "I sent it").',
       where: 'Settings → Instinct doorbell',
     },

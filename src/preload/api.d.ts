@@ -17,6 +17,9 @@ export interface SomiApi {
   importGoogleClient(): Promise<IpcResult>;
   connectGoogle(): Promise<IpcResult>;
   disconnectGoogle(): Promise<IpcResult>;
+  setSpotifyClient(clientId: string): Promise<IpcResult>;
+  connectSpotify(): Promise<IpcResult>;
+  disconnectSpotify(forgetClient: boolean): Promise<IpcResult>;
   checkSheet(spreadsheet: string, sheetName: string | null): Promise<IpcResult>;
   relaunch(): Promise<IpcResult>;
   importModelKey(): Promise<IpcResult>;

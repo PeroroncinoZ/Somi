@@ -19,6 +19,9 @@ function setup() {
     'google:import-client': vi.fn(() => null),
     'google:connect': vi.fn(() => null),
     'google:disconnect': vi.fn(() => null),
+    'spotify:set-client': vi.fn(() => null),
+    'spotify:connect': vi.fn(() => null),
+    'spotify:disconnect': vi.fn(() => null),
     'muse:check-sheet': vi.fn(() => null),
     'app:relaunch': vi.fn(() => null),
     'model:import-key': vi.fn(() => null),
@@ -113,6 +116,11 @@ describe('renderer → main IPC boundary', () => {
     ['a login item with a custom path', 'app:set-login-item', { open: true, path: '/bin/sh' }],
     ['shell-like push-to-talk shortcut', 'voice:set-ptt', { accelerator: 'Alt+Space; say hi' }],
     ['voice settings without a voice model', 'prefs:update', { voice: { speakReplies: true } }],
+    // Spotify (D-065)
+    ['a malformed Spotify Client ID', 'spotify:set-client', { clientId: 'abc; rm -rf ~' }],
+    ['a Spotify client secret smuggled in', 'spotify:set-client', { clientId: '0123456789abcdef0123456789abcdef', clientSecret: 'shh' }],
+    ['Spotify tokens passed through the renderer', 'spotify:connect', { accessToken: 'BQD…' }],
+    ['a Spotify disconnect without saying what to forget', 'spotify:disconnect', {}],
   ])('rejects %s without calling any handler', async (_label, channel, payload) => {
     const { handlers, dispatch } = setup();
     const res = await dispatch(channel, trusted, payload);

@@ -99,7 +99,10 @@ describe('planner output validation', () => {
     const p = new ClaudeProvider(m);
     expect((await p.plan(ctx())).reply).toMatch(/\n\n• Sera: list due dates: running now, read-only, no approval needed\.$/);
     expect((await p.plan(ctx())).reply).toMatch(/\n\n• Sera: post thanks on Ed: waiting for your approval in Tasks\.$/);
-    expect((await p.plan(ctx())).reply).toMatch(/\n\n• Open example\.com: running now \(local action\)\.$/);
+    // A desktop action finishes almost instantly: no "running now" line repeating the reply (D-064).
+    const desk = await p.plan(ctx());
+    expect(desk.reply).toBe('Sure.');
+    expect(desk.tasks).toHaveLength(1);
   });
 
   it('an unknown capability or a wrong agent creates no task and Somi says why', async () => {

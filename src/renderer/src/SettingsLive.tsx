@@ -305,25 +305,24 @@ function InstinctSection({ state }: { state: AppState }) {
     setMsg(null);
     const normalized = handle.trim() ? normalizeHandle(handle) : null;
     if (handle.trim() && !normalized) return setMsg('Enter a phone number (for example +12065550123) or an email address.');
-    if (doorbell === 'imessage' && !normalized) return setMsg("The automatic doorbell needs Instinct's iMessage handle.");
     const res = await window.somi.updatePreferences({ instinct: { doorbell, handle: normalized } });
     if (res.ok && normalized) setHandle(normalized);
-    setMsg(res.ok ? 'Saved.' : res.error);
+    setMsg(res.ok ? (doorbell === 'imessage' && !normalized ? "Saved. Until you add Instinct's handle, you'll send the wake message yourself." : 'Saved.') : res.error);
   }
 
   return (
     <section>
       <h2>Instinct doorbell</h2>
       <p className="muted">
-        How Somi wakes Instinct after adding its row. Manual: the task shows a message for you to copy and send. iMessage: after your approval, Somi asks the Messages app on
-        this Mac to send that same message (task ID + row link only) from your account. macOS asks once for permission to control Messages. Somi never reads Messages; results
-        come back only through the sheet.
+        How Somi wakes Instinct after adding its row. iMessage (the default): Somi asks the Messages app on this Mac to send the wake message (task ID + row link only) from
+        your account, so tasks finish on their own. It needs Instinct&apos;s handle below; without one you send the message yourself. macOS asks once for permission to
+        control Messages. Manual: the task shows the message for you to copy and send. Somi never reads Messages; results come back only through the sheet.
       </p>
       <div className="field">
         <label htmlFor="instinct-doorbell">Doorbell</label>
         <select id="instinct-doorbell" value={doorbell} onChange={(e) => setDoorbell(e.target.value as InstinctDoorbell)} data-testid="instinct-doorbell">
+          <option value="imessage">iMessage from this Mac (automatic)</option>
           <option value="manual">Manual (copy and send it yourself)</option>
-          <option value="imessage">iMessage from this Mac</option>
         </select>
       </div>
       <div className="field">

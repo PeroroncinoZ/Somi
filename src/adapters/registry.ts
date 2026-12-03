@@ -31,7 +31,9 @@ export const STATIC_CONNECTIONS: ConnectionInfo[] = [
  * writes the row; the user wakes Instinct by sending the message themselves.
  */
 export function instinctConnection(mode: 'demo' | 'live', settings: MuseSettings, instinct: InstinctSettings = DEFAULT_INSTINCT_SETTINGS): ConnectionInfo {
-  const auto = instinct.doorbell === 'imessage';
+  // iMessage needs a handle; without one the task falls back to the manual doorbell (D-066).
+  const auto = instinct.doorbell === 'imessage' && instinct.handle !== null;
+  const needsHandle = instinct.doorbell === 'imessage' && instinct.handle === null;
   const base = {
     id: 'instinct',
     label: auto ? 'Instinct (iMessage + Google Sheet)' : 'Instinct (manual message + Google Sheet)',
@@ -42,9 +44,6 @@ export function instinctConnection(mode: 'demo' | 'live', settings: MuseSettings
   }
   if (!sheetSettingsComplete(settings)) {
     return { ...base, mode: 'unconfigured', reason: 'Set the task sheet and tab below (shared with Muse) and connect Google.' };
-  }
-  if (auto && !instinct.handle) {
-    return { ...base, mode: 'unconfigured', reason: "Automatic doorbell selected: set Instinct's iMessage handle below, or switch back to the manual doorbell." };
   }
   if (auto) {
     return {
@@ -60,6 +59,7 @@ export function instinctConnection(mode: 'demo' | 'live', settings: MuseSettings
     ...base,
     mode: 'live',
     reason:
+      `${needsHandle ? "Add Instinct's iMessage handle in Settings → Instinct doorbell and Somi sends the wake message itself; until then: " : ''}` +
       `Each task needs your approval, then adds a row assigned to "instinct" to "${settings.sheetName}". You send Instinct the wake message yourself ` +
       `(Somi sends no iMessage or email), then Somi checks the row every ~10s for 3 minutes, then every ~${settings.pollIntervalSec}s. Instinct updating a sheet row was verified by your hand test; ` +
       `automatic waking and Instinct email intake are unverified and unused. Somi never handles your NetID password or Duo codes.`,

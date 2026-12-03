@@ -11,6 +11,7 @@ import { DEFAULT_MUSE_SETTINGS, GoogleShellStatus, MuseSettings } from './muse';
 import { DEFAULT_INSTINCT_SETTINGS, InstinctSettings } from './messages';
 import { Accelerator } from './accelerator';
 import { DEFAULT_VOICE_SETTINGS, VoiceSettings, VoiceShellStatus } from './voice';
+import { SpotifyShellStatus } from './spotify';
 
 // ---------------------------------------------------------------------------
 // Identifiers
@@ -325,6 +326,8 @@ export const ShellState = z.object({
   effectiveMode: z.enum(['demo', 'live']),
   forcedDemo: z.boolean(),
   google: GoogleShellStatus,
+  /** Spotify (D-065): only whether a Client ID and a sign-in are stored. */
+  spotify: SpotifyShellStatus,
   /** Somi's model key: only whether one is stored (the key itself never leaves main). */
   model: z.object({ configured: z.boolean(), secureStorageAvailable: z.boolean() }),
   /** Session callouts not yet opened or dismissed, newest first (also shown in chat for keyboard users). */

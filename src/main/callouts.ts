@@ -16,7 +16,13 @@ export interface CalloutOptions {
   dismissAfterMs?: number;
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
+  /** How long Somi keeps its "done" face for a finished task the user hasn't opened (D-064). */
+  unseenDoneMs?: number;
+  /** Called when state changed on a timer (a "done" face expired), so main republishes. */
+  onChange?: () => void;
 }
+
+export const UNSEEN_DONE_MS = 10_000;
 
 const MAX_NOTICES = 5;
 
@@ -56,7 +62,7 @@ export class CalloutController {
 
     const newestFirst = [...fresh].reverse();
     this.notices = [...newestFirst, ...this.notices.filter((n) => !fresh.some((f) => f.taskId === n.taskId))].slice(0, MAX_NOTICES);
-    for (const e of fresh) if (e.kind === 'done' && !this.unseenDone.includes(e.taskId)) this.unseenDone.push(e.taskId);
+    for (const e of fresh) if (e.kind === 'done' && !this.unseenDone.includes(e.taskId)) this.markUnseen(e.taskId);
 
     if (this.opts.displayMode() !== 'hidden') {
       this.current = { seq: ++this.seq, events: fresh.slice(0, 10) };
@@ -119,6 +125,20 @@ export class CalloutController {
     this.current = null;
     this.surface.hide();
     this.pumpHeadsUps();
+  }
+
+  /**
+   * Somi shows its "done" face for a finished task, then goes back to its calm
+   * form after unseenDoneMs even if the task wasn't opened (user request,
+   * D-064). The task's chat notice stays until opened or dismissed.
+   */
+  private markUnseen(taskId: string): void {
+    this.unseenDone.push(taskId);
+    (this.opts.setTimer ?? setTimeout)(() => {
+      if (!this.unseenDone.includes(taskId)) return;
+      this.unseenDone = this.unseenDone.filter((id) => id !== taskId);
+      this.opts.onChange?.();
+    }, this.opts.unseenDoneMs ?? UNSEEN_DONE_MS);
   }
 
   private armDismiss(): void {

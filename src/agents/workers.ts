@@ -6,7 +6,7 @@
 export const WORKERS = {
   academic: { label: 'Academic worker', capabilities: ['academic.search_sources', 'academic.await_reply', 'academic.extract_exam_details'] },
   calendar: { label: 'Calendar worker', capabilities: ['calendar.preview_event', 'calendar.create_event'] },
-  desktop: { label: 'Desktop tools', capabilities: ['desktop.open_url', 'desktop.open_app', 'desktop.open_private', 'desktop.open_url_in'] },
+  desktop: { label: 'Desktop tools', capabilities: ['desktop.open_url', 'desktop.open_app', 'desktop.open_private', 'desktop.open_url_in', 'desktop.play_spotify'] },
   muse: {
     label: 'Muse (external, via email + sheet)',
     capabilities: ['muse.approve_dispatch', 'muse.create_row', 'muse.send_email', 'muse.await_result'],

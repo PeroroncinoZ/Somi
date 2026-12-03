@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { WORKERS } from '../../src/agents/workers';
-import { CalloutController } from '../../src/main/callouts';
+import { CalloutController, UNSEEN_DONE_MS } from '../../src/main/callouts';
 import type { CalloutTask } from '../../src/shared/callouts';
 import type { CalloutShow } from '../../src/shared/ipc';
 import type { DisplayMode, TaskStatus } from '../../src/shared/schemas';
@@ -22,15 +22,17 @@ function t(id: string, status: TaskStatus, opts: { code?: string; owner?: string
 function setup(mode: DisplayMode = 'companion') {
   const shown: CalloutShow[] = [];
   const surface = { show: vi.fn((p: CalloutShow) => void shown.push(p)), hide: vi.fn() };
-  const timers: Array<() => void> = [];
+  const timers: Array<{ fn: () => void; ms: number }> = [];
+  const onChange = vi.fn();
   let displayMode = mode;
   const c = new CalloutController(surface, {
     now: () => '2026-12-01T12:00:00.000Z',
     displayMode: () => displayMode,
-    setTimer: (fn) => timers.push(fn),
+    setTimer: (fn, ms) => timers.push({ fn, ms }),
     clearTimer: () => {},
+    onChange,
   });
-  return { c, surface, shown, timers, setMode: (m: DisplayMode) => (displayMode = m) };
+  return { c, surface, shown, timers, onChange, setMode: (m: DisplayMode) => (displayMode = m) };
 }
 
 describe('callouts', () => {
@@ -101,10 +103,38 @@ describe('callouts', () => {
     const { c, surface, timers } = setup();
     c.onSnapshot([t(T1, 'running')]);
     c.onSnapshot([t(T1, 'succeeded')]);
-    expect(timers).toHaveLength(1);
-    timers[0]!();
+    const banner = timers.filter((x) => x.ms === 8000);
+    expect(banner).toHaveLength(1);
+    banner[0]!.fn();
     expect(surface.hide).toHaveBeenCalledTimes(1);
     expect(c.notices).toHaveLength(1);
+  });
+
+  it('Somi drops its "done" face 10 s after a task finishes, even if it was never opened; the notice stays', () => {
+    const { c, timers, onChange } = setup();
+    c.onSnapshot([t(T1, 'running'), t(T2, 'running')]);
+    c.onSnapshot([t(T1, 'succeeded'), t(T2, 'running')]);
+    c.onSnapshot([t(T1, 'succeeded'), t(T2, 'succeeded')]);
+    expect(c.unseenDone).toEqual([T1, T2]);
+    const faces = timers.filter((x) => x.ms === UNSEEN_DONE_MS);
+    expect(faces).toHaveLength(2);
+    faces[0]!.fn();
+    expect(c.unseenDone).toEqual([T2]);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(c.notices.map((n) => n.taskId)).toEqual([T2, T1]);
+    faces[1]!.fn();
+    expect(c.unseenDone).toEqual([]);
+    expect(onChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('an expired "done" face for a task already opened changes nothing', () => {
+    const { c, timers, onChange } = setup();
+    c.onSnapshot([t(T1, 'running')]);
+    c.onSnapshot([t(T1, 'succeeded')]);
+    c.open(T1);
+    timers.find((x) => x.ms === UNSEEN_DONE_MS)!.fn();
+    expect(c.unseenDone).toEqual([]);
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it('bringing chat forward marks done tasks as seen', () => {

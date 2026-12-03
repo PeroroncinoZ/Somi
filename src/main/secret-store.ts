@@ -12,7 +12,7 @@ export interface SecretStore {
   delete(name: SecretName): void;
 }
 
-export type SecretName = 'google-oauth-client' | 'google-tokens' | 'anthropic-api-key' | 'elevenlabs-api-key';
+export type SecretName = 'google-oauth-client' | 'google-tokens' | 'anthropic-api-key' | 'elevenlabs-api-key' | 'spotify-client-id' | 'spotify-tokens';
 
 export interface SafeStorageLike {
   isEncryptionAvailable(): boolean;

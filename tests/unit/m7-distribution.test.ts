@@ -39,6 +39,7 @@ function shell(over: Partial<ShellState> = {}): ShellState {
     effectiveMode: 'live',
     forcedDemo: false,
     google: { clientConfigured: true, connected: true, connecting: false, email: SECRETS.email, error: `invalid_grant for ${SECRETS.email} token ${SECRETS.refresh}`, secureStorageAvailable: true },
+    spotify: { clientConfigured: true, connected: true, connecting: false, error: `Spotify token ${SECRETS.refresh} rejected`, appInstalled: true },
     model: { configured: true, secureStorageAvailable: true },
     notices: [],
     unseenDone: [],

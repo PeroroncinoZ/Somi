@@ -7,6 +7,7 @@ import { sequentialIds } from '../src/runtime/ids';
 import { createRuntime, type Runtime } from '../src/runtime/runtime';
 import type { DesktopBridge } from '../src/runtime/engine';
 import { browserSpec, matchApp, toAppRef, type DesktopRequest, type InstalledApp, type ResolveRequest, type ResolveResult } from '../src/shared/desktop';
+import { matchPlaylist, parseSpotifyLink, type SpotifyPlaylist } from '../src/shared/spotify';
 
 export const PACING = { stepDelayMs: 1000, replyDelayMs: 5000 };
 
@@ -37,12 +38,31 @@ export class FakeDesktop implements DesktopBridge {
   calls: DesktopRequest[] = [];
   apps: InstalledApp[] = FAKE_APPS;
   defaultBrowser = 'Safari';
+  /** 'dry' (default): nothing opens; 'real': reports a real open; 'fail': the open fails. */
+  outcome: 'dry' | 'real' | 'fail' = 'dry';
   async execute(request: DesktopRequest) {
     this.calls.push(request);
-    const what = request.tool === 'open_url' ? request.url : request.tool === 'open_app' ? request.app.name : request.browser.name;
+    if (this.outcome === 'fail') return { ok: false as const, error: 'open exited with code 1' };
+    if (this.outcome === 'real') return { ok: true as const, detail: 'Opened it', dryRun: false };
+    const what = request.tool === 'open_url' ? request.url : request.tool === 'open_app' ? request.app.name : request.tool === 'play_spotify' ? request.name : request.browser.name;
     return { ok: true as const, detail: request.tool === 'open_private' ? `Would open a private window in ${what}` : `Would open ${what}`, dryRun: true };
   }
+  /** Spotify library stand-in (D-065); null → lookups fail as if Spotify weren't connected. */
+  playlists: SpotifyPlaylist[] | null = [
+    { name: 'Study Mix', uri: 'spotify:playlist:AAAAAAAAAAAAAAAAAAAAAA', owner: 'me' },
+    { name: 'Lofi Morning', uri: 'spotify:playlist:BBBBBBBBBBBBBBBBBBBBBB', owner: 'me' },
+    { name: 'Lofi Night', uri: 'spotify:playlist:CCCCCCCCCCCCCCCCCCCCCC', owner: 'me' },
+  ];
   async resolve(req: ResolveRequest): Promise<ResolveResult> {
+    if (req.role === 'spotify') {
+      const link = parseSpotifyLink(req.name);
+      if (link) return { kind: 'media', name: 'that Spotify link', uri: link, owner: null, source: 'link' };
+      if (!this.playlists) return { kind: 'none', reason: "Spotify isn't connected (Settings → Spotify)." };
+      const p = matchPlaylist(req.name, this.playlists);
+      if (p.kind === 'one') return { kind: 'media', name: p.playlist.name, uri: p.playlist.uri, owner: p.playlist.owner, source: 'library' };
+      if (p.kind === 'many') return { kind: 'many', choices: p.choices.map((c) => c.name) };
+      return { kind: 'none', reason: `I couldn't find a Spotify playlist called "${req.name}".` };
+    }
     const m = matchApp(req.name || (req.role === 'browser' ? this.defaultBrowser : ''), this.apps);
     if (m.kind === 'none') return { kind: 'none', reason: `I couldn't find ${req.role === 'browser' ? 'a browser' : 'an app'} called "${req.name}" on this Mac.` };
     if (m.kind === 'many') return { kind: 'many', choices: m.choices.map((a) => a.name) };

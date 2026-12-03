@@ -30,6 +30,12 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
   { agent: 'desktop', capability: 'open_app', description: 'Open any installed app on this Mac. instruction = the app name as the user said it.', baseTier: 'auto' },
   {
     agent: 'desktop',
+    capability: 'play_spotify',
+    description: 'Play a Spotify playlist in the Spotify app (opening Spotify if needed). instruction = the playlist name exactly as the user said it, or the Spotify link they gave.',
+    baseTier: 'auto',
+  },
+  {
+    agent: 'desktop',
     capability: 'open_private',
     description: 'Open a private (incognito) browser window, blank or with one http(s) page. instruction = "url=<http(s) url or empty>; browser=<browser name or empty>". Leave browser empty unless the user named one.',
     baseTier: 'auto',

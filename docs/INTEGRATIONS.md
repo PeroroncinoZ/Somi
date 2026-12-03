@@ -190,3 +190,36 @@ Test performed and observed result:
   - Local counters: 1,851 characters, 53.1 s.
   - Not exercised live: the denial path, a bad key, quota or rate limits.
 Status: **verified-live** (push-to-talk speech to text; text to speech with an account voice). Connection state: demo (fixture), unconfigured (no key) or live (key stored).
+
+## Spotify (D-065)
+Product / account type: the user's own Spotify account, plus a Spotify developer app the user registers at developer.spotify.com/dashboard. Somi has no Spotify app of its own and ships no Client ID.
+Required capability: find a playlist by name (yours first, then public), and start it in the Spotify Mac app.
+Official documentation verified (2026-12-03):
+- February 2026 Development Mode changes: https://developer.spotify.com/documentation/web-api/tutorials/february-2026-migration-guide and https://developer.spotify.com/documentation/web-api/references/changes/february-2026
+  - "All Development Mode apps require the app owner to have an active Spotify Premium subscription." If it lapses, the app stops working.
+  - 5 users per new app. Other users must be added under User Management.
+  - Still available: `GET /me/playlists` and `GET /search`. For search, the `limit` maximum was reduced from 50 to 10 (default 5). `GET /users/{id}/playlists` was removed.
+- PKCE: https://developer.spotify.com/documentation/web-api/tutorials/code-pkce-flow
+  - `GET https://accounts.spotify.com/authorize` with `client_id`, `response_type=code`, `redirect_uri`, `state`, `scope`, `code_challenge_method=S256` and `code_challenge`.
+  - `POST https://accounts.spotify.com/api/token` with `grant_type=authorization_code`, `code`, `redirect_uri`, `client_id` and `code_verifier`. No client secret.
+- Refresh: https://developer.spotify.com/documentation/web-api/tutorials/refreshing-tokens
+  - Send `grant_type=refresh_token`, `refresh_token` and `client_id`. Keep the old refresh token if none is returned.
+  - `invalid_grant` means expired or revoked.
+  - Access tokens last 1 hour; refresh tokens last 6 months (concepts/access-token).
+- Redirect URI: https://developer.spotify.com/documentation/web-api/concepts/redirect_uri
+  - "`localhost` is not allowed."
+  - A loopback IP literal registered without a port can take "the dynamically assigned port number" in the request. **In practice the dashboard rejected `http://127.0.0.1/callback` as "not secure"** (the user tried it, 2026-12-03), so Somi uses a fixed port: `http://127.0.0.1:47823/callback`.
+- Scopes: `GET /me/playlists` lists `playlist-read-private`. Somi also asks for `playlist-read-collaborative`. Search lists no scope.
+- Spotify Mac app scripting: the app's own dictionary (`sdef /Applications/Spotify.app`, read on this Mac) has `play track` ("Start playback of a track in the given context"), `player state`, `pause`, `next track` and similar commands.
+Not confirmed:
+- Whether `play track` with a playlist context starts playback for a Spotify Free account. Somi reports Spotify's own player state either way.
+- Whether search results can contain null entries. Somi skips nulls defensively.
+Authentication mechanism: PKCE in the system browser; the Client ID and tokens are encrypted with safeStorage in main. There is no revoke endpoint: Disconnect deletes the local tokens and points to spotify.com/account/apps.
+Interface: main only (`src/main/spotify/`). The runtime asks main to resolve a name (`desktop.resolve` role `spotify`) and to play a validated URI (`play_spotify`).
+Data sent: the playlist name as typed (for a search) and the access token. Nothing goes to the model except the user's own words.
+Tests performed: automated only, with fakes:
+- `tests/unit/spotify.test.ts`: link parsing, matching, the PKCE request shapes, refresh and `invalid_grant`, paging and the foreign-`next` guard, the search cap, 401/403, the osascript argv split, paused ≠ playing, Automation denied.
+- `tests/integration/desktop-powers.test.ts`: the "play …" commands and the model route.
+- No live Spotify request or playback was run (no developer app or Client ID exists yet).
+Status: **implemented, not verified live.** Connection state: unconfigured (no Client ID or not signed in), live (signed in, live mode). Demo mode makes no Spotify request; pasted links still play.
+

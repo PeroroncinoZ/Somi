@@ -79,6 +79,7 @@ export function createRuntime(opts: RuntimeOptions): Runtime {
   const clock = opts.clock ?? systemClock;
   const db = openDatabase(join(opts.dataDir, DB_FILENAME));
   const prefsRepo = new Repository(db);
+  prefsRepo.migrateDoorbellDefault(clock.now().toISOString());
   const mode: 'demo' | 'live' = opts.mode ?? (opts.forceDemo ? 'demo' : prefsRepo.getPreferences().liveMode ? 'live' : 'demo');
   // In demo mode the Muse adapter gets a bridge that refuses everything.
   const google = mode === 'live' ? (opts.google ?? NO_GOOGLE) : NO_GOOGLE;
