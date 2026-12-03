@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { AppIdSchema } from '../shared/desktop';
 
 /**
  * Local, non-secret configuration. Looked up (first match wins) at
@@ -11,12 +10,8 @@ import { AppIdSchema } from '../shared/desktop';
  */
 export const SomiConfig = z.object({
   mode: z.enum(['demo', 'live']).default('demo'),
-  desktop: z
-    .object({
-      allowedApps: z.array(AppIdSchema).default(['safari', 'calendar', 'notes', 'finder']),
-      dryRun: z.boolean().default(false),
-    })
-    .default({ allowedApps: ['safari', 'calendar', 'notes', 'finder'], dryRun: false }),
+  // Installed apps are the allowlist (D-060). An old "allowedApps" key is ignored (zod strips unknown keys).
+  desktop: z.object({ dryRun: z.boolean().default(false) }).default({ dryRun: false }),
   modelProvider: z.object({ provider: z.string(), model: z.string() }).partial().optional(),
 });
 export type SomiConfig = z.infer<typeof SomiConfig>;

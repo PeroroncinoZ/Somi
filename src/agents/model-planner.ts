@@ -8,12 +8,12 @@
  *   approval tier, and builds ordinary tasks with the existing planners.
  *   The model proposes; code decides what runs and what needs approval.
  */
-import { DEFAULT_PACING, planDemoRequest, planOpenApp, planOpenUrl, type DemoPacing, type Plan } from './demo-planner';
+import { DEFAULT_PACING, planBrowserWindow, planDemoRequest, planOpenAppNamed, planOpenUrl, type DemoPacing, type DesktopPlanning, type Plan } from './demo-planner';
 import { findCapability, tierFor, type Tier } from './capabilities';
 import { planInstinctTask, planMuseTask } from './muse-planner';
 import { COURSE_CALENDAR_KIND, planCourseCalendarLive } from './course-calendar';
 import { parseWorkflowInstruction } from '../shared/course-date';
-import { normalizeUrl, resolveAppId } from '../shared/desktop';
+import { normalizeUrl, parseBrowserInstruction } from '../shared/desktop';
 import { MAX_INSTRUCTION_LENGTH, museSettingsComplete, sheetSettingsComplete } from '../shared/muse';
 import { PlannerOutput, redactForModel, type ModelBridge, type ModelErrorCode, type ModelResult, type ModelUsage, type PlannerStep } from '../shared/model';
 import type { Preferences } from '../shared/schemas';
@@ -37,6 +37,8 @@ export interface PlanContext {
   pacing?: DemoPacing;
   /** Google connected etc., for Muse/Instinct steps. */
   bridgeReady: () => Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Installed-app resolution through main (D-060). */
+  desktop: DesktopPlanning;
   /** null when a model call may be made; otherwise the reason it may not (budget). */
   modelAllowed: () => string | null;
   recordUsage: (purpose: 'plan' | 'phrase', outcome: string, usage: ModelUsage | undefined) => void;
@@ -64,7 +66,7 @@ function fromPlan(plan: Plan): TurnPlan {
 export class DeterministicProvider implements ModelProvider {
   readonly kind = 'deterministic' as const;
   async plan(ctx: PlanContext): Promise<TurnPlan> {
-    return fromPlan(planDemoRequest(ctx.text, ctx.now, ctx.pacing ?? DEFAULT_PACING));
+    return fromPlan(await planDemoRequest(ctx.text, ctx.now, ctx.pacing ?? DEFAULT_PACING, ctx.desktop));
   }
   async phrase(): Promise<string | null> {
     return null;
@@ -125,18 +127,22 @@ export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ 
   const instruction = step.instruction.trim();
 
   if (step.agent === 'desktop') {
-    let plan: TaskPlan;
+    let built: Plan;
     if (step.capability === 'open_url') {
       const url = normalizeUrl(instruction);
       if (!url) return { problem: `"${instruction.slice(0, 80)}" isn't a web address I can open.` };
-      plan = planOpenUrl(url);
+      built = planOpenUrl(url);
+    } else if (step.capability === 'open_app') {
+      built = await planOpenAppNamed(instruction, ctx.desktop);
     } else {
-      const app = resolveAppId(instruction);
-      if (!app) return { problem: `"${instruction.slice(0, 40)}" isn't one of the apps I'm allowed to open.` };
-      plan = planOpenApp(app);
+      const parts = parseBrowserInstruction(instruction);
+      if (!parts) return { problem: "I couldn't tell which page or browser you meant, so I didn't open anything." };
+      built = await planBrowserWindow(step.capability === 'open_private' ? 'open_private' : 'open_url_in', parts.url, parts.browser, ctx.desktop);
     }
+    if (built.kind !== 'task') return { problem: built.reply };
+    const plan = built;
     // Local actions have no approval card; anything that would need one becomes an explicit fixed command.
-    if (tier !== 'auto') return { problem: `I'd rather you confirm that one yourself: type "Open ${instruction.slice(0, 80)}".` };
+    if (tier !== 'auto') return { problem: step.capability === 'open_private' ? "I'd rather you confirm that one yourself: type \"open a private window\" with the address." : `I'd rather you confirm that one yourself: type "Open ${instruction.slice(0, 80)}".` };
     return { plan: { ...plan, grantSource: 'policy:auto' }, tier };
   }
 

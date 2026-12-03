@@ -43,6 +43,8 @@ function setup() {
     'voice:list-voices': vi.fn(() => null),
     'voice:set-ptt': vi.fn(() => null),
     'voice:preview': vi.fn(() => null),
+    'desktop:apps': vi.fn(() => null),
+    'desktop:refresh-apps': vi.fn(() => null),
   } satisfies IpcHandlers;
   const dispatch = createIpcDispatcher(handlers, makeTrustedUrlCheck(RENDERER, null));
   return { handlers, dispatch };
@@ -99,6 +101,7 @@ describe('renderer → main IPC boundary', () => {
     ['a malformed session id', 'voice:transcribe', { sessionId: '../x', audio: new Uint8Array(10), mime: 'audio/webm', durationMs: 1000 }],
     ['text to speak sent by the renderer', 'voice:stop', { text: 'say this' }],
     ['text smuggled into the preview', 'voice:preview', { text: 'say this instead' }],
+    ['an app path smuggled into the app list refresh', 'desktop:refresh-apps', { path: '/bin/sh' }],
     ['shell-like push-to-talk shortcut', 'voice:set-ptt', { accelerator: 'Alt+Space; say hi' }],
     ['voice settings without a voice model', 'prefs:update', { voice: { speakReplies: true } }],
   ])('rejects %s without calling any handler', async (_label, channel, payload) => {

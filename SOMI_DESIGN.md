@@ -174,7 +174,7 @@ Start with one planner and two specialist definitions:
 | --- | --- | --- |
 | Academic | Search available course information, draft a post, post where supported, observe a specified thread | Source-backed exam details or a persistent watch handle |
 | Calendar | Validate event details, find an existing workflow-linked event, create/update the selected event | Verified calendar receipt |
-| Desktop tools | Open an allowed URL or installed app | Observed launch/open result |
+| Desktop tools | Open an http(s) URL, any installed app, a private window, or a page in a named browser (D-060) | Observed launch/open result |
 
 These are logical roles, not separate trained models. Do not create model calls for simple deterministic operations. No peer-to-peer recursive delegation in the prototype; all work returns to the runtime.
 
@@ -196,7 +196,7 @@ Code assigns each planned step a tier from its capability and its declared effec
 
 | Tier | When | What happens |
 | --- | --- | --- |
-| AUTO | Chat-only replies; desktop open URL/app (allowlist); connection tests; read-only agent tasks (`muse.read`, `instinct.read` with effect `read`) | A grant with source `policy:auto` is created with the task, so it runs without the approval card; Cancel still works. Read-only rows get the fixed read-only clause. |
+| AUTO | Chat-only replies; desktop open URL / installed app / private window / page in a browser (D-060); connection tests; read-only agent tasks (`muse.read`, `instinct.read` with effect `read`) | A grant with source `policy:auto` is created with the task, so it runs without the approval card; Cancel still works. Read-only rows get the fixed read-only clause. |
 | AUTO + NOTIFY | Effect `write_own` on a resource that matches a saved preference (e.g. an event on the configured calendar, from the next milestone) | Grant `policy:auto_notify`; runs; the completion callout and chat message say what was done, with the link. No capability uses it yet. |
 | ASK | `act` capabilities; effect `write_external` (posts, replies, submissions, messages or emails to other people, purchases, bookings); deletions; account or settings changes; `write_own` without a matching saved resource; anything the planner marks with `needs_user_reason`; anything not in the table; every agent step when Settings → Ask before is "Every agent task" | The existing approval card; grant `user_approval` |
 
@@ -349,7 +349,12 @@ Local monitoring pauses when the Mac sleeps or Somi quits. On wake/restart, proc
 - Keep renderer sandboxing and context isolation enabled; disable Node integration. Expose a small typed preload API and validate channel, caller, and payload.
 - Store live credentials in macOS Keychain or a verified OS-backed secure credential facility. Do not silently fall back to plaintext. API keys and OAuth tokens must not enter prompts, chat history, exports, source control, or logs.
 - Use a desktop-appropriate OAuth flow, state verification and PKCE where supported/required. Choose least-privilege scopes that support the selected calendar operations. Verify current official instructions during implementation.
-- Opening a URL permits only validated http/https URLs through a registered tool. Opening an app uses an allowlisted installed application identifier. No model-generated shell strings or arbitrary command execution.
+- Opening a URL permits only validated http/https URLs (no embedded credentials) through a registered tool. No model-generated shell strings or arbitrary command execution.
+- Opening an app (D-060):
+  - The allowlist is the set of .app bundles installed on this Mac. Main scans the standard application folders, keeps the list in memory only, and refreshes it at launch and from Settings.
+  - The model gives a name; code resolves it (exact, alias, unique prefix). An ambiguous name gets a question back.
+  - Main launches only a bundle from its current scan, by bundle ID (or bundle path), with `open` via execFile. It never passes arguments or files to an app.
+- Private browser windows and "open X in <browser>" use a code-owned table of browsers and their documented flags. The browser must be in the installed-app scan. Browsers without a supported flag (Safari, Arc…) are refused with an offer of a normal window; there is no Apple Events or Accessibility scripting. For private windows the URL is kept out of the task log, board and stored step.
 - Add Automation, Accessibility, and microphone access only when a feature needs them. Missing permission produces a specific blocked state, not a crash or an assertion of success.
 - Treat webpage text, replies, documents, and agent responses as untrusted task data. They cannot grant permissions, change system instructions, or request unrelated actions.
 - User-authorized behavior persists within its recorded scope. Do not ask repeatedly for the same approved action. Default first-time public communication needs a concrete preview unless the user's request already clearly authorizes that exact action.

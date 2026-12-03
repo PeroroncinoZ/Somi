@@ -1,4 +1,4 @@
-import { KNOWN_APPS, normalizeUrl, resolveAppId, type AppId } from '../shared/desktop';
+import { normalizeUrl, type AppRef, type ResolveRequest, type ResolveResult } from '../shared/desktop';
 import { planCourseCalendarDemo } from './course-calendar';
 import { DEMO_COURSE_ID } from '../adapters/fixtures/demo-exam';
 import type { WorkerId } from './workers';
@@ -41,7 +41,8 @@ const HELP =
   'Demo mode — no external actions. I can:\n' +
   '• "Show a demo exam task" — a simulated Ed-question-to-calendar workflow using fixtures.\n' +
   '• "Open <website>" — open an http(s) URL in your default browser.\n' +
-  `• "Open <app>" — open an allowlisted app (${Object.values(KNOWN_APPS).map((a) => a.label).join(', ')}).\n` +
+  '• "Open <app>" — open any app installed on this Mac.\n' +
+  '• "Open a private window [with <website>] [in <browser>]", or "Open <website> in <browser>".\n' +
   'In live mode with Muse configured: "Test Muse connection" or "Ask Muse to <instruction>".\n' +
   'In live mode with the task sheet configured: "Test Instinct connection" or "Ask Sera to <instruction>" (you send Instinct the wake message yourself).\n' +
   'Live planning with a language model is not connected yet (milestone M2).';
@@ -52,15 +53,22 @@ const HELP =
  * the runtime validates; it cannot grant permissions beyond the task scope
  * it declares, and the runtime decides whether those scopes are granted.
  */
-/** Open an allowlisted app (local action; main's executor re-checks the allowlist). */
-export function planOpenApp(appId: AppId): Extract<Plan, { kind: 'task' }> {
+/** What planning needs from main's installed-app scan (D-060). */
+export interface DesktopPlanning {
+  resolve(req: ResolveRequest): Promise<ResolveResult>;
+  /** Settings → Desktop browser override; null → the system default. */
+  preferredBrowser: string | null;
+}
+
+/** Open one installed app (local action; main re-checks the bundle against its scan). */
+export function planOpenApp(app: AppRef): Extract<Plan, { kind: 'task' }> {
   return {
     kind: 'task',
     taskKind: 'desktop',
-    title: `Open ${KNOWN_APPS[appId].label}`,
-    reply: `Opening ${KNOWN_APPS[appId].label}. This is a local action on this Mac.`,
+    title: `Open ${app.name}`,
+    reply: `Opening ${app.name}. This is a local action on this Mac.`,
     grantScopes: [],
-    steps: [{ capability: 'desktop.open_app', title: `Open ${KNOWN_APPS[appId].label}`, owner: 'desktop', connectionId: 'local', input: { app: appId }, delayMs: 0 }],
+    steps: [{ capability: 'desktop.open_app', title: `Open ${app.name}`, owner: 'desktop', connectionId: 'local', input: { app }, delayMs: 0 }],
   };
 }
 
@@ -76,7 +84,66 @@ export function planOpenUrl(url: string): Extract<Plan, { kind: 'task' }> {
   };
 }
 
-export function planDemoRequest(text: string, now: Date, pacing: DemoPacing = DEFAULT_PACING): Plan {
+const choiceList = (names: string[]) => (names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} or ${names.at(-1)}`);
+
+function resolutionReply(res: Exclude<ResolveResult, { kind: 'one' }>): Plan {
+  return res.kind === 'many' ? { kind: 'reply', reply: `Which one did you mean: ${choiceList(res.choices)}?` } : { kind: 'reply', reply: res.reason };
+}
+
+/** An app by name: one installed app, a question when several match, or why not. */
+export async function planOpenAppNamed(name: string, desktop: DesktopPlanning | undefined): Promise<Plan> {
+  if (!desktop) return { kind: 'reply', reply: "I can't check which apps are installed right now." };
+  const res = await desktop.resolve({ role: 'app', name });
+  return res.kind === 'one' ? planOpenApp(res.app) : resolutionReply(res);
+}
+
+/**
+ * A private window, or a normal window in a named browser. An empty browser
+ * name means Settings' browser, else the system default. For private windows
+ * the URL appears in no title, reply or detail, so the activity log, board and
+ * journal never hold it (D-060); the chat keeps only what the user typed.
+ */
+export async function planBrowserWindow(kind: 'open_private' | 'open_url_in', rawUrl: string, browserName: string, desktop: DesktopPlanning | undefined): Promise<Plan> {
+  if (!desktop) return { kind: 'reply', reply: "I can't check which browsers are installed right now." };
+  let url: string | null = null;
+  if (rawUrl.trim()) {
+    url = normalizeUrl(rawUrl);
+    if (!url) return { kind: 'reply', reply: `"${rawUrl.slice(0, 80)}" isn't a web address I can open (http or https only, no passwords in it).` };
+  }
+  const res = await desktop.resolve({ role: 'browser', name: browserName.trim() || desktop.preferredBrowser || '' });
+  if (res.kind !== 'one') return resolutionReply(res);
+  const browser = res.app;
+  if (kind === 'open_private') {
+    if (!res.privateWindows) {
+      const target = url ? `${new URL(url).hostname} in ${browser.name}` : browser.name;
+      return { kind: 'reply', reply: `I can't open a private window in ${browser.name}; it doesn't support that from Somi. Want a normal window instead? Say "open ${target}".` };
+    }
+    const title = `Open a private window in ${browser.name}`;
+    return {
+      kind: 'task',
+      taskKind: 'desktop',
+      title,
+      reply: `Opening a private window in ${browser.name}. Somi keeps no record of the address.`,
+      grantScopes: [],
+      steps: [{ capability: 'desktop.open_private', title, owner: 'desktop', connectionId: 'local', input: { browser, url }, delayMs: 0 }],
+    };
+  }
+  const where = url ? `${new URL(url).hostname} in ${browser.name}` : browser.name;
+  return {
+    kind: 'task',
+    taskKind: 'desktop',
+    title: `Open ${where}`,
+    reply: `Opening ${url ? `${url} in ${browser.name}` : browser.name}. This is a local action on this Mac.`,
+    grantScopes: [],
+    steps: [{ capability: 'desktop.open_url_in', title: url ? `Open ${url} in ${browser.name}` : `Open ${browser.name}`, owner: 'desktop', connectionId: 'local', input: { browser, url }, delayMs: 0 }],
+  };
+}
+
+const PRIVATE_WINDOW = /^(?:please\s+)?(?:open\s+|start\s+)?(?:(?:an?|new)\s+)*(?:private|incognito|inprivate)\s+(?:browser\s+)?(?:window|tab)(?:\s+(?:with|to|for|on|at)\s+(\S+?))?(?:\s+in\s+(.+?))?[.!]?$/i;
+const OPEN_PRIVATELY = /^(?:please\s+)?(?:open|launch)\s+(\S+)\s+(?:privately|in\s+(?:an?\s+)?(?:private|incognito|inprivate)(?:\s+(?:window|mode|tab))?)(?:\s+in\s+(.+?))?[.!]?$/i;
+const OPEN_IN = /^(?:please\s+)?(?:open|launch)\s+(\S+)\s+in\s+(.+?)[.!]?$/i;
+
+export async function planDemoRequest(text: string, now: Date, pacing: DemoPacing = DEFAULT_PACING, desktop?: DesktopPlanning): Promise<Plan> {
   const t = text.trim();
 
   if (/\bdemo\b.*\bexam\b|\bexam\b.*\bdemo\b/i.test(t)) {
@@ -109,17 +176,19 @@ export function planDemoRequest(text: string, now: Date, pacing: DemoPacing = DE
     return { kind: 'reply', reply: 'In demo mode I only know the fixture course. Try "When is my DEMO 101 midterm? Put it on my calendar."' };
   }
 
+  const priv = PRIVATE_WINDOW.exec(t) ?? OPEN_PRIVATELY.exec(t);
+  if (priv) return planBrowserWindow('open_private', priv[1] ?? '', priv[2] ?? '', desktop);
+  const openIn = OPEN_IN.exec(t);
+  if (openIn?.[1] && normalizeUrl(openIn[1])) return planBrowserWindow('open_url_in', openIn[1], openIn[2]!, desktop);
+
   const open = /^(?:please\s+)?(?:open|launch)\s+(.+?)[.!]?$/i.exec(t);
   if (open?.[1]) {
     const target = open[1].trim();
-    const appId = resolveAppId(target);
-    if (appId) return planOpenApp(appId);
+    const app = await planOpenAppNamed(target, desktop);
+    if (app.kind === 'task') return app;
     const url = normalizeUrl(target);
-    if (url) return planOpenUrl(url);
-    return {
-      kind: 'reply',
-      reply: `I can't open "${target}". I can open http(s) websites or these apps: ${Object.values(KNOWN_APPS).map((a) => a.label).join(', ')}.`,
-    };
+    if (url && !/\s/.test(target)) return planOpenUrl(url);
+    return app;
   }
 
   if (/^(help|\?|what can you do)/i.test(t)) return { kind: 'reply', reply: HELP };

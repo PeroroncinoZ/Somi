@@ -13,6 +13,7 @@ import { checkHeadsUpTab } from './heads-up-check';
 import { CalloutController } from './callouts';
 import { loadConfig } from './config';
 import { DesktopExecutor } from './desktop-tools';
+import { InstalledAppCatalog } from './installed-apps';
 import { MessagesExecutor } from './messages';
 import { API_KEY_PATTERN, ClaudeService } from './claude';
 import { GoogleAuth, GoogleAuthError } from './google/oauth';
@@ -58,14 +59,29 @@ async function main(): Promise<void> {
   const preload = join(__dirname, '../preload/index.cjs');
   const isTrustedUrl = makeTrustedUrlCheck(rendererFile, devUrl);
 
+  // Installed apps are the open_app allowlist (D-060): scanned now and on demand, kept in memory only.
+  const appCatalog = new InstalledAppCatalog();
+  if (process.platform === 'darwin') void appCatalog.refresh().catch(() => {});
   const desktop = new DesktopExecutor(
     {
       platform: process.platform,
       openExternal: (url) => shell.openExternal(url),
       execFile: async (file, args) => void (await execFileAsync(file, args)),
+      apps: () => appCatalog.ready(),
+      defaultBrowserName: () => app.getApplicationNameForProtocol('https://'),
     },
-    { allowedApps: config.desktop.allowedApps, dryRun: config.desktop.dryRun },
+    { dryRun: config.desktop.dryRun },
   );
+
+  const desktopAppsView = async () => {
+    await appCatalog.ready();
+    return {
+      count: appCatalog.list().length,
+      scannedAt: appCatalog.scannedAt?.toISOString() ?? null,
+      browsers: await desktop.browsers(),
+      defaultBrowser: app.getApplicationNameForProtocol('https://') || null,
+    };
+  };
 
   const windows = new WindowManager(
     { file: rendererFile, devUrl, preload },
@@ -517,6 +533,11 @@ async function main(): Promise<void> {
       },
       'voice:test-key': () => voice.testKey(),
       'voice:preview': () => voice.preview(),
+      'desktop:apps': async () => desktopAppsView(),
+      'desktop:refresh-apps': async () => {
+        await appCatalog.refresh();
+        return desktopAppsView();
+      },
       'voice:list-voices': () => voice.listVoices(),
       'voice:set-ptt': async (req) => {
         const status = pttShortcut.apply(req.accelerator);

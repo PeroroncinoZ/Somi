@@ -5,7 +5,7 @@
  */
 import type {} from 'electron'; // types for process.parentPort only
 import { MainToRuntime, type RuntimeToMain } from '../shared/runtime-protocol';
-import { DesktopResult, type DesktopRequest } from '../shared/desktop';
+import type { DesktopRequest, DesktopResult, ResolveRequest, ResolveResult } from '../shared/desktop';
 import type { GoogleOp, GoogleOpResult } from '../shared/muse';
 import type { MessagesBridge, WakeSendRequest, WakeSendResult } from '../shared/messages';
 import type { ModelBridge, ModelRequest, ModelResult } from '../shared/model';
@@ -22,6 +22,7 @@ const dataDir = process.env.SOMI_DATA_DIR;
 let runtime: Runtime | null = null;
 let desktopSeq = 0;
 const pendingDesktop = new Map<number, (r: DesktopResult) => void>();
+const pendingResolve = new Map<number, (r: ResolveResult) => void>();
 let googleSeq = 0;
 const pendingGoogle = new Map<number, (r: GoogleOpResult) => void>();
 let messagesSeq = 0;
@@ -57,6 +58,20 @@ const desktop = {
         resolve(r);
       });
       send({ type: 'desktop.request', id, request });
+    });
+  },
+  resolve(request: ResolveRequest): Promise<ResolveResult> {
+    const id = ++desktopSeq;
+    return new Promise<ResolveResult>((resolve) => {
+      const timer = setTimeout(() => {
+        pendingResolve.delete(id);
+        resolve({ kind: 'none', reason: "Main didn't answer in time, so I couldn't check the installed apps." });
+      }, 15_000);
+      pendingResolve.set(id, (r) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+      send({ type: 'desktop.resolve', id, request });
     });
   },
 };
@@ -138,6 +153,11 @@ port.on('message', async (event: { data: unknown }) => {
   if (msg.type === 'desktop.response') {
     pendingDesktop.get(msg.id)?.(msg.result);
     pendingDesktop.delete(msg.id);
+    return;
+  }
+  if (msg.type === 'desktop.resolved') {
+    pendingResolve.get(msg.id)?.(msg.result);
+    pendingResolve.delete(msg.id);
     return;
   }
   if (msg.type === 'google.response') {

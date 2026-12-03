@@ -55,6 +55,8 @@ const api: SomiApi = {
   listVoices: () => invoke('voice:list-voices'),
   setPttShortcut: (accelerator) => invoke('voice:set-ptt', { accelerator }),
   previewVoice: () => invoke('voice:preview'),
+  desktopApps: () => invoke('desktop:apps'),
+  refreshDesktopApps: () => invoke('desktop:refresh-apps'),
   onVoicePtt: (cb) => subscribe('voice:ptt', cb),
   onVoicePlay: (cb) => subscribe('voice:play', cb),
   onVoiceStop: (cb) => subscribe('voice:stop-playback', () => cb()),

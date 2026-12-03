@@ -13,6 +13,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | M2 — Live model planner and approval policy (user-scoped) | complete; **live test passed 2026-12-02** (wording bug found live, fixed in D-044) |
 | Course date → calendar (Sera finds it, Seori adds it) (user-scoped; replaces M3, covers M4/M5 course-date parts) | complete; **live test passed 2026-12-02** (all-day event) |
 | M6 — Voice (ElevenLabs, push-to-talk) | complete; **live voice test passed 2026-12-02** after two live fixes (D-058, D-059); some manual checks still pending (listed in its section) |
+| Desktop powers: any installed app, private windows (user request, D-060) | complete; **live check passed 2026-12-03** (TextEdit, Chrome incognito with example.com) |
 | M7 | pending (M3/M4/M5 reconciled in IMPLEMENTATION_PLAN.md) |
 
 ## M0 — Repository, contracts, and fixtures (complete)
@@ -548,3 +549,52 @@ Scope (user): voice in and out for Somi's existing chat; Muse and Instinct only,
 ### Exact next action
 1. Run the manual checks above and tell me the results (no key in chat).
 2. Next milestone: M7 (personal distribution readiness: packaging, `NSMicrophoneUsageDescription` via `build/mac-info.plist`, signing if you choose to distribute).
+
+## Desktop powers: open any installed app, private windows — 2026-12-03 (user request, D-060)
+
+### What works
+- **Any installed app:**
+  - "open vs code", "launch System Settings", "open calc" resolve against the .app bundles found in the five application folders (one level of subfolders). This Mac: 80 apps in 4 ms.
+  - Several matches → "Which one did you mean: …?" (at most 5). No match → Somi says so.
+  - Main launches only a scanned bundle, with `open -b <id>` (or `open -a <bundle path>`).
+  - Settings → Desktop shows the app count and has a **Refresh app list** button.
+- **Private windows:**
+  - "open a private window", "open a private window with example.com in chrome", "open example.com in incognito", or the model's `desktop open_private`.
+  - Flags come from a code-owned table: Chrome, Brave, Chromium, Vivaldi `--incognito`; Edge `--inprivate`; Firefox `--private-window`.
+  - Safari, Arc and other browsers get "not supported" plus an offer of a normal window.
+  - The URL stays out of the task and step titles, the result detail, the activity log and the stored step. The chat keeps what you typed.
+- **A page in a named browser:** "open example.com in Firefox", or the model's `desktop open_url_in`.
+- **Default browser:** Settings → Desktop → "Browser for private windows and links" (default: the system default browser).
+- **Routing:** one new PLAN_SYSTEM rule sends apps, private browsing and "open X in <browser>" to Somi itself (desktop steps), never to Sera or Seori. No app list or settings go into the prompt.
+- **Removed:** `KNOWN_APPS` and the `desktop.allowedApps` config. Old config files still load (test).
+
+### Checks actually executed
+- `npm run typecheck`, `npm run lint`, `npm test` (416 pass), `npm run build`, `npm run test:e2e` (7 pass).
+- **New tests** (fake execFile and a fixed app list; nothing launched):
+  - `tests/unit/desktop-tools.test.ts`:
+    - resolution: exact, alias, prefix, ambiguous, none, and duplicate copies
+    - `../../bin/sh`, `/bin/sh`, a `.command` file, a swapped bundle ID and names with shell characters are all rejected
+    - each browser's flag; Safari is refused with no launch
+    - `javascript:`, `file:` and credential URLs are rejected
+    - private results never contain the URL
+    - scanning real XML and binary Info.plists in a temp folder
+    - an old config's `allowedApps`
+  - `tests/integration/desktop-powers.test.ts`:
+    - fixed commands and model steps end to end
+    - the activity, effects and steps tables hold no URL after a private window (a mutation check confirmed the test fails without the scrub)
+    - the default and Settings browser are used
+    - a raised tier isn't lowered
+- **Live check on this Mac (2026-12-03):**
+  - The built app ran in demo mode with a throwaway data folder and desktop dry run off. I sent "open TextEdit", then "open a private window with https://example.com in chrome".
+  - Both tasks succeeded with `dryRun: false`: `open` exited 0 for TextEdit (`-b com.apple.TextEdit`) and for Chrome (`-na …/Google Chrome.app --args --incognito https://example.com/`).
+  - The second task's stored step had `url: null`, and the activity log held only `desktop.open_private`.
+  - I can't see the screen, so I did not visually confirm that the window was incognito. Please check that it was.
+
+### Not verified
+- Edge's `--inprivate` on macOS: Microsoft documents it only for Windows.
+- Vivaldi, Brave, Chromium and Firefox launches, because they aren't installed here. Installed browsers: Brave Browser, Google Chrome, Safari. Brave wasn't launched.
+- Whether a browser already running with a different profile honors `-n` the same way Chrome did.
+
+### Exact next action
+M7 (Part B of the same request).
+

@@ -183,6 +183,8 @@ export const Preferences = z.object({
   chatStyle: z.enum(['window', 'bubbles']),
   /** Voice (M6): push-to-talk and spoken replies through ElevenLabs. */
   voice: VoiceSettings,
+  /** Browser for private windows and "open … in a browser" when none is named (D-060); null → the system default. */
+  preferredBrowser: z.string().trim().min(1).max(200).nullable(),
 });
 export type Preferences = z.infer<typeof Preferences>;
 
@@ -203,6 +205,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   headsUps: DEFAULT_HEADS_UP_SETTINGS,
   chatStyle: 'window',
   voice: DEFAULT_VOICE_SETTINGS,
+  preferredBrowser: null,
 };
 
 export const PreferencesPatch = Preferences.partial().strict();

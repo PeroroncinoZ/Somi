@@ -27,7 +27,19 @@ export interface CapabilitySpec {
 
 export const CAPABILITIES: readonly CapabilitySpec[] = [
   { agent: 'desktop', capability: 'open_url', description: 'Open one http(s) web page in the default browser. instruction = the URL.', baseTier: 'auto' },
-  { agent: 'desktop', capability: 'open_app', description: 'Open an allowed app on this Mac (Safari, Calendar, Notes, Finder). instruction = the app name.', baseTier: 'auto' },
+  { agent: 'desktop', capability: 'open_app', description: 'Open any installed app on this Mac. instruction = the app name as the user said it.', baseTier: 'auto' },
+  {
+    agent: 'desktop',
+    capability: 'open_private',
+    description: 'Open a private (incognito) browser window, blank or with one http(s) page. instruction = "url=<http(s) url or empty>; browser=<browser name or empty>". Leave browser empty unless the user named one.',
+    baseTier: 'auto',
+  },
+  {
+    agent: 'desktop',
+    capability: 'open_url_in',
+    description: 'Open a web page (or just the browser) in a normal window of a browser the user named. instruction = "url=<http(s) url or empty>; browser=<browser name>".',
+    baseTier: 'auto',
+  },
   { agent: 'muse', capability: 'connection_test', description: 'Check that Seori (Muse) answers through the task sheet. instruction = "".', baseTier: 'auto' },
   {
     agent: 'muse',

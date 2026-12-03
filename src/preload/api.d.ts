@@ -56,6 +56,10 @@ export interface SomiApi {
   setPttShortcut(accelerator: string): Promise<IpcResult>;
   /** Speaks a fixed sample sentence with the chosen voice and model. */
   previewVoice(): Promise<IpcResult>;
+  /** Settings → Desktop: { count, scannedAt, browsers: { name, privateWindows }[], defaultBrowser }. */
+  desktopApps(): Promise<IpcResult>;
+  /** Rescans the application folders, then returns the same view. */
+  refreshDesktopApps(): Promise<IpcResult>;
   onVoicePtt(cb: (e: unknown) => void): () => void;
   onVoicePlay(cb: (e: unknown) => void): () => void;
   onVoiceStop(cb: () => void): () => void;

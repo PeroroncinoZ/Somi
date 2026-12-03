@@ -14,12 +14,12 @@ import { COURSE_CALENDAR_KIND } from '../agents/course-calendar';
 import { calendarMatches, findEventLink, parseAnswerLine, seoriInstruction, workflowKey, type ValidatedDate } from '../shared/course-date';
 import { museResourceScope, parseBridgeIntent, planInstinctTask, planMuseTask } from '../agents/muse-planner';
 import { museSettingsComplete, sheetSettingsComplete } from '../shared/muse';
-import { DEFAULT_PACING, planDemoRequest, type DemoPacing, type Plan } from '../agents/demo-planner';
+import { DEFAULT_PACING, planDemoRequest, type DemoPacing, type DesktopPlanning, type Plan } from '../agents/demo-planner';
 import { ClaudeProvider, DeterministicProvider, type ModelProvider, type PlanContext, type TaskPlan, type TurnPlan } from '../agents/model-planner';
 import type { ModelBridge, ModelUsage } from '../shared/model';
 import { WORKERS, type WorkerId } from '../agents/workers';
 import { deriveCharacterState } from '../shared/character';
-import { DesktopRequest, type DesktopResult } from '../shared/desktop';
+import { DesktopRequest, type DesktopResult, type ResolveRequest, type ResolveResult } from '../shared/desktop';
 import {
   ActionReceipt,
   AgentJob,
@@ -38,8 +38,24 @@ import { checkGrant } from './permissions';
 import { Repository, type StepRow, type TaskRow } from './repository';
 import { assertTransition } from './state-machine';
 
+/** A desktop step's stored input → the request main validates again. */
+function desktopRequestFor(capability: string, input: Record<string, unknown>): unknown {
+  switch (capability) {
+    case 'desktop.open_url':
+      return { tool: 'open_url', url: input.url };
+    case 'desktop.open_app':
+      return { tool: 'open_app', app: input.app };
+    case 'desktop.open_private':
+      return { tool: 'open_private', browser: input.browser, url: input.url ?? null };
+    default:
+      return { tool: 'open_url_in', browser: input.browser, url: input.url ?? null };
+  }
+}
+
 export interface DesktopBridge {
   execute(request: DesktopRequest): Promise<DesktopResult>;
+  /** Installed-app resolution (main owns the scan, D-060). */
+  resolve(request: ResolveRequest): Promise<ResolveResult>;
 }
 
 export interface EngineOptions {
@@ -271,9 +287,14 @@ export class TaskEngine {
       randomBytes: this.opts.randomBytes ?? cryptoRandomBytes,
       pacing: this.opts.pacing,
       bridgeReady: async () => (await this.opts.museReadiness?.()) ?? { ok: false as const, reason: 'Google connection status is unavailable.' },
+      desktop: this.desktopPlanning(),
       modelAllowed: () => this.modelBlockedReason(null),
       recordUsage: (purpose, outcome, usage) => this.recordUsage(null, purpose, outcome, usage),
     };
+  }
+
+  private desktopPlanning(): DesktopPlanning {
+    return { resolve: (req) => this.opts.desktop.resolve(req), preferredBrowser: this.repo.getPreferences().preferredBrowser };
   }
 
   /** Token use in the last 24 h (the budget window). */
@@ -357,7 +378,7 @@ export class TaskEngine {
 
   private async plan(text: string): Promise<Plan> {
     const parsed = parseBridgeIntent(text);
-    if (!parsed) return planDemoRequest(text, this.opts.clock.now(), this.opts.pacing ?? DEFAULT_PACING);
+    if (!parsed) return planDemoRequest(text, this.opts.clock.now(), this.opts.pacing ?? DEFAULT_PACING, this.desktopPlanning());
     const { agent, intent } = parsed;
     const label = agent === 'instinct' ? 'Instinct' : 'Muse';
     if (this.mode !== 'live') {
@@ -697,12 +718,16 @@ export class TaskEngine {
       case 'bridge.manual_wake':
         return this.manualWake(input, upstream);
       case 'desktop.open_url':
-      case 'desktop.open_app': {
-        const req = DesktopRequest.safeParse(
-          step.capability === 'desktop.open_url' ? { tool: 'open_url', url: input.url } : { tool: 'open_app', app: input.app },
-        );
+      case 'desktop.open_app':
+      case 'desktop.open_private':
+      case 'desktop.open_url_in': {
+        const req = DesktopRequest.safeParse(desktopRequestFor(step.capability, input));
         if (!req.success) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'Rejected desktop request.' };
         const res = await this.opts.desktop.execute(req.data);
+        if (req.data.tool === 'open_private' && req.data.url !== null) {
+          // Private means no history: once it ran, the address leaves Somi's database too (D-060).
+          this.repo.updateStep(step.id, { input_json: JSON.stringify({ ...input, url: null }) }, this.nowIso());
+        }
         return res.ok
           ? { kind: 'completed', output: { detail: res.detail, dryRun: res.dryRun }, receipts: [] }
           : { kind: 'failed', code: 'desktop_failed', retryable: false, message: res.error };

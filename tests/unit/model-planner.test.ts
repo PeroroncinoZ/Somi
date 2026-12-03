@@ -6,7 +6,7 @@ import { DEFAULT_MUSE_SETTINGS } from '../../src/shared/muse';
 import { DEFAULT_PREFERENCES, type Preferences } from '../../src/shared/schemas';
 import type { PlannerStep } from '../../src/shared/model';
 import { FakeModel, oneStep } from '../fake-model';
-import { seqBytes } from '../helpers';
+import { FakeDesktop, seqBytes } from '../helpers';
 
 const SHEET = { ...DEFAULT_MUSE_SETTINGS, spreadsheetId: 'FAKEsheetID_0123456789abcdef', sheetName: 'Queue' };
 const PREFS: Preferences = { ...DEFAULT_PREFERENCES, liveMode: true, muse: { ...SHEET, museEmail: 'muse@muse.example', senderEmail: 'me@example.com' } };
@@ -21,6 +21,7 @@ function ctx(over: Partial<PlanContext> = {}): PlanContext & { usage: string[] }
     now: new Date('2026-12-02T18:00:00Z'),
     randomBytes: seqBytes(),
     bridgeReady: async () => ({ ok: true }),
+    desktop: { resolve: (r) => new FakeDesktop().resolve(r), preferredBrowser: null },
     modelAllowed: () => null,
     recordUsage: (purpose, outcome) => usage.push(`${purpose}:${outcome}`),
     usage,

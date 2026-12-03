@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { TuckAfterMinutes, type AppState, type CompanionStyle, type DisplayMode } from '../../shared/schemas';
 import { LiveSettings } from './SettingsLive';
+import { DesktopSection } from './SettingsDesktop';
 import { VoiceSection, voiceConnectionReason } from './SettingsVoice';
 
 const TIME_ZONES: string[] = (() => {
@@ -182,15 +183,17 @@ export function SettingsView({ state }: { state: AppState }) {
           </li>
           <li>
             <div className="conn-head">
-              <strong>Desktop tools (open URL / app)</strong>
+              <strong>Desktop tools (apps, links, private windows)</strong>
               <span className={`badge badge-mode-${state.shell.desktopToolsAvailable ? 'live' : 'unsupported'}`}>{state.shell.desktopToolsAvailable ? 'local' : 'unsupported'}</span>
             </div>
-            <div className="muted">{state.shell.desktopToolsReason ?? 'Opens http(s) URLs and allowlisted apps on this Mac. No shell commands.'}</div>
+            <div className="muted">{state.shell.desktopToolsReason ?? 'Opens http(s) pages, private windows, and any app installed on this Mac. No shell commands.'}</div>
           </li>
         </ul>
       </section>
 
       <VoiceSection state={state} />
+
+      <DesktopSection state={state} />
 
       <section>
         <h2>Privacy</h2>

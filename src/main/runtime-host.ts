@@ -2,6 +2,7 @@ import { utilityProcess, type UtilityProcess } from 'electron';
 import { RuntimeToMain, type MainToRuntime, type RuntimeRequest } from '../shared/runtime-protocol';
 import type { RuntimeSnapshot } from '../shared/schemas';
 import type { DesktopExecutor } from './desktop-tools';
+import type { ResolveResult } from '../shared/desktop';
 import type { GoogleOpResult } from '../shared/muse';
 import type { WakeSendResult } from '../shared/messages';
 import type { ModelResult } from '../shared/model';
@@ -73,6 +74,12 @@ export class RuntimeHost {
           }
           case 'desktop.request':
             void this.desktop.execute(msg.request).then((result) => this.post({ type: 'desktop.response', id: msg.id, result }));
+            break;
+          case 'desktop.resolve':
+            void this.desktop
+              .resolve(msg.request)
+              .catch((): ResolveResult => ({ kind: 'none', reason: "I couldn't read the list of installed apps." }))
+              .then((result) => this.post({ type: 'desktop.resolved', id: msg.id, result }));
             break;
           case 'google.request':
             void this.google

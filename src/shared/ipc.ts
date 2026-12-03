@@ -82,6 +82,9 @@ export const ipcRequestSchemas = {
   'voice:set-ptt': SetShortcutRequest,
   /** Settings: speak a fixed sample sentence with the chosen voice and model. */
   'voice:preview': EmptyRequest,
+  /** Settings → Desktop (D-060): the installed browsers and app count; refresh rescans the app folders. */
+  'desktop:apps': EmptyRequest,
+  'desktop:refresh-apps': EmptyRequest,
 } as const;
 
 export type IpcChannel = keyof typeof ipcRequestSchemas;

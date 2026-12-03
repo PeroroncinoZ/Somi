@@ -207,7 +207,7 @@ describe('task runtime persistence and recovery', () => {
     await drain(rt, clock, { maxMs: 2000 });
     expect(desktop.calls).toEqual([
       { tool: 'open_url', url: 'https://example.com/' },
-      { tool: 'open_app', app: 'calendar' },
+      { tool: 'open_app', app: { name: 'Calendar', bundleId: 'com.apple.iCal', path: '/System/Applications/Calendar.app' } },
     ]);
     expect(rt.engine.snapshot().tasks.every((t) => t.status === 'succeeded')).toBe(true);
     await rt.close();

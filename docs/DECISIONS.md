@@ -367,3 +367,44 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
   4. **Nothing came back:** a recording that never arrived kept Somi "listening" forever. After a release, the window has 15 s to deliver it, or the session is dropped with a message. An expired session never blocks the next press.
 - **Tests:** controller regressions (old timer, delivery watchdog, expired session, a transcription in progress is kept). The e2e voice test now holds, quick-taps, and holds again.
 
+## D-060 — Installed apps are the open_app allowlist; private windows (user request)
+**Date:** 2026-12-03 · **Status:** accepted (user request: "like Jarvis"). Deviates from the fixed app allowlist in AGENTS.md ("validated, allowlisted executors") and SOMI_DESIGN.md §11.
+
+- **What changed:** the fixed `KNOWN_APPS` table (Safari, Calendar, Notes, Finder, Chrome, Music) and the `desktop.allowedApps` config are gone. The allowlist is now **the .app bundles installed on this Mac**.
+  - Main scans `/Applications`, `/Applications/Utilities`, `/System/Applications`, `/System/Applications/Utilities` and `~/Applications`, plus one level of subfolders.
+  - It reads each bundle's name and `CFBundleIdentifier` (XML or binary Info.plist, parsed in code, no `plutil`).
+  - The list is scanned at launch and from Settings → Desktop → Refresh app list. It is kept in memory only.
+  - On this Mac: 80 apps in 4 ms.
+- **What still bounds it:**
+  - The model still sends only a name. Code resolves that name against the scan, case-insensitively, ignoring ".app". It uses a small alias table ("vs code", "chrome", "settings"…) and unique prefixes.
+  - No match → Somi says so. Several matches → Somi asks which one (at most 5).
+  - Resolution happens at planning time through main (the runtime stays network-free and owns no scan). The step stores `{name, bundleId, path}`.
+  - Main re-checks that exact bundle against its current scan before launching. It runs `execFile('/usr/bin/open', ['-b', id])`, or `['-a', bundlePath]` when there is no ID.
+  - Never `--args`, files or shell strings for apps. Paths, `.command` files and names with shell characters never match.
+- **Why this is acceptable:**
+  - Opening an installed app is what the user can already do from Launchpad.
+  - Somi cannot pass arguments or documents to it, so the reach is "launch an app", not "run a command".
+  - The tier stays AUTO. The model can raise it (then Somi asks the user to type the command), never lower it.
+- **Private windows (`desktop open_private`) and a chosen browser (`desktop open_url_in`):**
+  - instruction = `url=<http(s) url or empty>; browser=<name or empty>`.
+  - Empty browser → Settings → Desktop's browser, else the system default (`app.getApplicationNameForProtocol('https://')`), resolved through the same scan.
+  - The URL must pass `normalizeUrl` (http/https, no credentials).
+  - Private: `open -na <browser bundle> --args <flag> [url]`. `-n` starts a new instance so the flag is honored even when the browser is running. The browser hands the window to its running instance.
+  - Normal window: `open -a <browser bundle> [url]`. Only browsers in the table (or the system default) may open pages, so "open x.com in Notes" is refused.
+- **Browser flags** (code-owned table, keyed by bundle ID; checked 2026-12-03):
+
+  | Browser | Flag | Source |
+  | --- | --- | --- |
+  | Chrome, Chromium, Brave | `--incognito` | Chromium's switch list and man page ("Open in incognito mode") |
+  | Vivaldi | `--incognito` | Vivaldi help ("Private Windows") and Vivaldi's own forum (`open … --args --incognito` on macOS) |
+  | Microsoft Edge | `--inprivate` | Microsoft's own answers give it for Windows; Microsoft publishes no macOS switch list, so on macOS it is **unverified** |
+  | Firefox | `--private-window [<url>]` | Firefox source docs, "Command Line Parameters" |
+
+  - Safari, Arc, Opera, Orion, DuckDuckGo and Zen get "private windows aren't supported for it" plus an offer of a normal window. There is no osascript and no Accessibility permission.
+- **Privacy:**
+  - For open_private, the task title, step title, result detail, Somi's reply and the activity log say "Opened a private window in <browser>", without the URL.
+  - Errors never include the URL. There is no effect-journal entry (desktop steps are local).
+  - After the step runs, the URL is also removed from the stored step input.
+  - The chat transcript keeps what the user typed, like any message.
+- **Routing:** PLAN_SYSTEM gains one rule: apps → open_app; incognito, private or "don't save history" → open_private; "open X in <browser>" → open_url_in. These are done by Somi itself, not Sera or Seori. The installed-app list never goes into a prompt.
+- **Migration:** an old config's `desktop.allowedApps` is ignored without a warning (zod drops unknown keys; there is a test for this). The new preference `preferredBrowser` defaults to null.
