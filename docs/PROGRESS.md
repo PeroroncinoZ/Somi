@@ -305,6 +305,10 @@ Run the manual checks above. Next milestone per IMPLEMENTATION_PLAN.md: M2 (live
 - **Checks:** `npm run typecheck`, `npm run lint`, `npm run build`, `npm test` (289 pass, including the new `bubbles` tests for what shows and where the window goes, and IPC rejections for `bubble:layout` / `bubble:compose`), and `npm run test:e2e` (6 pass with and without the art). The new GUI test covers bubble chat: the chat window stays closed, the heads-up goes to the bubbles and not the callout, typing sends and clears, then the working line and the DEMO result, the window sits beside Somi, Hidden hides it, and switching back turns it off. Screenshots were checked for the heads-up, typing, working, the result, the window-mode callout and the chat list.
 - **Manual:** on your desktop, check where the bubbles sit next to Somi (left and right of the screen, and when peeking), and that the shortcut opens the type-here bubble and focuses it.
 
+### Agent rows checked every 10 s at first (2026-12-02, D-050)
+- Muse and Instinct rows are checked 10 s after the wake, then every 10 s (±10% jitter) for 3 minutes, then at the configured interval (default 60 s). At most ~18 extra Sheets reads per task; no model calls.
+- Checks: `npm run typecheck`, `npm run lint`, `npm test` (including the new fast-window test in `tests/integration/muse-bridge.test.ts`), `npm run build` and `npm run test:e2e`, run on this change alone in a clean worktree.
+
 ## M2 — Live model planner and approval policy — 2026-12-02
 
 Scope (user): Somi's own LLM, planning and routing to the existing Muse/Instinct bridges and desktop tools, and the approval policy. Out of scope: voice, the Ed-to-calendar workflow, new integrations, other agents.

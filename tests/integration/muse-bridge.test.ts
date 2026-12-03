@@ -81,6 +81,21 @@ describe('Muse email/Sheets bridge', () => {
     expect(s.google.writes()).toEqual([]);
   });
 
+  it('checks the row every ~10 s for the first 3 minutes, then at the configured interval', async () => {
+    const s = setup();
+    const taskId = await startApproved(s);
+    await until(s.rt, s.clock, () => taskStatus(s.rt, taskId) === 'waiting_external');
+    const gap = () => Date.parse(task(s.rt, taskId).nextCheckAt!) - s.clock.now().getTime();
+    expect(gap()).toBeGreaterThan(0);
+    expect(gap()).toBeLessThanOrEqual(11_000);
+
+    s.clock.advance(200_000); // past the fast window, Muse still pending
+    await s.rt.engine.runDueWork();
+    expect(taskStatus(s.rt, taskId)).toBe('waiting_external');
+    expect(gap()).toBeGreaterThanOrEqual(54_000);
+    expect(gap()).toBeLessThanOrEqual(66_000);
+  });
+
   it('connection test: one row, one email, survives restart while waiting, validates the code', async () => {
     const s = setup();
     const taskId = await startApproved(s);

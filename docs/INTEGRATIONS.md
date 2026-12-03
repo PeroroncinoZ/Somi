@@ -67,7 +67,7 @@ Cancellation and reconciliation behavior:
 - A sent email cannot be reconciled with send-only access. An uncertain send asks the user and never auto-resends.
 Permission and rate-limit constraints:
 - Google scopes: `openid email https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/gmail.send`.
-- Polling defaults to 60 s, well within Sheets per-user read quotas. 429 responses back off and respect Retry-After.
+- Polling: every 10 s for the first 3 minutes after the agent is woken (at most ~18 reads per task), then every 60 s by default; well within Sheets per-user read quotas. 429 responses back off and respect Retry-After.
 - Apps left in Google "Testing" status get refresh tokens that expire after 7 days, so the user must reconnect weekly unless the app is published.
 Test performed and observed result:
 - Automated: fixture tests only (`tests/integration/muse-bridge.test.ts`, fake Google, no network).

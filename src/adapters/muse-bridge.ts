@@ -17,6 +17,8 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   BridgeAgent,
+  FAST_POLL_SEC,
+  FAST_POLL_WINDOW_SEC,
   GmailSendValue,
   GoogleStatusValue,
   MAX_RESULT_LENGTH,
@@ -260,7 +262,8 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
     // Expiry counts from when the agent was woken (email sent, or the user said they sent the wake message).
     const startedAt = sent.success ? Date.parse(sent.data.sentAt) : now.getTime();
     const expiresAt = startedAt + scope.expiryHours * 3600_000;
-    const next = () => this.nextCheck(scope.pollIntervalSec);
+    const inFastWindow = now.getTime() - startedAt < FAST_POLL_WINDOW_SEC * 1000;
+    const next = () => this.nextCheck(inFastWindow ? Math.min(FAST_POLL_SEC, scope.pollIntervalSec) : scope.pollIntervalSec);
 
     let found: { row: number; values: MuseRow } | null;
     try {

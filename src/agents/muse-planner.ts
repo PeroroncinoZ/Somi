@@ -1,5 +1,5 @@
 import { connectionTestInstruction, newMuseTaskId, type MuseScope } from '../adapters/muse-bridge';
-import { MAX_INSTRUCTION_LENGTH, type BridgeAgent, type MuseSettings } from '../shared/muse';
+import { FAST_POLL_SEC, MAX_INSTRUCTION_LENGTH, type BridgeAgent, type MuseSettings } from '../shared/muse';
 import type { InstinctSettings } from '../shared/messages';
 import type { Plan } from './demo-planner';
 
@@ -65,7 +65,7 @@ export function planMuseTask(
     pollIntervalSec: settings.pollIntervalSec,
     expiryHours: settings.expiryHours,
   };
-  const firstCheckMs = Math.min(settings.pollIntervalSec, 30) * 1000;
+  const firstCheckMs = Math.min(settings.pollIntervalSec, FAST_POLL_SEC) * 1000;
   return {
     kind: 'task',
     taskKind: intent.kind === 'connection_test' ? 'muse_connection_test' : 'muse_task',
@@ -115,7 +115,7 @@ export function planInstinctTask(
     pollIntervalSec: settings.pollIntervalSec,
     expiryHours: settings.expiryHours,
   };
-  const firstCheckMs = Math.min(settings.pollIntervalSec, 30) * 1000;
+  const firstCheckMs = Math.min(settings.pollIntervalSec, FAST_POLL_SEC) * 1000;
   const wakeStep = imessageTo
     ? { capability: 'bridge.send_imessage', title: `Send Instinct the wake iMessage (${imessageTo})`, owner: 'instinct' as const, connectionId: 'instinct', input: { scope }, delayMs: 0 }
     : { capability: 'bridge.manual_wake', title: 'You send Instinct the wake message', owner: 'instinct' as const, connectionId: 'local', input: { scope }, delayMs: 0 };

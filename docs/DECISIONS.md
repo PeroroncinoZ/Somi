@@ -251,6 +251,10 @@ The user asked for a switch so Somi never shows an approval card. Settings → M
 - **Unchanged:** unknown capabilities are still refused, and resource-scoped grants still apply.
 - **Residual risk (stated in the confirmation and in Settings):** posts, replies, submissions, messages, emails and calendar changes through Sera and Seori go out with no preview. Cancel stops a running task but can't undo what an agent already did. Agent results still can't create steps or grants (D-042).
 
+
+## D-050 — Check agent rows every 10 s for the first 3 minutes (2026-12-02, user request)
+Live Muse tasks took 45–111 s. The local records showed Muse itself finishing in roughly 30–90 s, and the rest was Somi's schedule: the first check came 30 s after the wake, then once a minute, so a result that landed just after a check waited up to another minute. The first check now comes 10 s after the agent is woken, and later checks every 10 s (±10% jitter) until 3 minutes have passed since the wake; after that the configured interval applies (default 60 s). This affects both Muse and Instinct, since they share the bridge. It costs at most ~18 extra Sheets reads per task and no model calls. Constants: `FAST_POLL_SEC` and `FAST_POLL_WINDOW_SEC` in `src/shared/muse.ts`. Read-error backoff is unchanged.
+
 ## D-049 — Construct heads redrawn in Somi's style; Sera made distinct
 **Date:** 2026-12-02 · **Status:** accepted (user request)
 

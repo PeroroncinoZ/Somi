@@ -61,7 +61,7 @@ export function instinctConnection(mode: 'demo' | 'live', settings: MuseSettings
     mode: 'live',
     reason:
       `Each task needs your approval, then adds a row assigned to "instinct" to "${settings.sheetName}". You send Instinct the wake message yourself ` +
-      `(Somi sends no iMessage or email), then Somi checks the row every ~${settings.pollIntervalSec}s. Instinct updating a sheet row was verified by your hand test; ` +
+      `(Somi sends no iMessage or email), then Somi checks the row every ~10s for 3 minutes, then every ~${settings.pollIntervalSec}s. Instinct updating a sheet row was verified by your hand test; ` +
       `automatic waking and Instinct email intake are unverified and unused. Somi never handles your NetID password or Duo codes.`,
   };
 }
@@ -82,7 +82,7 @@ export function museConnection(mode: 'demo' | 'live', settings: MuseSettings): C
     id: 'muse-bridge',
     label: 'Muse (email + Google Sheet)',
     mode: 'live',
-    reason: `Each task needs your approval, then adds a row to "${settings.sheetName}", emails ${settings.museEmail} from ${settings.senderEmail}, and checks that row every ~${settings.pollIntervalSec}s. Muse's direct API remains unverified and unused.`,
+    reason: `Each task needs your approval, then adds a row to "${settings.sheetName}", emails ${settings.museEmail} from ${settings.senderEmail}, and checks that row every ~10s for 3 minutes, then every ~${settings.pollIntervalSec}s. Muse's direct API remains unverified and unused.`,
     capabilities,
   };
 }

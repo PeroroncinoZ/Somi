@@ -31,6 +31,10 @@ export const MuseSettings = z.object({
 });
 export type MuseSettings = z.infer<typeof MuseSettings>;
 
+/** Agents usually answer within a few minutes, so check often at first, then fall back to pollIntervalSec. */
+export const FAST_POLL_SEC = 10;
+export const FAST_POLL_WINDOW_SEC = 180;
+
 export const DEFAULT_MUSE_SETTINGS: MuseSettings = {
   spreadsheetId: null,
   sheetName: null,
