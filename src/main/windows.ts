@@ -7,6 +7,8 @@ export interface RendererTarget {
   file: string | null;
   devUrl: string | null;
   preload: string;
+  /** Launch arguments for the sandboxed preload (e.g. which runtime art files exist, M7). */
+  args?: () => string[];
 }
 
 const COMPANION_SIZE: Record<CompanionStyle, { width: number; height: number }> = {
@@ -17,9 +19,10 @@ const DRAG_THRESHOLD = 4;
 const CALLOUT_SIZE = { width: 380, height: 132 };
 const GAP = 8;
 
-function securePrefs(preload: string): Electron.WebPreferences {
+function securePrefs(target: RendererTarget): Electron.WebPreferences {
   return {
-    preload,
+    preload: target.preload,
+    additionalArguments: target.args?.() ?? [],
     contextIsolation: true,
     sandbox: true,
     nodeIntegration: false,
@@ -37,7 +40,7 @@ function lockDown(win: BrowserWindow): void {
   });
 }
 
-function load(win: BrowserWindow, target: RendererTarget, view: 'chat' | 'companion' | 'callout' | 'bubble'): void {
+function load(win: BrowserWindow, target: RendererTarget, view: 'chat' | 'companion' | 'callout' | 'bubble' | 'setup'): void {
   if (target.devUrl) void win.loadURL(`${target.devUrl}?view=${view}`);
   else if (target.file) void win.loadFile(target.file, { query: { view } });
 }
@@ -100,7 +103,7 @@ export class WindowManager {
       title: 'Somi',
       backgroundColor: '#0e0b16',
       titleBarStyle: 'hiddenInset',
-      webPreferences: securePrefs(this.target.preload),
+      webPreferences: securePrefs(this.target),
     });
     lockDown(win);
     win.on('close', (e) => {
@@ -113,6 +116,42 @@ export class WindowManager {
     load(win, this.target, 'chat');
     this.chat = win;
     return win;
+  }
+
+  /** First-run setup checklist (M7): a small normal window; closing it really closes it. */
+  setup: BrowserWindow | null = null;
+  showSetup(): void {
+    if (this.setup && !this.setup.isDestroyed()) {
+      this.setup.show();
+      this.setup.focus();
+      return;
+    }
+    const win = new BrowserWindow({
+      width: 520,
+      height: 700,
+      minWidth: 440,
+      minHeight: 520,
+      show: false,
+      title: 'Set up Somi',
+      backgroundColor: '#0e0b16',
+      titleBarStyle: 'hiddenInset',
+      webPreferences: securePrefs(this.target),
+    });
+    lockDown(win);
+    win.on('closed', () => {
+      if (this.setup === win) this.setup = null;
+    });
+    win.once('ready-to-show', () => {
+      win.center();
+      win.show();
+      win.focus();
+    });
+    load(win, this.target, 'setup');
+    this.setup = win;
+  }
+
+  closeSetup(): void {
+    if (this.setup && !this.setup.isDestroyed()) this.setup.close();
   }
 
   showChat(tab?: string, then?: (win: BrowserWindow) => void): void {
@@ -229,7 +268,7 @@ export class WindowManager {
       alwaysOnTop: true,
       focusable: true, // focused only when the user opens the type-here bubble
       title: 'Somi Bubbles',
-      webPreferences: { ...securePrefs(this.target.preload), backgroundThrottling: false },
+      webPreferences: { ...securePrefs(this.target), backgroundThrottling: false },
     });
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     lockDown(win);
@@ -433,7 +472,7 @@ export class WindowManager {
       alwaysOnTop: true,
       focusable: false, // a callout must never steal focus
       title: 'Somi Callout',
-      webPreferences: securePrefs(this.target.preload),
+      webPreferences: securePrefs(this.target),
     });
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
     lockDown(win);
@@ -468,7 +507,7 @@ export class WindowManager {
       alwaysOnTop: this.alwaysOnTop,
       focusable: true,
       title: 'Somi Companion',
-      webPreferences: securePrefs(this.target.preload),
+      webPreferences: securePrefs(this.target),
     });
     // Stay visible over full-screen apps without joining their Space.
     win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -500,7 +539,7 @@ export class WindowManager {
 
   /** Is this webContents one of Somi's windows, and is that window visible and focused? */
   windowState(webContentsId: number): { visible: boolean; focused: boolean } | null {
-    for (const w of [this.chat, this.companion, this.callout, this.bubble]) {
+    for (const w of [this.chat, this.companion, this.callout, this.bubble, this.setup]) {
       if (w && !w.isDestroyed() && w.webContents.id === webContentsId) return { visible: w.isVisible(), focused: w.isFocused() };
     }
     return null;
@@ -513,7 +552,7 @@ export class WindowManager {
   }
 
   broadcast(channel: string, payload: unknown): void {
-    for (const w of [this.chat, this.companion, this.callout, this.bubble]) {
+    for (const w of [this.chat, this.companion, this.callout, this.bubble, this.setup]) {
       if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
     }
   }

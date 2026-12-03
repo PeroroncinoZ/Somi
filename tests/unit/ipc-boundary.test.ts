@@ -45,6 +45,12 @@ function setup() {
     'voice:preview': vi.fn(() => null),
     'desktop:apps': vi.fn(() => null),
     'desktop:refresh-apps': vi.fn(() => null),
+    'setup:open': vi.fn(() => null),
+    'setup:close': vi.fn(() => null),
+    'window:open-settings': vi.fn(() => null),
+    'app:set-login-item': vi.fn(() => null),
+    'app:export-diagnostics': vi.fn(() => null),
+    'app:delete-all-data': vi.fn(() => null),
   } satisfies IpcHandlers;
   const dispatch = createIpcDispatcher(handlers, makeTrustedUrlCheck(RENDERER, null));
   return { handlers, dispatch };
@@ -102,6 +108,9 @@ describe('renderer → main IPC boundary', () => {
     ['text to speak sent by the renderer', 'voice:stop', { text: 'say this' }],
     ['text smuggled into the preview', 'voice:preview', { text: 'say this instead' }],
     ['an app path smuggled into the app list refresh', 'desktop:refresh-apps', { path: '/bin/sh' }],
+    ['a save path chosen by the renderer', 'app:export-diagnostics', { path: '/tmp/x.zip' }],
+    ['a pre-confirmed delete', 'app:delete-all-data', { confirmed: true }],
+    ['a login item with a custom path', 'app:set-login-item', { open: true, path: '/bin/sh' }],
     ['shell-like push-to-talk shortcut', 'voice:set-ptt', { accelerator: 'Alt+Space; say hi' }],
     ['voice settings without a voice model', 'prefs:update', { voice: { speakReplies: true } }],
   ])('rejects %s without calling any handler', async (_label, channel, payload) => {

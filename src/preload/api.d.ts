@@ -3,6 +3,8 @@ import type { DisplayMode, PreferencesPatch } from '../shared/schemas';
 
 /** The only surface the renderer has into the app (window.somi). */
 export interface SomiApi {
+  /** Character art files available at runtime (art-free packaged build only; M7). */
+  readonly artStems: readonly string[];
   getState(): Promise<IpcResult>;
   sendChat(text: string): Promise<IpcResult>;
   controlTask(taskId: string, action: 'pause' | 'resume' | 'cancel'): Promise<IpcResult>;
@@ -60,6 +62,17 @@ export interface SomiApi {
   desktopApps(): Promise<IpcResult>;
   /** Rescans the application folders, then returns the same view. */
   refreshDesktopApps(): Promise<IpcResult>;
+  /** M7: the setup checklist window. */
+  openSetup(): Promise<IpcResult>;
+  closeSetup(): Promise<IpcResult>;
+  /** Opens the chat window on Settings. */
+  openSettings(): Promise<IpcResult>;
+  /** Installed app only: open Somi at login. */
+  setLaunchAtLogin(open: boolean): Promise<IpcResult>;
+  /** Main asks where to save and writes a sanitized zip. */
+  exportDiagnostics(): Promise<IpcResult>;
+  /** Main confirms in a native dialog, wipes the data folder and restarts Somi. */
+  deleteAllData(): Promise<IpcResult>;
   onVoicePtt(cb: (e: unknown) => void): () => void;
   onVoicePlay(cb: (e: unknown) => void): () => void;
   onVoiceStop(cb: () => void): () => void;

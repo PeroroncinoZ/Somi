@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { TuckAfterMinutes, type AppState, type CompanionStyle, type DisplayMode } from '../../shared/schemas';
 import { LiveSettings } from './SettingsLive';
+import { DataSection } from './SettingsData';
 import { DesktopSection } from './SettingsDesktop';
 import { VoiceSection, voiceConnectionReason } from './SettingsVoice';
 
@@ -194,6 +195,8 @@ export function SettingsView({ state }: { state: AppState }) {
       <VoiceSection state={state} />
 
       <DesktopSection state={state} />
+
+      <DataSection state={state} />
 
       <section>
         <h2>Privacy</h2>

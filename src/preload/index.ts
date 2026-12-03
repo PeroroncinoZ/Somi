@@ -15,7 +15,14 @@ const subscribe = (channel: 'state:changed' | 'ui:open-tab' | 'ui:focus-task' | 
   return () => void ipcRenderer.removeListener(channel, listener);
 };
 
+/** Runtime character art the packaged app found (main passes the file stems at launch; D-034, M7). */
+const artArg = process.argv.find((a) => a.startsWith('--somi-art='));
+const artStems = Object.freeze(
+  (artArg?.slice('--somi-art='.length).split(',') ?? []).filter((s) => /^[a-z0-9][a-z0-9-]{0,40}$/.test(s)),
+);
+
 const api: SomiApi = {
+  artStems,
   getState: () => invoke('state:get'),
   sendChat: (text) => invoke('chat:send', { text }),
   controlTask: (taskId, action) => invoke('task:control', { taskId, action }),
@@ -57,6 +64,12 @@ const api: SomiApi = {
   previewVoice: () => invoke('voice:preview'),
   desktopApps: () => invoke('desktop:apps'),
   refreshDesktopApps: () => invoke('desktop:refresh-apps'),
+  openSetup: () => invoke('setup:open'),
+  closeSetup: () => invoke('setup:close'),
+  openSettings: () => invoke('window:open-settings'),
+  setLaunchAtLogin: (open) => invoke('app:set-login-item', { open }),
+  exportDiagnostics: () => invoke('app:export-diagnostics'),
+  deleteAllData: () => invoke('app:delete-all-data'),
   onVoicePtt: (cb) => subscribe('voice:ptt', cb),
   onVoicePlay: (cb) => subscribe('voice:play', cb),
   onVoiceStop: (cb) => subscribe('voice:stop-playback', () => cb()),

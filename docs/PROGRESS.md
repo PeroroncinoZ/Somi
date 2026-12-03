@@ -14,7 +14,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | Course date → calendar (Sera finds it, Seori adds it) (user-scoped; replaces M3, covers M4/M5 course-date parts) | complete; **live test passed 2026-12-02** (all-day event) |
 | M6 — Voice (ElevenLabs, push-to-talk) | complete; **live voice test passed 2026-12-02** after two live fixes (D-058, D-059); some manual checks still pending (listed in its section) |
 | Desktop powers: any installed app, private windows (user request, D-060) | complete; **live check passed 2026-12-03** (TextEdit, Chrome incognito with example.com) |
-| M7 | pending (M3/M4/M5 reconciled in IMPLEMENTATION_PLAN.md) |
+| M7 — Personal distribution readiness | complete; **installed to /Applications on this Mac 2026-12-03** (signed, not notarized); manual checks in docs/REGRESSION_CHECKLIST.md still pending |
 
 ## M0 — Repository, contracts, and fixtures (complete)
 
@@ -596,5 +596,81 @@ Scope (user): voice in and out for Somi's existing chat; Muse and Instinct only,
 - Whether a browser already running with a different profile honors `-n` the same way Chrome did.
 
 ### Exact next action
-M7 (Part B of the same request).
+M7 (Part B of the same request), below.
+
+## M7 — Personal distribution readiness — 2026-12-03
+
+Scope (user): a real Somi.app installed in /Applications on this Mac, for personal use; no public distribution.
+
+### What works
+- **`npm run package`** (D-061):
+  - Uses electron-builder 26.18.0 and produces `release/mac-arm64/Somi.app` and `release/Somi-0.1.0-arm64.dmg` (arm64).
+  - Builds with `SOMI_EXCLUDE_ART=1` and uses a files allowlist, so no `src/`, tests, `somi_images/` or `images/` go in.
+  - Info.plist gets `NSMicrophoneUsageDescription` and `NSAppleEventsUsageDescription` from `build/mac-info.plist`.
+  - Hardened runtime with microphone and Apple Events entitlements.
+- **Signing:**
+  - The existing Apple Development certificate is found by hash on each build; no certificate name is in the repo. The signature is stable across rebuilds.
+  - Not notarized. `docs/INSTALL.md` documents the one-time self-signed fallback ("Somi Local Signing") and the Gatekeeper first-open step.
+- **Installed:** `/Applications/Somi.app`, with its data in `~/Library/Application Support/Somi`. It is separate from "Somi Dev", and no keys are copied.
+- **Art at runtime** (D-062): `npm run install-art` puts the art in `~/Library/Application Support/Somi/character/`, served read-only on `somi-art://`. Without it, the plain portrait shows.
+- **Setup checklist** (D-063):
+  - Claude, ElevenLabs, Google, task sheet, doorbell, microphone, Messages. Each item shows live, demo or unconfigured and can be skipped.
+  - It opens on the installed app's first run, and from Settings → Setup and data.
+  - It says plainly that keys are entered once in the installed app.
+- **Settings → Setup and data:**
+  - Open setup checklist; Open Somi when I log in (installed app only, default off).
+  - Disconnect Google; Remove Claude key; Remove ElevenLabs key.
+  - Export diagnostics (sanitized zip).
+  - Delete all Somi data… (native confirmation, then relaunch; external effects are not undone).
+- **Docs:** `docs/INSTALL.md` and `docs/REGRESSION_CHECKLIST.md`.
+
+### Checks actually executed
+- `npm run typecheck`, `npm run lint`, `npm test` (433 pass), `npm run build`, and `npm run test:e2e` (8 pass, including the new setup-checklist test).
+  - One full e2e run had a flake in the launch/relaunch test: "Target page, context or browser has been closed" while waiting for the resumed task.
+  - That test then passed 3 of 3 alone, and the next full run passed 8 of 8. The cause is not known.
+- `npm run package`: passed. Its built-in checks:
+  - **Art:** 0 images inside `app.asar`, and 0 files in the bundle that hash-match `somi_images/`, `images/` or the processed copies. The only image is Electron's own `electron.icns`.
+  - **Signature:** `codesign --verify --deep --strict` passes, flags `runtime`, signed by the chosen identity.
+  - **Usage strings:** both present.
+- **Secrets in the built app:**
+  - I searched the extracted `app.asar` and the bundle's plists for real key shapes (`sk-ant-…`, `sk_…`, `AIza…`, `ya29.…`, private keys, `client_secret`), test strings (`TESTKEY`, `donotuse`, `SEEDED`, `FAKEsheet`) and the user's email. Found: none in Somi's code.
+  - The only email matches were the placeholder `aaaa@gmail.com` in zod's bundled test files.
+  - The code signature itself names the Apple Development certificate, which contains the Apple ID email. INSTALL.md says not to share the build.
+- **Diagnostics:** `tests/unit/m7-distribution.test.ts` plants keys, tokens, an email, a phone number, a sheet ID, a transcript, an agent result and a title, then reads the zip back. None appear, and a mutation check without redaction fails the test. Art serving, data wipe and setup status are tested in the same file.
+- **Installed app, driven with Playwright, demo mode:**
+  - With a throwaway data folder: it launches (task runtime available from inside the asar); the setup checklist opens; a settings change survives quit and relaunch.
+  - Runtime art: 20 images loaded over `somi-art://`, and a traversal URL was refused.
+  - One real first launch (no override): it uses `~/Library/Application Support/Somi`, runs in demo mode, and has no Claude key (nothing copied from dev).
+  - Gatekeeper: `spctl --assess` rejects the app (not notarized, as expected). The locally built app launched normally because it carries no quarantine flag.
+- **Resources (installed app, Apple silicon, macOS 26.6, demo mode, all 9–10 Somi processes summed; CPU is % of one core from CPU-time deltas; memory is summed RSS, an overestimate because shared pages count once per process):**
+
+  | Window | Avg CPU | Peak CPU (10 s or 2 s sample) | Memory (avg / max RSS) |
+  | --- | --- | --- | --- |
+  | Idle, 5 min, companion showing | 0.38% | 1.3% | 505 / 577 MB |
+  | During the demo exam task, 30 s | 1.63% | 10.3% | 646 / 716 MB |
+
+  - By process at idle: renderers 170 MB, main 140 MB, helpers 103 MB, task runtime 76 MB.
+  - Playwright was attached during the measurement (CDP idle). This is the demo path, not live Claude or Google calls.
+- **Dependencies:** electron-builder 26.18.0 was checked against the npm registry the same day. It is pinned exactly.
+
+### Not verified (needs you, on this Mac)
+- Restarting the Mac, and launch at login after a real log-out and log-in.
+- The microphone and Messages prompts naming Somi in the installed app.
+- Voice, Muse, Instinct and calendar live in the installed app after entering keys.
+- The Keychain "Somi Safe Storage" prompt the first time the installed app stores a key.
+- Export diagnostics and Delete all through the native dialogs. The logic is unit-tested, but I did not click through the save or confirm dialogs.
+- Everything else in docs/REGRESSION_CHECKLIST.md.
+
+### Limitations
+- **Not notarized and arm64 only.** No auto-update, no custom icon.
+- **"Delete all" leaves the shared "Somi Safe Storage" Keychain entry** (D-061).
+- **The .dmg tool is downloaded** by electron-builder on the first build.
+- **react/react-dom ship** in the asar unused: they are runtime `dependencies`, but the renderer bundle already contains them.
+
+### Exact next action
+1. Open `/Applications/Somi.app`, go through the setup checklist, and enter your keys.
+2. Run `npm run install-art` and reopen Somi.
+3. Work through `docs/REGRESSION_CHECKLIST.md` and tell me the results (no keys in chat).
+
+M7 is the last milestone in IMPLEMENTATION_PLAN.md. What's left is the unverified items above, plus anything new you choose to scope. One example is posting a question on Ed and watching for a reply, which IMPLEMENTATION_PLAN.md (M5 note) records as not built. Another is Developer ID signing and notarization, if you ever distribute.
 

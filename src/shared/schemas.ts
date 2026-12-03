@@ -5,6 +5,7 @@
  * the two can never drift.
  */
 import { z } from 'zod';
+import { DEFAULT_SETUP, SetupSettings } from './setup';
 import { DEFAULT_HEADS_UP_SETTINGS, HeadsUpSettings, HeadsUpView, HeadsUpWatchStatus } from './heads-up';
 import { DEFAULT_MUSE_SETTINGS, GoogleShellStatus, MuseSettings } from './muse';
 import { DEFAULT_INSTINCT_SETTINGS, InstinctSettings } from './messages';
@@ -185,6 +186,8 @@ export const Preferences = z.object({
   voice: VoiceSettings,
   /** Browser for private windows and "open … in a browser" when none is named (D-060); null → the system default. */
   preferredBrowser: z.string().trim().min(1).max(200).nullable(),
+  /** First-run setup checklist (M7). */
+  setup: SetupSettings,
 });
 export type Preferences = z.infer<typeof Preferences>;
 
@@ -206,6 +209,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   chatStyle: 'window',
   voice: DEFAULT_VOICE_SETTINGS,
   preferredBrowser: null,
+  setup: DEFAULT_SETUP,
 };
 
 export const PreferencesPatch = Preferences.partial().strict();
@@ -349,6 +353,18 @@ export const ShellState = z.object({
   bubble: z.object({ side: z.enum(['left', 'right']), composing: z.boolean() }),
   /** Voice (M6): status only; the ElevenLabs key never leaves main. */
   voice: VoiceShellStatus,
+  /** The installed app (M7): packaging and login-item status. */
+  app: z.object({
+    packaged: z.boolean(),
+    version: z.string(),
+    launchAtLogin: z.boolean(),
+    /** Launch at login only applies to the installed app (a dev run would register Electron itself). */
+    loginItemSupported: z.boolean(),
+    /** e.g. macOS wants the login item approved in System Settings; null when nothing to say. */
+    loginItemNote: z.string().nullable(),
+    /** Character art found for the art-free packaged build (D-034, M7). */
+    artInstalled: z.boolean(),
+  }),
 });
 export type ShellState = z.infer<typeof ShellState>;
 

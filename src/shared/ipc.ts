@@ -85,6 +85,15 @@ export const ipcRequestSchemas = {
   /** Settings → Desktop (D-060): the installed browsers and app count; refresh rescans the app folders. */
   'desktop:apps': EmptyRequest,
   'desktop:refresh-apps': EmptyRequest,
+  /** M7: the setup checklist window, Settings shortcuts, and data controls. */
+  'setup:open': EmptyRequest,
+  'setup:close': EmptyRequest,
+  'window:open-settings': EmptyRequest,
+  'app:set-login-item': z.object({ open: z.boolean() }).strict(),
+  /** Main shows a save dialog and writes a sanitized zip; nothing comes back but the outcome. */
+  'app:export-diagnostics': EmptyRequest,
+  /** Main asks for confirmation in a native dialog, then wipes the data folder and relaunches. */
+  'app:delete-all-data': EmptyRequest,
 } as const;
 
 export type IpcChannel = keyof typeof ipcRequestSchemas;

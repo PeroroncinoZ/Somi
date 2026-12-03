@@ -1,0 +1,69 @@
+# Manual regression checklist
+
+Run this on the installed `/Applications/Somi.app` after a rebuild, before relying on it. Automated checks (`npm run typecheck`, `lint`, `test`, `build`, `test:e2e`, `package`) come first; these cover what automation can't see on a real Mac.
+
+**Rules:**
+- Use only your own test resources: a test calendar, a test row in the task sheet, your own phone as Sera's handle.
+- Never post to a real course or message anyone else.
+- Write down the date, build version and result for each item.
+
+## 0. Install and launch
+- [ ] `npm run package` ends with "Signature verified" and "Matching somi_images/images/art copies: 0".
+- [ ] Copy to /Applications. The first open works; after a Gatekeeper prompt, Control-click → Open works.
+- [ ] Quit from the menu bar and reopen. Settings (display mode, chat style) are unchanged.
+- [ ] Restart the Mac and open Somi again. History and settings are intact.
+- [ ] The first launch of a fresh install shows the setup checklist. Done closes it, and it doesn't come back by itself.
+
+## 1. Chat
+- [ ] Demo mode: "Show a demo exam task" runs to a DEMO receipt, and the companion's face follows it.
+- [ ] Live mode with a Claude key: a free-form question gets a reply in Somi's voice.
+- [ ] The Claude key removed: Settings says so, and fixed commands still work.
+
+## 2. Voice
+- [ ] Hold ⌥Space, speak, release. The transcript goes through chat. The microphone prompt names **Somi** with Somi's sentence, not "Electron".
+- [ ] Hold the mic button in chat. The same result.
+- [ ] Speak replies on: the reply is spoken in the chosen voice, and Esc stops it.
+- [ ] With the ElevenLabs key removed, typing still works and Voice says "unconfigured".
+
+## 3. Muse (Seori)
+- [ ] "Test Muse connection" adds a row to the task sheet and sends one email. Seori answers, and Somi shows the verified result.
+- [ ] Cancel a running Muse task: the report lists what already went out.
+
+## 4. Instinct doorbell (Sera)
+- [ ] Manual doorbell: Copy, then send it yourself, then "I sent it". Sera's row completes.
+- [ ] iMessage doorbell (your own handle): the first send shows the macOS "Somi wants to control Messages" prompt with Somi's sentence. After you allow it, exactly one message is sent per task.
+
+## 5. Heads-ups
+- [ ] Heads-ups on and a new row in the Heads-ups tab: it shows once as Sera's bubble and isn't spoken.
+
+## 6. Course date → calendar
+- [ ] "When is my <test course> midterm? Put it on my calendar" with your test calendar set: Sera finds it, Somi validates it, Seori adds one event, and the event link shows.
+- [ ] Ask again: no duplicate event.
+
+## 7. Open an app
+- [ ] "Open TextEdit", "open vs code" and "open settings" open the right app.
+- [ ] "Open microsoft" (or another ambiguous name): Somi asks which one.
+- [ ] "Open Photoshop" when it isn't installed: Somi says it can't find it.
+- [ ] Settings → Desktop → Refresh app list: the count changes after you install or remove an app.
+
+## 8. Private window
+- [ ] "Open a private window with example.com in chrome": a Chrome **incognito** window opens on example.com.
+- [ ] "Open a private window": a blank private window opens in the default browser, or the one chosen in Settings → Desktop.
+- [ ] "Open example.com in incognito in Safari": Somi says Safari isn't supported, offers a normal window, and nothing opens.
+- [ ] The Tasks view and the Agents board say "Open a private window in …", with no address.
+
+## 9. Launch at login
+- [ ] Settings → Setup and data → "Open Somi when I log in". Log out and back in, and Somi opens. If macOS asks, approve it in System Settings → General → Login Items.
+- [ ] Turn it off, log out and in, and Somi doesn't open.
+
+## 10. Delete data and diagnostics
+- [ ] Export diagnostics, then open `diagnostics.json`. There are no keys, emails, phone numbers, sheet IDs, chat text or agent results.
+- [ ] Delete all Somi data…:
+  - [ ] The native dialog explains what is removed and what isn't undone. Cancel changes nothing.
+  - [ ] Confirm: Somi restarts with an empty chat, default settings, no keys, Google disconnected and the setup checklist showing.
+  - [ ] The character art is still there.
+- [ ] Your test calendar event and sheet rows from earlier checks are still there (not undone, as stated).
+
+## 11. Unconfigured is truthful
+- [ ] On a fresh install, each Settings → Connections row says unconfigured or demo, and nothing claims success.
+- [ ] Each integration works on its own: voice without Google, Muse without voice, and so on.

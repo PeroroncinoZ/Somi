@@ -3,7 +3,7 @@
   "productName": "Somi",
   "version": "0.1.0",
   "private": true,
-  "description": "Somi — macOS-first desktop AI companion (prototype)",
+  "description": "Somi \u2014 macOS-first desktop AI companion (prototype)",
   "main": "out/main/index.js",
   "engines": {
     "node": ">=24.0.0"
@@ -18,7 +18,9 @@
     "test": "vitest run",
     "test:e2e": "electron-vite build && vitest run --config vitest.e2e.config.mts",
     "build": "electron-vite build",
-    "art:copy": "node scripts/copy-character-art.mjs"
+    "art:copy": "node scripts/copy-character-art.mjs",
+    "package": "node scripts/package.mjs",
+    "install-art": "node scripts/install-art.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -28,6 +30,7 @@
     "@vitejs/plugin-react": "^6.3.0",
     "cross-env": "^10.1.0",
     "electron": "^45.5.0",
+    "electron-builder": "26.18.0",
     "electron-vite": "^6.0.0",
     "eslint": "^10.16.0",
     "eslint-plugin-react-hooks": "^7.1.1",

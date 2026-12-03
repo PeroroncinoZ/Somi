@@ -454,4 +454,31 @@ describe('Somi desktop shell (built app)', () => {
     await expect.poll(() => chat.getByTestId('voice-status').textContent()).toMatch(/demo/);
     await quit(app);
   });
+
+  it('setup checklist (M7): truthful statuses, skip, Done persists; Settings reopens it; data controls are present', async () => {
+    const dataDir = newDataDir();
+    const { app, chat } = await launch(dataDir, { SOMI_SHOW_SETUP: '1' });
+    let setup: Page | undefined;
+    await expect.poll(() => (setup = app.windows().find((w) => w.url().includes('view=setup'))) !== undefined, { timeout: 15_000 }).toBe(true);
+    const s = setup!;
+    await s.getByTestId('setup').waitFor();
+    // A fresh demo install: nothing configured, said plainly.
+    for (const id of ['claude', 'elevenlabs', 'google', 'sheet']) await expect.poll(() => s.getByTestId(`setup-${id}`).locator('.badge').textContent()).toBe('unconfigured');
+    await expect.poll(() => s.getByTestId('setup-doorbell').locator('.badge').textContent()).toBe('demo');
+    await s.getByTestId('setup-google').getByRole('button', { name: 'Skip' }).click();
+    await expect.poll(() => s.getByTestId('setup-google').locator('.badge').textContent()).toBe('skipped');
+    await s.getByTestId('setup-done').click();
+    const done = await waitFor(() => state(chat), (st) => (st.snapshot as unknown as { preferences: { setup: { done: boolean; skipped: string[] } } }).preferences.setup.done);
+    expect((done.snapshot as unknown as { preferences: { setup: { skipped: string[] } } }).preferences.setup.skipped).toEqual(['google']);
+    await expect.poll(() => app.windows().some((w) => w.url().includes('view=setup'))).toBe(false);
+
+    // Reachable again from Settings; the data controls are there (delete and export confirm/ask in main).
+    await chat.getByTestId('tab-settings').click();
+    await expect.poll(() => chat.getByTestId('launch-at-login').isDisabled()).toBe(true); // dev build: only the installed app
+    expect(await chat.getByTestId('delete-all').isVisible()).toBe(true);
+    expect(await chat.getByTestId('export-diagnostics').isVisible()).toBe(true);
+    await chat.getByTestId('open-setup').click();
+    await expect.poll(() => app.windows().some((w) => w.url().includes('view=setup')), { timeout: 15_000 }).toBe(true);
+    await quit(app);
+  });
 });

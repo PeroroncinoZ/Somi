@@ -361,6 +361,11 @@ Local monitoring pauses when the Mac sleeps or Somi quits. On wake/restart, proc
 - Keep each worker's context minimal. Academic workers do not need full email history; a calendar worker needs normalized event details and evidence rather than every course document.
 - Do not claim all processing is local: model and integration calls may send task-specific data to their providers. Settings must identify enabled providers.
 - Provide deletion for conversation/task history and disconnect/revoke controls. History deletion must not imply deletion of external posts or calendar events. Raw microphone audio is not retained by Somi by default.
+- Settings → Setup and data (M7, D-063) has the following controls:
+  - Disconnect Google, Remove Claude key and Remove ElevenLabs key.
+  - **Delete all Somi data**: main confirms in a native dialog, removes the data folder except the character art, and relaunches. It says that external effects are not undone.
+  - **Export diagnostics**: a zip built from an allowlist of fields, then redacted. It holds no keys, tokens, emails, phone numbers, sheet IDs, links, chat text, transcripts or agent results.
+- The safeStorage Keychain entry ("Somi Safe Storage") is shared by name between the development and installed builds (each keeps its own encrypted secrets), so Delete all leaves that entry (D-061).
 
 ## 12. Voice
 
@@ -406,11 +411,22 @@ tests/integration/
 docs/DECISIONS.md
 docs/PROGRESS.md
 docs/INTEGRATIONS.md
+docs/INSTALL.md
+docs/REGRESSION_CHECKLIST.md
+build/                       # mac-info.plist (usage strings), entitlements
+scripts/package.mjs          # npm run package
+scripts/install-art.mjs      # npm run install-art
 ```
 
 Use one package and npm initially. Choose maintained compatible tooling during scaffolding and commit a lockfile. React/Vite for the renderer is a proposed baseline. Resolve Electron/native SQLite module ABI compatibility early. Run task and persistence tests outside the GUI; macOS smoke checks validate actual window, shortcut, credential, and app-opening behavior.
 
 Required script contract after scaffolding: `npm run dev`, `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`, and `npm run demo`. Document their actual behavior. Dev/demo must work without live credentials. Mock mode must make no provider requests.
+
+Personal distribution (M7, D-061, D-062): `npm run package` builds an arm64 Somi.app and .dmg with electron-builder.
+- No character art: it always builds with `SOMI_EXCLUDE_ART=1`. Art loads at runtime from `<data dir>/character/` via `npm run install-art` and the read-only `somi-art://` scheme.
+- Signed with a stable local identity under the hardened runtime. Not notarized.
+- The installed app uses `~/Library/Application Support/Somi`; development uses "Somi Dev". Keys are never copied between them.
+- See docs/INSTALL.md.
 
 ## 15. Acceptance criteria
 
@@ -447,4 +463,4 @@ Reviewed for the planning baseline; re-check current official documentation befo
 - Instinct public product information: https://instinct.com/
 - MCP / A2A distinction: https://a2a-protocol.org/latest/topics/a2a-and-mcp/
 
-External-agent APIs, Ed authentication/posting/monitoring, signing identity, and distribution channel remain unresolved. (The model is Claude Haiku 5.5, D-041; the speech provider is ElevenLabs, D-055.) They do not block a local deterministic scaffold.
+External-agent APIs and Ed authentication/posting/monitoring remain unresolved. Distribution is personal only: a locally signed, unnotarized build (D-061); public distribution would need Developer ID signing and notarization. (The model is Claude Haiku 5.5, D-041; the speech provider is ElevenLabs, D-055.) They do not block a local deterministic scaffold.

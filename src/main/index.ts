@@ -2,9 +2,10 @@
  * Electron main process: windows, menu bar, global shortcut, validated IPC,
  * desktop executors, and the task-runtime host. Holds no task state itself.
  */
-import { app, clipboard, dialog, globalShortcut, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences, webContents } from 'electron';
+import { app, clipboard, dialog, globalShortcut, ipcMain, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, webContents } from 'electron';
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { IPC_EVENT_FOCUS_TASK, IPC_EVENT_OPEN_TAB, IPC_EVENT_POINTER, IPC_EVENT_STATE, IPC_EVENT_VOICE_PLAY, IPC_EVENT_VOICE_STOP, UiTab } from '../shared/ipc';
@@ -12,6 +13,9 @@ import type { AppState, DisplayMode, Preferences, RuntimeSnapshot, ShellState } 
 import { checkHeadsUpTab } from './heads-up-check';
 import { CalloutController } from './callouts';
 import { loadConfig } from './config';
+import { ART_ARG_PREFIX, ART_SCHEME, artDir, listArtStems, readArt } from './art';
+import { NOT_UNDONE, wipeDataDir } from './data-reset';
+import { diagnosticsZip } from './diagnostics';
 import { DesktopExecutor } from './desktop-tools';
 import { InstalledAppCatalog } from './installed-apps';
 import { MessagesExecutor } from './messages';
@@ -43,6 +47,8 @@ const dataDir = resolveDataDir({
 });
 app.setPath('userData', dataDir);
 app.setName('Somi');
+// Runtime character art for the art-free packaged build (D-034, M7): read-only, served by main.
+protocol.registerSchemesAsPrivileged([{ scheme: ART_SCHEME, privileges: { standard: true, secure: true } }]);
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -84,7 +90,7 @@ async function main(): Promise<void> {
   };
 
   const windows = new WindowManager(
-    { file: rendererFile, devUrl, preload },
+    { file: rendererFile, devUrl, preload, args: () => [`${ART_ARG_PREFIX}${listArtStems(artDir(dataDir)).join(',')}`] },
     (tab) => {
       if (UiTab.safeParse(tab).success) windows.chat?.webContents.send(IPC_EVENT_OPEN_TAB, tab);
     },
@@ -227,6 +233,10 @@ async function main(): Promise<void> {
       const firstSnapshot = snapshot === null;
       snapshot = s;
       if (firstSnapshot) applyPreferences(s.preferences);
+      // First run of the installed app: the setup checklist (M7). Dev runs and tests open it from Settings.
+      if (firstSnapshot && !s.preferences.setup.done && (app.isPackaged || process.env.SOMI_SHOW_SETUP === '1') && process.env.SOMI_SHOW_SETUP !== '0') {
+        windows.showSetup();
+      }
       if (firstSnapshot && openChatOnFirstSnapshot) {
         const open = openChatOnFirstSnapshot;
         openChatOnFirstSnapshot = null;
@@ -296,7 +306,66 @@ async function main(): Promise<void> {
       companion: { peekSide: windows.peekSide, tucked: windows.isTucked, dash: windows.dash },
       bubble: { side: windows.bubbleSide, composing: windows.composing },
       voice: (voice.setPttStatus(pttShortcut.state), voice.status()),
+      app: appStatus(),
     };
+  }
+
+  /** Launch at login (M7) applies to the installed app only; macOS 13+ may ask for approval in System Settings. */
+  function appStatus(): ShellState['app'] {
+    const supported = app.isPackaged && process.platform === 'darwin';
+    let launchAtLogin = false;
+    let loginItemNote: string | null = supported ? null : 'Only the installed Somi.app can open at login.';
+    if (supported) {
+      const s = app.getLoginItemSettings();
+      launchAtLogin = s.openAtLogin;
+      if (s.status === 'requires-approval') loginItemNote = 'macOS needs you to allow Somi in System Settings → General → Login Items.';
+    }
+    return { packaged: app.isPackaged, version: app.getVersion(), launchAtLogin, loginItemSupported: supported, loginItemNote, artInstalled: listArtStems(artDir(dataDir)).length > 0 };
+  }
+
+  function diagnosticErrors(): string[] {
+    return [runtime.error, googleError, voice.status().message, snapshot?.headsUpWatch?.message ?? null].filter((e): e is string => typeof e === 'string' && e.length > 0);
+  }
+
+  async function exportDiagnostics(): Promise<{ saved: boolean }> {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const res = await dialog.showSaveDialog({ title: 'Export Somi diagnostics', defaultPath: join(app.getPath('desktop'), `Somi-diagnostics-${stamp}.zip`), filters: [{ name: 'Zip', extensions: ['zip'] }] });
+    if (res.canceled || !res.filePath) return { saved: false };
+    const zip = diagnosticsZip({
+      now: new Date(),
+      versions: { app: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node, macOS: process.getSystemVersion(), arch: process.arch },
+      packaged: app.isPackaged,
+      shell: shellState(),
+      snapshot,
+      mainErrors: diagnosticErrors(),
+    });
+    await writeFile(res.filePath, zip, { mode: 0o600 });
+    return { saved: true };
+  }
+
+  async function deleteAllData(): Promise<{ deleted: boolean }> {
+    const choice = await dialog.showMessageBox({
+      type: 'warning',
+      buttons: ['Delete everything', 'Cancel'],
+      defaultId: 1,
+      cancelId: 1,
+      message: 'Delete all Somi data on this Mac?',
+      detail:
+        'This removes chat history, tasks, settings, the stored Claude, ElevenLabs and Google credentials, and voice usage, then restarts Somi. Character art stays. ' +
+        `It can't be undone. ${NOT_UNDONE}`,
+    });
+    if (choice.response !== 0) return { deleted: false };
+    // Best effort: ask Google to revoke Somi's access while the tokens still exist.
+    await Promise.race([googleAuth.disconnect().catch(() => null), new Promise((r) => setTimeout(r, 5000))]);
+    voice.stopSpeaking();
+    if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: false });
+    await runtime.shutdown();
+    await session.defaultSession.clearStorageData().catch(() => {});
+    wipeDataDir(dataDir, undefined, homedir());
+    windows.quitting = true;
+    app.relaunch();
+    app.exit(0);
+    return { deleted: true };
   }
 
   function appState(): AppState {
@@ -359,9 +428,14 @@ async function main(): Promise<void> {
   void config;
   session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
     const u = details.url;
-    const allowed = u.startsWith('file:') || u.startsWith('devtools:') || u.startsWith('data:') || (devUrl !== null && u.startsWith(new URL(devUrl).origin));
+    const allowed =
+      u.startsWith('file:') || u.startsWith('devtools:') || u.startsWith('data:') || u.startsWith(`${ART_SCHEME}:`) || (devUrl !== null && u.startsWith(new URL(devUrl).origin));
     if (!allowed) console.warn(`[somi] blocked renderer network request: ${u}`);
     callback({ cancel: !allowed });
+  });
+  protocol.handle(ART_SCHEME, (req) => {
+    const png = readArt(artDir(dataDir), req.url);
+    return png ? new Response(new Uint8Array(png), { headers: { 'content-type': 'image/png' } }) : new Response(null, { status: 404 });
   });
   // Everything is denied except audio-only capture for a session main armed (push-to-talk or a held mic button).
   session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
@@ -533,6 +607,17 @@ async function main(): Promise<void> {
       },
       'voice:test-key': () => voice.testKey(),
       'voice:preview': () => voice.preview(),
+      'setup:open': () => windows.showSetup(),
+      'setup:close': () => windows.closeSetup(),
+      'window:open-settings': () => windows.showChat('settings'),
+      'app:set-login-item': (req) => {
+        if (!app.isPackaged) throw new Error('Only the installed Somi.app can open at login.');
+        app.setLoginItemSettings({ openAtLogin: req.open });
+        publish();
+        return appStatus();
+      },
+      'app:export-diagnostics': () => exportDiagnostics(),
+      'app:delete-all-data': () => deleteAllData(),
       'desktop:apps': async () => desktopAppsView(),
       'desktop:refresh-apps': async () => {
         await appCatalog.refresh();

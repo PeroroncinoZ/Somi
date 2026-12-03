@@ -408,3 +408,68 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
   - The chat transcript keeps what the user typed, like any message.
 - **Routing:** PLAN_SYSTEM gains one rule: apps → open_app; incognito, private or "don't save history" → open_private; "open X in <browser>" → open_url_in. These are done by Somi itself, not Sera or Seori. The installed-app list never goes into a prompt.
 - **Migration:** an old config's `desktop.allowedApps` is ignored without a warning (zod drops unknown keys; there is a test for this). The new preference `preferredBrowser` defaults to null.
+
+## D-061 — Personal distribution: electron-builder, a stable local signature, no notarization (M7)
+**Date:** 2026-12-03 · **Status:** accepted (user scope: "a real Somi.app installed in /Applications on this Mac, for personal use")
+
+- **Tooling:** electron-builder **26.18.0** (the npm `latest` tag on 2026-12-03), pinned exactly.
+  - Its options were checked in the installed package's own typings and source (`app-builder-lib/out/options/macOptions.d.ts`, `mac/MacTargetHelper.js`), because electron.build returned empty pages to the fetcher.
+  - Forge was not chosen: electron-builder covers the .app, the .dmg, extra Info.plist keys and signing in one config.
+- **`npm run package` (`scripts/package.mjs`):**
+  - It always builds with `SOMI_EXCLUDE_ART=1`.
+  - It packages arm64 only, using the local `node_modules/electron/dist`, so no Electron download. The DMG tool (`dmgbuild`) is downloaded once by electron-builder.
+  - **Files allowlist:** `out/**` plus `package.json` (and production dependencies). electron-builder's default (`**/*`) would have included `somi_images/` and `images/`.
+  - **Checks after packaging:**
+    - no image file in the bundle or the asar hash-matches anything in `somi_images/`, `images/` or the processed copies; there are no images in the asar at all
+    - `codesign --verify --deep --strict` passes
+    - the signing authority is the chosen identity
+    - Info.plist has the usage strings
+- **Signing:**
+  - Hardened runtime is on, with `build/entitlements.mac.plist`: Electron's JIT and memory entitlements, plus `device.audio-input` (otherwise the hardened runtime silently blocks the microphone) and `automation.apple-events` (the iMessage doorbell).
+  - Identity order: `SOMI_SIGN_IDENTITY`, a self-signed "Somi Local Signing", then "Apple Development".
+  - electron-builder looks only for "Developer ID Application" certificates for distribution builds. It accepts an Apple Development certificate only through its "non-Apple certificate" fallback when the identity is given. The script therefore passes the identity's **hash**, looked up on each build, so no certificate name (which holds the Apple ID email) is written to the repo.
+  - On this Mac it signs with the existing Apple Development certificate.
+  - **Not notarized** (`notarize: false`). `spctl --assess` rejects the app, as expected. A locally built app isn't quarantined, so it opens. INSTALL.md gives the Control-click → Open step for other cases.
+- **Keychain naming (finding):** Electron's safeStorage keeps its key in the Keychain entry "<app name> Safe Storage". The development build already calls `app.setName('Somi')`, so dev and installed both use **"Somi Safe Storage"**.
+  - Each build's secrets are separate encrypted files in its own data folder (`Somi Dev/secrets` and `Somi/secrets`). So keys aren't shared, and the user re-enters them once in the installed app, as specified.
+  - The installed app gets a one-time "Always Allow" Keychain prompt for that entry.
+  - Renaming the dev build would have made every dev secret undecryptable, so it wasn't done.
+  - **Consequence for "Delete all Somi data":** it deletes the encrypted secrets but **not** the shared "Somi Safe Storage" entry. Deleting that entry would break the other build's stored keys, and without the secret files it protects nothing. INSTALL.md says how to remove it once no Somi build is left. This deviates from "removes … Keychain items" in the M7 request.
+
+## D-062 — Character art at runtime for the art-free packaged app (M7, extends D-034)
+**Date:** 2026-12-03 · **Status:** accepted
+
+- The packaged app contains **no art**. On this build: 0 images in `app.asar`, and 0 files matching the art anywhere in the bundle (`electron.icns` is Electron's own icon).
+- `npm run install-art` (`scripts/install-art.mjs`, a new script; `art:copy` is unchanged) copies the downscaled copies into `<data dir>/character/`. It runs `art:copy` first if they don't exist.
+- **Serving:**
+  - Main registers a privileged, read-only `somi-art://` scheme. It serves only `somi-art://character/<stem>.png`, where the stem matches `[a-z0-9-]`, from that folder. Anything else returns 404. Traversal was refused in the packaged app.
+  - The window CSP adds `img-src somi-art:`, and the renderer's network filter allows that scheme.
+  - Main passes the list of existing stems to the sandboxed preload as a launch argument (`--somi-art=…`). The art-free build's `art-files.empty.ts` turns it into the usual art map.
+  - Missing art → the existing vector portrait. New art needs a relaunch.
+  - Dev builds without the flag still bundle the art as before.
+- "Delete all Somi data" keeps `character/`, because it isn't personal data.
+
+## D-063 — Setup checklist, data controls and sanitized diagnostics (M7)
+**Date:** 2026-12-03 · **Status:** accepted
+
+- **Setup checklist:**
+  - It has 7 items: Claude key, ElevenLabs key, Google, task sheet, Instinct doorbell, microphone, and Messages.
+  - Statuses are derived in `src/shared/setup.ts` from state main already publishes: live when configured and running live, demo when configured in demo mode, otherwise unconfigured.
+  - **Messages** stays unconfigured with an explanation, because macOS offers no way to check Automation permission without sending.
+  - Items can be skipped. Done is stored in `preferences.setup`.
+  - The window opens by itself only in the installed app (`SOMI_SHOW_SETUP=1` forces it for tests), and Settings → Setup and data reopens it.
+- **Launch at login:**
+  - It uses `app.setLoginItemSettings`, default off, installed app only. A dev run would register Electron.app itself.
+  - When macOS reports `requires-approval`, Settings says where to approve it.
+- **Delete all Somi data:**
+  - Main shows a native confirmation (the renderer can't pre-confirm; the IPC takes no arguments).
+  - It asks Google to revoke access (best effort, 5 s), stops the runtime and clears Chromium storage.
+  - It removes everything in the data folder except `character/`, then relaunches.
+  - `isSafeDataDir` refuses any folder not named "Somi", "Somi Dev" or "somi-…" (tests), so a stray `SOMI_DATA_DIR` can't wipe home.
+  - The dialog says what is not undone: calendar events, sheet rows, emails and iMessages.
+- **Export diagnostics:**
+  - A stored zip (own writer, no dependency or shell) with `diagnostics.json` and a README.
+  - **Allowlisted fields:** versions; connection states; settings as booleans and modes; task and step statuses, capabilities and attempts; error strings from main.
+  - **Never included:** titles, requests, status reasons, outputs, messages, emails, the doorbell handle, the sheet ID or the calendar name.
+  - Every string then passes a redactor: keys, tokens, URLs, emails, phone numbers, home paths, and long ID-like runs.
+  - A test plants keys, tokens, an email, a phone number, a sheet ID, a transcript, an agent result and a title, and checks the zip for them. A mutation check confirmed it fails without redaction.
