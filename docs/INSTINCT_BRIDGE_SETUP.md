@@ -62,3 +62,17 @@ This replaces Copy + "I sent it" with Somi sending the same wake message through
 | "Somi could not confirm whether the iMessage to Instinct was sent" | An error or timeout at the send itself | Look in Messages. Then choose **It was sent — start checking**, **It was not sent — send again**, or **Copy and send manually**. Somi never resends by itself. |
 
 After the test, tell me whether it passed. I'll read the task record (`SELECT status, output_json FROM tasks WHERE kind = 'instinct_connection_test' ORDER BY created_at DESC LIMIT 1`, plus that task's `bridge.send_imessage` effect) and record the outcome. To go back to manual, set the doorbell to **Manual** in Settings.
+
+## Heads-ups tab (Sera speech bubbles, D-052)
+
+When Instinct texts you a heads-up, it also adds a row to a **Heads-ups** tab in the Somi Task Queue spreadsheet, and Somi shows it as a Sera speech bubble. You confirmed on 2026-12-02 that Instinct already does this.
+
+**Tab setup:** a tab named `Heads-ups` whose first row is exactly `time | title | details | source`.
+
+**Standing instruction for Instinct** (send once; it already follows a version of this):
+> Whenever you text me a heads-up, also add one new row to the "Heads-ups" tab of the Somi Task Queue spreadsheet: time = when you sent it (ISO 8601 with a time zone, e.g. 2026-12-02T14:05:00-08:00); title = a short headline; details = one or two sentences; source = the https link it came from, or blank. Add rows only; never edit or delete earlier rows, and never touch other tabs. Never put passwords, Duo codes or other secrets in it.
+
+**Turn it on in Somi:** Settings → **Sera heads-ups** → **Check tab** (it should report the expected header) → tick **Show Sera's heads-ups**. The first check records the rows already there without showing them. After that, each new row appears as a bubble ("Sera says …") and a chat line marked UNTRUSTED TEXT, and in the Agents tab. Somi only reads the tab. It never acts on heads-up text and never sends it to the model.
+
+**Quick test:** add a row by hand with the current time, e.g. `2026-12-02T15:00:00-08:00 | Test heads-up | Somi should show this once | https://example.com`. Within a minute you should see one bubble. It never shows again, even after a relaunch.
+

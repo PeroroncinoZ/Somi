@@ -13,6 +13,7 @@ export function LiveSettings({ state }: { state: AppState }) {
       <MuseSection state={state} />
       <InstinctSection state={state} />
       <CalendarSection state={state} />
+      <HeadsUpSection state={state} />
     </>
   );
 }
@@ -202,6 +203,61 @@ function GoogleSection({ state }: { state: AppState }) {
       {!live && <p className="muted">Connecting requires live mode.</p>}
       <p className="muted">Requested access: your email address, Google Sheets (to add and read task rows), and Gmail send-only (no reading mail). Calendar is not requested.</p>
       {g.error && <div className="alert warn">{g.error}</div>}
+      {msg && <div className="alert warn">{msg}</div>}
+    </section>
+  );
+}
+
+/** Sera heads-ups (D-052): watch the task sheet's Heads-ups tab. Read only; the text is untrusted. */
+function HeadsUpSection({ state }: { state: AppState }) {
+  const saved = state.snapshot?.preferences.headsUps ?? { enabled: false, tabName: 'Heads-ups' };
+  const watch = state.snapshot?.headsUpWatch ?? null;
+  const [tab, setTab] = useState(saved.tabName);
+  const [msg, setMsg] = useState<string | null>(null);
+  const live = state.shell.effectiveMode === 'live';
+  async function save(enabled: boolean) {
+    const res = await window.somi.updatePreferences({ headsUps: { enabled, tabName: tab.trim() || 'Heads-ups' } });
+    if (!res.ok) setMsg(res.error);
+  }
+  async function check() {
+    setMsg(null);
+    const res = await window.somi.checkHeadsUpTab(tab.trim() || 'Heads-ups');
+    if (!res.ok) return setMsg(res.error);
+    const v = res.value as { tabName: string; headerOk: boolean; problems: string[] };
+    // Use the tab's exact name from the sheet (the typed one may differ in case or spelling).
+    setTab(v.tabName);
+    if (v.headerOk) {
+      setMsg(`Found "${v.tabName}" with the expected header (time | title | details | source). Saved.`);
+      const r = await window.somi.updatePreferences({ headsUps: { enabled: saved.enabled, tabName: v.tabName } }); // saving restarts a paused watch
+      if (!r.ok) setMsg(r.error);
+    } else setMsg(`Found "${v.tabName}", but ${v.problems.join(' ')}`);
+  }
+  return (
+    <section>
+      <h2>Sera heads-ups</h2>
+      <p className="muted">
+        When Instinct texts you a heads-up, it also adds a row to this tab of the task sheet. Somi checks the tab every minute and shows new rows as Sera speech bubbles and in
+        chat. Somi only reads the tab, treats the text as untrusted, and never acts on it. The first check records what's already there without showing it.
+      </p>
+      <label className="check" htmlFor="heads-ups-on">
+        <input id="heads-ups-on" type="checkbox" checked={saved.enabled} onChange={(e) => void save(e.target.checked)} data-testid="heads-ups-on" />
+        Show Sera's heads-ups
+      </label>
+      <div className="field">
+        <label htmlFor="heads-ups-tab">Tab name (columns: time | title | details | source)</label>
+        <div className="row">
+          <input id="heads-ups-tab" value={tab} onChange={(e) => setTab(e.target.value)} data-testid="heads-ups-tab" />
+          <button disabled={!live} onClick={() => void check()} data-testid="heads-ups-check">
+            Check tab
+          </button>
+          <button onClick={() => void save(saved.enabled)}>Save</button>
+        </div>
+      </div>
+      {watch && watch.state !== 'off' && (
+        <div className={`alert ${watch.state === 'ok' || watch.state === 'demo' ? 'ok-box' : 'warn'}`} data-testid="heads-ups-status">
+          {watch.state === 'ok' ? `Watching. Last check ${watch.lastCheckAt ? new Date(watch.lastCheckAt).toLocaleTimeString() : '—'}.` : watch.message}
+        </div>
+      )}
       {msg && <div className="alert warn">{msg}</div>}
     </section>
   );

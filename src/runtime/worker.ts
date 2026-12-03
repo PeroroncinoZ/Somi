@@ -118,7 +118,7 @@ const model: ModelBridge = {
 try {
   if (!dataDir) throw new Error('SOMI_DATA_DIR is not set');
   runtime = createRuntime({ dataDir, desktop, google, messages, model, forceDemo: process.env.SOMI_FORCE_DEMO === '1', onChange: queueSnapshot });
-  runtime.engine.start();
+  runtime.start();
   send({ type: 'ready' });
   queueSnapshot();
 } catch (err) {

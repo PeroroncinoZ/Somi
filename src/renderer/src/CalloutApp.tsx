@@ -1,4 +1,5 @@
 import type { CalloutEvent, CharacterState } from '../../shared/schemas';
+import type { HeadsUpView } from '../../shared/heads-up';
 import { ART } from './character/art';
 import { cutinArt, type CutinKind } from './character/art-map';
 import { CONSTRUCT_NAME } from './character/FaceCard';
@@ -38,6 +39,7 @@ export function CalloutApp() {
   const show = app?.shell.callout ?? null;
   const seq = show?.seq ?? 0;
 
+  if (show?.headsUp) return <HeadsUpBubble key={seq} item={show.headsUp} reduced={reduced} />;
   const events = show?.events ?? [];
   const first = events[0];
   if (!first) return null;
@@ -80,3 +82,26 @@ export function CalloutApp() {
     </div>
   );
 }
+
+/** A Sera heads-up (D-052): untrusted text from Instinct, shown as Somi's speech bubble. Never focusable; a click opens chat. */
+function HeadsUpBubble({ item, reduced }: { item: HeadsUpView; reduced: boolean }) {
+  const line = item.details || item.hiddenNote || '';
+  return (
+    <div className={`callout callout-heads-up ${reduced ? 'still' : ''}`} data-testid="callout" data-kind="heads-up" data-heads-up={item.id}>
+      <div className="callout-body">
+        <div className="callout-head">
+          <span className="callout-kind">Sera says</span>
+          <span className="construct-tag construct-sera">{item.demo ? 'DEMO' : 'Heads-up'}</span>
+          <button className="callout-close" onClick={() => void window.somi.dismissCallout(null)} aria-label="Dismiss" title="Dismiss">
+            ×
+          </button>
+        </div>
+        <button className="callout-open" onClick={() => void window.somi.openChat()} data-testid="callout-open">
+          <span className="callout-title">{item.title || item.hiddenNote || 'Heads-up'}</span>
+          {line && <span className="heads-up-line">{line.length > 140 ? `${line.slice(0, 139)}…` : line}</span>}
+        </button>
+      </div>
+    </div>
+  );
+}
+

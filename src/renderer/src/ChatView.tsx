@@ -10,7 +10,7 @@ export function ChatView({ snapshot }: { snapshot: RuntimeSnapshot | null }) {
   const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const messages = snapshot?.messages ?? [];
-  const timeline = buildTimeline(messages, snapshot?.tasks ?? [], sending);
+  const timeline = buildTimeline(messages, snapshot?.tasks ?? [], sending, snapshot?.headsUps ?? []);
 
   useEffect(() => {
     // Block body on purpose: newer Chromium returns a Promise from
@@ -51,6 +51,26 @@ export function ChatView({ snapshot }: { snapshot: RuntimeSnapshot | null }) {
           </div>
         )}
         {timeline.map((item) => {
+          if (item.kind === 'heads-up') {
+            return (
+              <div key={item.key} className="msg msg-somi" data-testid="msg-heads-up">
+                <div className="bubble heads-up-bubble">
+                  <div className="heads-up-label">
+                    {item.demo ? 'DEMO · ' : ''}SERA HEADS-UP · UNTRUSTED TEXT
+                  </div>
+                  {item.title && <div className="heads-up-title">{item.title}</div>}
+                  {item.details && <div className="heads-up-details">{item.details}</div>}
+                  {item.hiddenNote && <div className="muted">{item.hiddenNote}</div>}
+                  {item.source && (
+                    <a href={item.source} target="_blank" rel="noreferrer" className="heads-up-source">
+                      {item.source}
+                    </a>
+                  )}
+                  {item.time && <div className="muted">{item.time}</div>}
+                </div>
+              </div>
+            );
+          }
           if (item.kind === 'thinking') {
             return (
               <div key={item.key} className="msg msg-somi" data-testid="msg-thinking">

@@ -1,6 +1,7 @@
 import { detectCallouts, type CalloutTask } from '../shared/callouts';
 import type { CalloutShow } from '../shared/ipc';
 import type { CalloutEvent, DisplayMode } from '../shared/schemas';
+import type { HeadsUpView } from '../shared/heads-up';
 
 export interface CalloutSurface {
   /** Shows the banner without taking focus. */
@@ -30,7 +31,11 @@ export class CalloutController {
   private timer: unknown = null;
   notices: CalloutEvent[] = [];
   /** The banner currently shown (part of app state, so a late-loading window still renders it). */
-  current: { seq: number; events: CalloutEvent[] } | null = null;
+  current: { seq: number; events: CalloutEvent[]; headsUp?: HeadsUpView } | null = null;
+  /** Sera heads-ups waiting for the bubble (D-052): shown one at a time, never stacked. */
+  private headsUpQueue: HeadsUpView[] = [];
+  private headsUpShown = new Set<string>();
+  private sessionStart: number | null = null;
   private seq = 0;
   unseenDone: string[] = [];
 
@@ -61,6 +66,33 @@ export class CalloutController {
     return fresh;
   }
 
+  /**
+   * New Sera heads-ups from a snapshot. Only rows the runtime marked for a
+   * bubble and first saw during this session are queued (no backlog after a
+   * relaunch). Hidden mode queues nothing; the rows stay listed in chat and on
+   * the agents board.
+   */
+  onHeadsUps(list: ReadonlyArray<HeadsUpView>): void {
+    this.sessionStart ??= Date.parse(this.opts.now());
+    const oldestFirst = [...list].reverse();
+    for (const h of oldestFirst) {
+      if (!h.bubble || this.headsUpShown.has(h.id) || Date.parse(h.seenAt) < this.sessionStart - 1000) continue;
+      this.headsUpShown.add(h.id);
+      if (this.opts.displayMode() !== 'hidden') this.headsUpQueue.push(h);
+    }
+    this.pumpHeadsUps();
+  }
+
+  private pumpHeadsUps(): void {
+    if (this.opts.displayMode() === 'hidden') this.headsUpQueue = [];
+    if (this.current !== null) return;
+    const next = this.headsUpQueue.shift();
+    if (!next) return;
+    this.current = { seq: ++this.seq, events: [], headsUp: next };
+    this.surface.show({ events: [] });
+    this.armDismiss();
+  }
+
   /** The user opened a task (callout click or chat notice). */
   open(taskId: string): void {
     this.notices = this.notices.filter((n) => n.taskId !== taskId);
@@ -86,6 +118,7 @@ export class CalloutController {
     this.timer = null;
     this.current = null;
     this.surface.hide();
+    this.pumpHeadsUps();
   }
 
   private armDismiss(): void {
@@ -94,6 +127,7 @@ export class CalloutController {
       this.timer = null;
       this.current = null;
       this.surface.hide();
+      this.pumpHeadsUps(); // the next queued heads-up, one at a time
     }, this.opts.dismissAfterMs ?? 8000);
   }
 }

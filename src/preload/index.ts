@@ -31,6 +31,7 @@ const api: SomiApi = {
   relaunch: () => invoke('app:relaunch'),
   importModelKey: () => invoke('model:import-key'),
   clearModelKey: () => invoke('model:clear-key'),
+  checkHeadsUpTab: (tabName) => invoke('headsups:check-tab', { tabName }),
   onState: (cb) => subscribe('state:changed', cb),
   onOpenTab: (cb) => subscribe('ui:open-tab', cb),
   openTask: (taskId) => invoke('task:open', { taskId }),

@@ -2,6 +2,7 @@
  * SQL access for the task runtime. The runtime is the only database writer;
  * main and the renderer receive views through validated messages.
  */
+import { HIDDEN_NOTE, type HeadsUpView } from '../shared/heads-up';
 import type { Db } from '../storage/database';
 import {
   ActionReceipt,
@@ -120,6 +121,44 @@ export class Repository {
 
   modelCallsForTask(taskId: string): number {
     return (this.db.prepare('SELECT COUNT(*) AS n FROM model_usage WHERE task_id = ?').get(taskId) as { n: number }).n;
+  }
+
+  headsUpSeen(hash: string): boolean {
+    return this.db.prepare('SELECT 1 FROM heads_ups WHERE hash = ?').get(hash) !== undefined;
+  }
+
+  insertHeadsUp(h: { hash: string; time: string; title: string; details: string; source: string | null; hiddenFields: string[]; bubble: boolean; demo: boolean; now: string }): void {
+    this.db
+      .prepare('INSERT OR IGNORE INTO heads_ups (hash, time_text, title, details, source, hidden_fields, bubble, demo, first_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(h.hash, h.time, h.title, h.details, h.source, JSON.stringify(h.hiddenFields), h.bubble ? 1 : 0, h.demo ? 1 : 0, h.now);
+  }
+
+  listHeadsUps(limit = 30): HeadsUpView[] {
+    const rows = this.db.prepare('SELECT * FROM heads_ups ORDER BY first_seen_at DESC, rowid DESC LIMIT ?').all(limit) as {
+      hash: string; time_text: string; title: string; details: string; source: string | null; hidden_fields: string; bubble: number; demo: number; first_seen_at: string;
+    }[];
+    return rows.map((r) => ({
+      id: r.hash,
+      time: r.time_text,
+      title: r.title,
+      details: r.details,
+      source: r.source,
+      hiddenNote: (JSON.parse(r.hidden_fields) as string[]).length > 0 ? HIDDEN_NOTE : null,
+      bubble: r.bubble === 1,
+      seenAt: r.first_seen_at,
+      demo: r.demo === 1,
+    }));
+  }
+
+  getWatchState<T>(key: string): T | null {
+    const r = this.db.prepare('SELECT value_json FROM watch_state WHERE key = ?').get(key) as { value_json: string } | undefined;
+    return r ? (JSON.parse(r.value_json) as T) : null;
+  }
+
+  setWatchState(key: string, value: unknown, now: string): void {
+    this.db
+      .prepare('INSERT INTO watch_state (key, value_json, updated_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at')
+      .run(key, JSON.stringify(value), now);
   }
 
   getCalendarWorkflow(mode: 'demo' | 'live', courseKey: string, itemKey: string): CalendarWorkflowRow | undefined {

@@ -46,6 +46,8 @@ export const ipcRequestSchemas = {
   /** Reads an Anthropic API key from the clipboard in main and stores it encrypted (never via the renderer). */
   'model:import-key': EmptyRequest,
   'model:clear-key': EmptyRequest,
+  /** Reads the Heads-ups tab's header through the Google broker and reports problems (D-052). */
+  'headsups:check-tab': z.object({ tabName: z.string().trim().min(1).max(100) }).strict(),
   'task:open': TaskOpenRequest,
   'callout:dismiss': CalloutDismissRequest,
   'companion:drag': CompanionDragRequest,
@@ -60,7 +62,7 @@ export type IpcRequest<C extends IpcChannel> = z.infer<(typeof ipcRequestSchemas
 export const IPC_EVENT_STATE = 'state:changed';
 export const IPC_EVENT_OPEN_TAB = 'ui:open-tab';
 /** Real events to call out (several at once → one "many" banner). */
-export const CalloutShow = z.object({ events: z.array(CalloutEvent).min(1).max(10) }).strict();
+export const CalloutShow = z.object({ events: z.array(CalloutEvent).max(10) }).strict();
 export type CalloutShow = z.infer<typeof CalloutShow>;
 /** main → chat window: open the Tasks tab on this task. */
 export const IPC_EVENT_FOCUS_TASK = 'ui:focus-task';

@@ -5,6 +5,7 @@
  * the two can never drift.
  */
 import { z } from 'zod';
+import { DEFAULT_HEADS_UP_SETTINGS, HeadsUpSettings, HeadsUpView, HeadsUpWatchStatus } from './heads-up';
 import { DEFAULT_MUSE_SETTINGS, GoogleShellStatus, MuseSettings } from './muse';
 import { DEFAULT_INSTINCT_SETTINGS, InstinctSettings } from './messages';
 
@@ -184,6 +185,8 @@ export const Preferences = z.object({
   modelDailyTokenBudget: z.number().int().min(10_000).max(5_000_000),
   /** The Google Calendar Seori adds course dates to (by name). Unset → every calendar write asks first (D-046). */
   calendarName: z.string().trim().min(1).max(100).nullable(),
+  /** Sera heads-ups (D-052): watch the task sheet's Heads-ups tab and show new rows as bubbles. Off by default. */
+  headsUps: HeadsUpSettings,
 });
 export type Preferences = z.infer<typeof Preferences>;
 
@@ -201,6 +204,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   askBefore: 'important',
   modelDailyTokenBudget: 200_000,
   calendarName: null,
+  headsUps: DEFAULT_HEADS_UP_SETTINGS,
 };
 
 export const PreferencesPatch = Preferences.partial().strict();
@@ -267,6 +271,9 @@ export const RuntimeSnapshot = z.object({
   preferences: Preferences,
   connections: z.array(ConnectionInfo),
   characterState: CharacterState,
+  /** D-052: recent Sera heads-ups (newest first) and the watcher's status. */
+  headsUps: z.array(HeadsUpView).optional(),
+  headsUpWatch: HeadsUpWatchStatus.optional(),
   /** M2: model use in the last 24 h and which planner is active (no prompt or reply text). */
   modelUsage: z
     .object({
@@ -318,7 +325,15 @@ export const ShellState = z.object({
   /** Tasks that succeeded this session and haven't been looked at yet (drives the "done" face). */
   unseenDone: z.array(TaskId),
   /** The banner currently up (seq changes per show), or null. The callout window renders from this. */
-  callout: z.object({ seq: z.number().int(), events: z.array(CalloutEvent).min(1).max(10) }).nullable(),
+  callout: z
+    .object({
+      seq: z.number().int(),
+      events: z.array(CalloutEvent).max(10),
+      /** A Sera heads-up bubble (D-052), shown one at a time; untrusted text. */
+      headsUp: HeadsUpView.optional(),
+    })
+    .refine((c) => c.events.length > 0 || c.headsUp !== undefined, 'a callout shows task events or a heads-up')
+    .nullable(),
   /** Companion layout: peeking from a screen edge (Compact, or tucked while you work). */
   companion: z.object({
     peekSide: z.enum(['left', 'right']).nullable(),

@@ -110,6 +110,15 @@ Somi reuses the Muse bridge (§4a) with the same adapter, sheet, and columns. On
 
 Somi never stores, requests, or relays the user's NetID password or Duo codes. Results are untrusted text. Connections shows "Instinct (manual message + Google Sheet)" or "Instinct (iMessage + Google Sheet)": `unconfigured` in demo mode, without a sheet, or (automatic) without a handle; otherwise `live`, with a reason stating how waking works. Live test procedure: docs/INSTINCT_BRIDGE_SETUP.md.
 
+**Heads-ups tab (D-052).** Verified by the user (2026-12-02): when Instinct texts a heads-up, it also appends a row to a "Heads-ups" tab of the task sheet (`time | title | details | source`). Somi shows each new one as a Sera speech bubble without the user relaying it:
+- **A standing read-only watch** in the task runtime, not a task. It reads the tab through the Google broker every 60 s in live mode and never writes to the tab. After sleep or a relaunch it checks once, without replaying missed checks. Read errors back off (2 min doubling to 15 min, or Retry-After) and show only as a status line in Settings. A wrong header pauses it, with a clear error, until the settings change.
+- **Dedupe by content hash** (time, title, details, source), never by row number, so reordering or deleting rows never re-shows anything and an edited row counts as new.
+  - The first check after turning it on records existing rows silently.
+  - After that, a row gets a bubble only if its time is within 24 h. A row with no readable time gets one only while Somi has been watching continuously. Everything else is listed without a bubble.
+- **Display:** one Sera bubble at a time (queued, never stacked) through the callout window. It never takes focus, and Hidden mode shows none. A chat line reads "SERA HEADS-UP · UNTRUSTED TEXT"; it's a timeline item, not a chat message, so it never reaches the model. The agents board lists them too.
+- **Safety:** fields are capped (time 40, title 120, details 600, source 500 characters), and the source shows only if it's https. A field that looks like a password or code shows "Hidden: looked like a code". Heads-up text never creates tasks, steps, grants or model calls.
+- **Demo mode** shows one fixture heads-up labeled DEMO and makes no network calls. Settings has an on/off switch (off by default), the tab name (default "Heads-ups"), and "Check tab".
+
 ## 5. Experience and visual design
 
 Somi speaks calmly and briefly, explains blocked actions plainly, and reports completion only after verification. Its character animation represents real application state.

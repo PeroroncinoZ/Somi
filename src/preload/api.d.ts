@@ -19,6 +19,7 @@ export interface SomiApi {
   relaunch(): Promise<IpcResult>;
   importModelKey(): Promise<IpcResult>;
   clearModelKey(): Promise<IpcResult>;
+  checkHeadsUpTab(tabName: string): Promise<IpcResult>;
   onState(cb: (state: unknown) => void): () => void;
   onOpenTab(cb: (tab: unknown) => void): () => void;
   /** Opens chat on the Tasks tab with this task highlighted (callout or notice click). */

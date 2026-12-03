@@ -1,3 +1,4 @@
+import type { HeadsUpView, HeadsUpWatchStatus } from '../../shared/heads-up';
 import { buildBoard, type BoardTask, type ConstructLane, type Lane } from '../../shared/board';
 import type { RuntimeSnapshot } from '../../shared/schemas';
 import { ART } from './character/art';
@@ -48,10 +49,46 @@ export function AgentsView({ snapshot, onOpenSettings }: { snapshot: RuntimeSnap
           <ConstructCard key={lane} lane={lane} data={board[lane]} active={lit.has(lane)} now={now} onOpenSettings={onOpenSettings} />
         ))}
       </div>
+      <HeadsUpList items={snapshot.headsUps ?? []} watch={snapshot.headsUpWatch ?? null} />
       <p className="board-note muted">
         Seori and Sera are names for Muse and Instinct inside Somi. Somi wakes them and checks every result; it can’t change how Muse or Instinct behave.
       </p>
     </div>
+  );
+}
+
+/** Sera's heads-ups (D-052): everything she mirrored to the Heads-ups tab, newest first. Untrusted text. */
+function HeadsUpList({ items, watch }: { items: ReadonlyArray<HeadsUpView>; watch: HeadsUpWatchStatus | null }) {
+  if (items.length === 0 && (!watch || watch.state === 'off')) return null;
+  return (
+    <section className="heads-up-list" data-testid="heads-up-list">
+      <h3>
+        Sera's heads-ups <span className="untrusted-tag">UNTRUSTED TEXT</span>
+      </h3>
+      {watch && watch.state !== 'ok' && watch.state !== 'off' && watch.message && <p className="muted">{watch.message}</p>}
+      {items.length === 0 ? (
+        <p className="muted">None yet.</p>
+      ) : (
+        <ul>
+          {items.slice(0, 10).map((h) => (
+            <li key={h.id} data-testid="heads-up-item">
+              <strong>{h.demo ? 'DEMO · ' : ''}{h.title || h.hiddenNote || 'Heads-up'}</strong>
+              {h.details && <span> · {h.details}</span>}
+              {h.hiddenNote && h.title && <span className="muted"> · {h.hiddenNote}</span>}
+              {h.source && (
+                <>
+                  {' '}
+                  <a href={h.source} target="_blank" rel="noreferrer">
+                    source
+                  </a>
+                </>
+              )}
+              <div className="muted">{h.time}</div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

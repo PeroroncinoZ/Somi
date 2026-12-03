@@ -259,3 +259,24 @@ Seori's design is painted differently from Somi and Sera: thin soft lines, glow 
 - **Seori:** keyed, then cel-shaded with a 3 px outline and thickened lines. Her design stays the same (long hair, pink accents, cards); only the rendering changes.
 - **Sera:** her light-blue hair and panels become lavender (`#c9b4fa` / `#a98cf0`, matching her violet card accent), and she is mirrored so she faces the other way with her ponytail in frame. Somi keeps the ice-blue hair.
 - Head crops were re-tuned so all three faces sit at a similar scale. The originals in `images/` are only read.
+
+## D-052 — Sera heads-ups as Somi speech bubbles (2026-12-02, user-specified)
+Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time | title | details | source`); the user verified this on 2026-12-02. Somi watches the tab and shows new rows as Sera bubbles.
+- **Watcher** (`src/runtime/heads-up-watch.ts`): a standing, read-only watch next to the engine, not a task. It reads through the existing broker (`sheets.get`, range `'<tab>'!A:D`) and the Muse bridge's sheet ID, and uses its own timer:
+  - every 60 s in live mode; one check at start; a late timer after sleep fires once, so missed checks aren't replayed
+  - read errors back off (2 min doubling to 15 min, at least Retry-After) and show only as a quiet status
+  - a wrong header pauses it until preferences are saved again (the engine's `onPreferencesChanged` hook)
+  - turned off, or with no sheet set, it makes no network calls
+- **Storage** (migration 0005): `heads_ups`, keyed by a sha256 of the four trimmed fields (row numbers never matter), and `watch_state`, which holds the first-look baseline per sheet and tab.
+- **Bubble rules:**
+  - The first check after enabling records everything silently.
+  - After that, a row gets a bubble when its time parses and is within 24 h either way, or, when its time doesn't parse, only if the last good check was within 5 minutes (continuous watching).
+  - Main's callout controller also shows only rows first seen during the current app session, so nothing from before a relaunch replays.
+- **Display:**
+  - The callout banner state gained an optional `headsUp`. Heads-ups queue and show one at a time on the usual 8 s dismiss, never stacked, never focused, and never in Hidden mode. Task callouts are unchanged.
+  - The chat shows heads-ups as timeline items ("SERA HEADS-UP · UNTRUSTED TEXT"), not stored messages, so they never enter the model's history (D-041).
+  - The agents board lists the latest 10.
+- **Safety** (`src/runtime/heads-up-rows.ts`): field caps (40/120/600/500 characters); https-only source. A field is hidden ("Hidden: looked like a code") when it's labeled password, passcode, PIN, OTP, 2FA, MFA or verification code with a value, or when it has a 6–8 digit number in a row that mentions Duo, code, passcode, OTP, 2FA or verification. Nothing here can create tasks, steps, grants or model calls.
+- The cleanup and hashing code lives in the runtime, not `src/shared/`, because shared code is also bundled into the sandboxed renderer, which can't use `node:crypto`.
+- **Demo mode:** one fixture heads-up (DEMO) when the switch is on; no Google calls.
+- **Check tab** (`src/main/heads-up-check.ts`, after the user's first try reported "no tab"): it lists the sheet's tabs first and matches the name ignoring case, spaces, hyphens/underscores and a trailing "s". It then saves the tab's exact name. A real miss names the tabs that exist. A sheet that can't be opened is reported as that, not as "no tab".

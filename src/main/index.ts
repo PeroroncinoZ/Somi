@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { IPC_EVENT_FOCUS_TASK, IPC_EVENT_OPEN_TAB, IPC_EVENT_POINTER, IPC_EVENT_STATE, UiTab } from '../shared/ipc';
 import type { AppState, DisplayMode, Preferences, RuntimeSnapshot, ShellState } from '../shared/schemas';
+import { checkHeadsUpTab } from './heads-up-check';
 import { CalloutController } from './callouts';
 import { loadConfig } from './config';
 import { DesktopExecutor } from './desktop-tools';
@@ -150,6 +151,7 @@ async function main(): Promise<void> {
       snapshot = s;
       if (firstSnapshot) applyPreferences(s.preferences);
       const events = callouts.onSnapshot(s.tasks);
+      callouts.onHeadsUps(s.headsUps ?? []);
       // A real event brings a tucked Somi back out; otherwise re-check the tuck rule.
       if (events.length > 0 && tuck.release(Date.now())) windows.setTucked(false);
       else checkTuck();
@@ -304,6 +306,12 @@ async function main(): Promise<void> {
         clipboard.clear(); // don't leave the key on the clipboard
         publish();
         return { configured: true };
+      },
+      'headsups:check-tab': async (req) => {
+        if (effectiveMode() !== 'live') throw new Error('Checking the tab needs live mode.');
+        const sheet = snapshot?.preferences.muse.spreadsheetId;
+        if (!sheet) throw new Error('Set the task sheet first (Settings → Muse bridge).');
+        return checkHeadsUpTab(google, sheet, req.tabName);
       },
       'model:clear-key': () => {
         secrets.delete('anthropic-api-key');

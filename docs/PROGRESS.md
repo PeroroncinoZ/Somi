@@ -381,3 +381,29 @@ Scope (user): Somi's own LLM, planning and routing to the existing Muse/Instinct
 - **What works:** Settings → Model → a checkbox (with a one-time confirmation) sets `askBefore: 'never'`. Every known capability runs with no approval card (grant `policy:never_ask`, plus an activity entry). Fixed commands and the calendar workflow's preview are skipped too. Uncertain sends, failed validation, duplicate or missing-link questions, Duo and the manual doorbell still come to the user. Unknown capabilities are still refused.
 - **Checks actually executed:** `npm run typecheck`, `npm run lint`, `npm run build` pass. `npm test`: 263 pass, including the new `tests/integration/never-ask.test.ts` (5): the policy; an action step runs with `policy:never_ask`; a fixed command skips its card; a student-sourced calendar event is added without a preview while a malformed answer still asks; an uncertain email still asks and isn't resent. The IPC boundary test's invalid example changed from 'never' to 'sometimes'. `npm run test:e2e`: 5 pass.
 - **Live (2026-12-02):** the user turned the switch on in the real app and confirmed it works.
+
+## Sera heads-ups as Somi speech bubbles — 2026-12-02 (D-052)
+
+### What works
+- **The watch:** a standing read-only watch on the task sheet's "Heads-ups" tab: every 60 s in live mode, one check at start and after sleep, quiet backoff on read errors (Retry-After respected), and paused on a header mismatch with a clear error.
+- **Dedupe** by content hash, persisted: the first enable records silently; after a relaunch, only unseen rows from the last 24 h get bubbles.
+- **Display:** a Sera bubble through the callout window (queued one at a time, never focused, none in Hidden mode); a chat line "SERA HEADS-UP · UNTRUSTED TEXT" with details and an https source; a list on the agents board.
+- **Safety:** capped fields, https-only source, code-like fields hidden ("Hidden: looked like a code"), and no tasks, steps, grants or model calls.
+- **Settings:** on/off (default off), tab name (default "Heads-ups"), Check tab, and the watcher's status.
+- **Demo:** a fixture heads-up (DEMO), with no Google calls.
+- **Docs:** SOMI_DESIGN.md §4b; DECISIONS D-052; INTEGRATIONS.md (Instinct: heads-up mirroring verified by the user, 2026-12-02); docs/INSTINCT_BRIDGE_SETUP.md (standing instruction).
+
+### Checks actually executed (macOS 26.6, arm64)
+- `npm run typecheck`, `npm run lint`, `npm run build`: pass.
+- `npm test`: 276 pass, including the new `tests/integration/heads-ups.test.ts` (10, fake Google, no network): a new row → one bubble and one chat line, and the next poll → nothing; reordered or deleted rows → no repeats, an edited row → new; first enable → no backlog bubbles; relaunch → only unseen rows from the last 24 h bubble; header mismatch → a clear error and no further reads until settings change; read errors → backoff (Retry-After, then 2 min doubling) and no bubble; injected instructions → no task, step, grant, model call or chat message, and a `javascript:` source is dropped; code-like fields hidden and long fields capped; Hidden mode → no bubble but listed, and two at once are queued; demo → fixture with no Google calls; switched off → no Google calls.
+- `tests/unit/ipc-boundary.test.ts`: `headsups:check-tab` rejects a smuggled sheet ID and an empty tab name.
+- Mutation check: no silent backlog (1 failure), Hidden mode ignored (1), and polling a bad header (1) were all caught, then restored.
+- `npm run test:e2e`: 5 GUI tests pass.
+
+- **First live try (user):** Check tab said "no tab named heads-up". The old check gave up on the first failed read, without listing tabs or tolerating spelling differences. Fixed: Check tab now lists the sheet's tabs, matches close spellings (case, spaces, hyphens, plural) and saves the exact name; a real miss names the existing tabs. New `tests/unit/heads-up-check.test.ts` (4). After the fix: typecheck, lint, `npm test` (280), build and `test:e2e` (5) pass.
+
+### Live check (user, 2026-12-02)
+- After the Check tab fix, the user turned the watch on with their real Heads-ups tab and confirmed it works (bubbles appear).
+
+### Exact next action
+1. None for this milestone. Optional: watch a few real heads-ups from Instinct over the next days for false "looked like a code" hiding.

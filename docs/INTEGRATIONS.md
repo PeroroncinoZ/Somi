@@ -42,6 +42,8 @@ Remaining blocker and next useful action: the user runs the automatic-doorbell l
 
 **Course-date lookups (course date → calendar, D-046):** implemented; live test pending. Sera gets a read-only row asking for exactly one answer line (SOMI_DESIGN.md §9). Somi parses it in code; anything malformed, stale (CHECKED_AT before the task), past or conflicting waits for the user. Unverified: whether Instinct follows the one-line format reliably on real Ed, Canvas and Gradescope pages. Test performed: automated only (fakes). Live: pending (docs/CALENDAR_SETUP.md).
 
+**Heads-up mirroring (D-052): verified by the user, 2026-12-02.** When Instinct texts the user a heads-up, it also appends a row to the "Heads-ups" tab of the task sheet (`time | title | details | source`). Somi only reads that tab (every 60 s in live mode, through the Google broker) and shows new rows as Sera bubbles and chat lines, marked untrusted. Test performed: automated only (`tests/integration/heads-ups.test.ts`, fake Google, no network). **Somi's live watch: verified by the user, 2026-12-02** (after the Check tab fix: the tab was found and bubbles appeared). Standing instruction: docs/INSTINCT_BRIDGE_SETUP.md → "Heads-ups tab".
+
 ## Muse
 Product / account type: Muse (https://muse.ai/), the user's existing account, with the user's personal email address verified with Muse.
 Required capability: dispatch a task, observe its status, retrieve a structured result.

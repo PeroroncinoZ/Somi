@@ -54,6 +54,10 @@ export interface EngineOptions {
   museReadiness?: () => Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Live only: Somi's model, brokered by main (M2). Without it the deterministic planner is used. */
   model?: ModelBridge;
+  /** Extra read-only state for the snapshot (Sera heads-ups, D-052). */
+  extraSnapshot?: () => Partial<Pick<RuntimeSnapshot, 'headsUps' | 'headsUpWatch'>>;
+  /** Called after preferences change (the heads-up watcher re-checks its header). */
+  onPreferencesChanged?: () => void;
   randomBytes?: (n: number) => Buffer;
   desktop: DesktopBridge;
   pacing?: DemoPacing;
@@ -451,6 +455,7 @@ export class TaskEngine {
       for (const [k, v] of Object.entries(parsed)) this.repo.setPreference(k, v, now);
     });
     this.emit();
+    this.opts.onPreferencesChanged?.();
     return this.repo.getPreferences();
   }
 
@@ -464,6 +469,7 @@ export class TaskEngine {
       connections: typeof this.opts.connections === 'function' ? this.opts.connections(this.mode, this.repo.getPreferences()) : this.opts.connections,
       characterState: deriveCharacterState(tasks, this.planning),
       modelUsage: { provider: this.provider.kind, ...this.modelUsage() },
+      ...(this.opts.extraSnapshot?.() ?? {}),
     };
   }
 

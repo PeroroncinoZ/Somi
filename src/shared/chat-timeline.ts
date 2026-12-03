@@ -5,13 +5,16 @@
  * item per task: a live "working" line while the task is open, then the
  * final result alone. Status lines come from real task state, never a timer.
  */
+import type { HeadsUpView } from './heads-up';
 import type { MessageView, TaskView } from './schemas';
 import { TERMINAL_TASK_STATUSES } from './schemas';
 
 export type TimelineItem =
   | { kind: 'message'; key: string; role: MessageView['role']; text: string; taskId: string | null }
   | { kind: 'working'; key: string; taskId: string; status: string; detail: string; needsYou: boolean }
-  | { kind: 'thinking'; key: string };
+  | { kind: 'thinking'; key: string }
+  /** A Sera heads-up (D-052): untrusted text from Instinct, never a chat message and never sent to the model. */
+  | { kind: 'heads-up'; key: string; title: string; details: string; source: string | null; hiddenNote: string | null; time: string; demo: boolean };
 
 /** "Muse: Change the event…" → "Change the event…". Who runs it is shown on the Agents board. */
 export function plainTitle(title: string): string {
@@ -50,7 +53,12 @@ function stepDetail(task: TaskView): string {
   return `${title} · step ${Math.min(done + 1, n)} of ${n}`;
 }
 
-export function buildTimeline(messages: MessageView[], tasks: TaskView[], thinking: boolean): TimelineItem[] {
+export function buildTimeline(messages: MessageView[], tasks: TaskView[], thinking: boolean, headsUps: ReadonlyArray<HeadsUpView> = []): TimelineItem[] {
+  // Heads-ups interleave with messages by when Somi first saw them (oldest first).
+  const pending = [...headsUps].sort((a, b) => a.seenAt.localeCompare(b.seenAt));
+  const headsUpItem = (h: HeadsUpView): TimelineItem => ({
+    kind: 'heads-up', key: `heads-up-${h.id}`, title: h.title, details: h.details, source: h.source, hiddenNote: h.hiddenNote, time: h.time, demo: h.demo,
+  });
   const byTask = new Map(tasks.map((t) => [t.id, t]));
   const first = new Map<string, string>();
   const last = new Map<string, string>();
@@ -62,6 +70,7 @@ export function buildTimeline(messages: MessageView[], tasks: TaskView[], thinki
 
   const items: TimelineItem[] = [];
   for (const m of messages) {
+    while (pending.length > 0 && pending[0]!.seenAt <= m.createdAt) items.push(headsUpItem(pending.shift()!));
     if (!m.taskId) {
       items.push({ kind: 'message', key: m.id, role: m.role, text: m.content, taskId: null });
       continue;
@@ -81,6 +90,7 @@ export function buildTimeline(messages: MessageView[], tasks: TaskView[], thinki
       items.push({ kind: 'message', key: m.id, role: m.role, text: resultText(m.content), taskId: m.taskId });
     }
   }
+  for (const h of pending) items.push(headsUpItem(h));
   if (thinking) items.push({ kind: 'thinking', key: 'thinking' });
   return items;
 }

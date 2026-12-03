@@ -12,6 +12,7 @@ import { TaskEngine, type DesktopBridge } from './engine';
 import { systemClock, type Clock } from './clock';
 import { randomIds, type IdGenerator } from './ids';
 import { Repository } from './repository';
+import { HeadsUpWatcher } from './heads-up-watch';
 
 export const DB_FILENAME = 'somi.db';
 
@@ -40,6 +41,10 @@ export interface RuntimeOptions {
 export interface Runtime {
   db: Db;
   engine: TaskEngine;
+  /** Standing watch on the Heads-ups tab (D-052). Started by start(), stopped by close(). */
+  headsUps: HeadsUpWatcher;
+  /** Starts the engine and the heads-up watch. */
+  start(): void;
   calendar: DemoCalendarAdapter;
   close(): Promise<void>;
 }
@@ -82,6 +87,9 @@ export function createRuntime(opts: RuntimeOptions): Runtime {
   const calendar = new DemoCalendarAdapter(sqliteDemoEventStore(db), clock);
   const messages = mode === 'live' ? (opts.messages ?? NO_MESSAGES) : NO_MESSAGES;
   const muse = new MuseBridgeAdapter(google, () => prefsRepo.getPreferences().muse, clock, opts.random, messages, () => prefsRepo.getPreferences().instinct);
+  const headsUps = new HeadsUpWatcher({
+    db, repo: prefsRepo, google, clock, mode, prefs: () => prefsRepo.getPreferences(), onChange: opts.onChange, autoSchedule: opts.autoSchedule,
+  });
   const engine = new TaskEngine({
     db,
     clock,
@@ -110,12 +118,20 @@ export function createRuntime(opts: RuntimeOptions): Runtime {
     autoSchedule: opts.autoSchedule,
     randomBytes: opts.randomBytes,
     onChange: opts.onChange,
+    extraSnapshot: () => ({ headsUps: prefsRepo.listHeadsUps(), headsUpWatch: headsUps.status }),
+    onPreferencesChanged: () => headsUps.resetHeader(),
   });
   return {
     db,
     engine,
+    headsUps,
+    start() {
+      engine.start();
+      headsUps.start();
+    },
     calendar,
     async close() {
+      headsUps.stop();
       await engine.stop();
       db.close();
     },

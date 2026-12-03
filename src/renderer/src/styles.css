@@ -551,6 +551,19 @@ a { color: var(--blue); }
 .callout.callout-needs-you, .callout.callout-duo { box-shadow: inset 0 0 0 2px var(--pink); }
 .callout.callout-failed { box-shadow: inset 0 0 0 2px var(--magenta); }
 .callout.still { animation: none; }
+/* Sera heads-up bubble (D-052): lavender edge, untrusted text, one at a time */
+.callout.callout-heads-up { box-shadow: inset 0 0 0 2px var(--purple-soft, var(--purple)); }
+.callout-heads-up .callout-kind { color: var(--purple-soft, var(--purple)); }
+.callout-heads-up .callout-open { flex-direction: column; align-items: flex-start; gap: 3px; }
+.heads-up-line { font-size: 12px; color: var(--muted); text-align: left; }
+.heads-up-bubble { border-left: 3px solid var(--purple-soft, var(--purple)); display: flex; flex-direction: column; gap: 3px; }
+.heads-up-label { font: 800 10px/1 ui-monospace, 'SF Mono', monospace; letter-spacing: 0.08em; color: var(--purple-soft, var(--purple)); }
+.heads-up-title { font-weight: 600; }
+.heads-up-source { overflow-wrap: anywhere; font-size: 12px; }
+.heads-up-list { margin: 12px 0 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); font-size: 12px; }
+.heads-up-list h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 12px; }
+.heads-up-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.heads-up-list a { color: var(--blue); }
 @keyframes callout-in { from { transform: translateX(28px); opacity: 0; } to { transform: none; opacity: 1; } }
 .callout-art { flex: none; width: 150px; padding: 0; border: 0; background: var(--pink); clip-path: polygon(0 0, 100% 0, 82% 100%, 0 100%); overflow: hidden; display: grid; place-items: center; }
 .callout-art img { width: 100%; height: 100%; object-fit: cover; display: block; }

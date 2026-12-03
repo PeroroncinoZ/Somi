@@ -4,7 +4,7 @@ import type { GoogleBridge } from '../src/adapters/muse-bridge';
 export const SHEET_ID = 'FAKEsheetID_0123456789abcdef';
 export const TAB = 'Queue';
 
-type Injected = { code: GoogleErrorCode; applied?: boolean };
+type Injected = { code: GoogleErrorCode; applied?: boolean; retryAfterMs?: number };
 
 /**
  * In-memory stand-in for main's Google broker: one spreadsheet with one tab,
@@ -18,6 +18,8 @@ export class FakeGoogle implements GoogleBridge {
   header: string[] = [...MUSE_SHEET_COLUMNS];
   rows: string[][] = []; // data rows; sheet row number = index + 2
   outbox: { to: string; subject: string; body: string }[] = [];
+  /** Other tabs of the same spreadsheet (header row first), e.g. "Heads-ups". */
+  tabs = new Map<string, string[][]>();
   calls: GoogleOp[] = [];
   private failures = new Map<string, Injected[]>();
 
@@ -34,7 +36,7 @@ export class FakeGoogle implements GoogleBridge {
   async execute(op: GoogleOp): Promise<GoogleOpResult> {
     this.calls.push(op);
     const injected = this.failures.get(op.op)?.shift();
-    if (injected && !injected.applied) return { ok: false, code: injected.code, message: `injected ${injected.code}` };
+    if (injected && !injected.applied) return { ok: false, code: injected.code, message: `injected ${injected.code}`, ...(injected.retryAfterMs ? { retryAfterMs: injected.retryAfterMs } : {}) };
     const result = this.apply(op);
     if (injected) return { ok: false, code: injected.code, message: `injected ${injected.code} (applied)` };
     return result;
@@ -46,8 +48,15 @@ export class FakeGoogle implements GoogleBridge {
     if ('spreadsheetId' in op && op.spreadsheetId !== SHEET_ID) return { ok: false, code: 'not_found', message: 'no such spreadsheet' };
     switch (op.op) {
       case 'sheets.meta':
-        return { ok: true, value: { title: 'Somi Task Queue', sheets: [{ sheetId: 42, title: TAB }] } };
+        return { ok: true, value: { title: 'Somi Task Queue', sheets: [{ sheetId: 42, title: TAB }, ...[...this.tabs.keys()].map((title, i) => ({ sheetId: 100 + i, title }))] } };
       case 'sheets.get': {
+        const other = /^'(.+)'!A(\d*):([A-Z])(\d*)$/.exec(op.range);
+        if (other && other[1] !== TAB) {
+          const all = this.tabs.get(other[1]!.replace(/''/g, "'"));
+          if (!all) return { ok: false, code: 'invalid', message: `Unable to parse range: ${op.range}` };
+          if (!other[2]) return { ok: true, value: { values: all } };
+          return { ok: true, value: { values: all.slice(Number(other[2]) - 1, Number(other[4])) } };
+        }
         const m = /^'(.+)'!A(\d*):F(\d*)$/.exec(op.range);
         if (!m || m[1] !== TAB) return { ok: false, code: 'invalid', message: `bad range ${op.range}` };
         const all = [this.header, ...this.rows];
