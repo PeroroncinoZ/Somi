@@ -10,7 +10,7 @@ import type { MessageView, TaskView } from './schemas';
 import { TERMINAL_TASK_STATUSES } from './schemas';
 
 export type TimelineItem =
-  | { kind: 'message'; key: string; role: MessageView['role']; text: string; taskId: string | null }
+  | { kind: 'message'; key: string; role: MessageView['role']; text: string; taskId: string | null; at: string }
   | { kind: 'working'; key: string; taskId: string; status: string; detail: string; needsYou: boolean }
   | { kind: 'thinking'; key: string }
   /** A Sera heads-up (D-052): untrusted text from Instinct, never a chat message and never sent to the model. */
@@ -72,7 +72,7 @@ export function buildTimeline(messages: MessageView[], tasks: TaskView[], thinki
   for (const m of messages) {
     while (pending.length > 0 && pending[0]!.seenAt <= m.createdAt) items.push(headsUpItem(pending.shift()!));
     if (!m.taskId) {
-      items.push({ kind: 'message', key: m.id, role: m.role, text: m.content, taskId: null });
+      items.push({ kind: 'message', key: m.id, role: m.role, text: m.content, taskId: null, at: m.createdAt });
       continue;
     }
     const task = byTask.get(m.taskId);
@@ -85,9 +85,9 @@ export function buildTimeline(messages: MessageView[], tasks: TaskView[], thinki
     }
     if (last.get(m.taskId) !== m.id) continue;
     if (task?.status === 'cancelled') {
-      items.push({ kind: 'message', key: m.id, role: 'somi', text: `Stopped: ${plainTitle(task.title)}.`, taskId: task.id });
+      items.push({ kind: 'message', key: m.id, role: 'somi', text: `Stopped: ${plainTitle(task.title)}.`, taskId: task.id, at: m.createdAt });
     } else {
-      items.push({ kind: 'message', key: m.id, role: m.role, text: resultText(m.content), taskId: m.taskId });
+      items.push({ kind: 'message', key: m.id, role: m.role, text: resultText(m.content), taskId: m.taskId, at: m.createdAt });
     }
   }
   for (const h of pending) items.push(headsUpItem(h));

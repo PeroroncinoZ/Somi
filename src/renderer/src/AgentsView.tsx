@@ -1,9 +1,7 @@
 import type { HeadsUpView, HeadsUpWatchStatus } from '../../shared/heads-up';
 import { buildBoard, type BoardTask, type ConstructLane, type Lane } from '../../shared/board';
 import type { RuntimeSnapshot } from '../../shared/schemas';
-import { ART } from './character/art';
-import { AGENT_ART } from './character/art-map';
-import { Portrait } from './Portrait';
+import { AgentHead } from './character/AgentHead';
 import { relative, useNow } from './useAppState';
 
 const NAME: Record<Lane, string> = { core: 'Somi', seori: 'Seori', sera: 'Sera' };
@@ -12,7 +10,6 @@ const ROLE: Record<Lane, string> = {
   seori: 'Muse · calendar and reminders',
   sera: 'Instinct · course sites, as you',
 };
-const VECTOR_ACCENT: Record<Lane, string> = { core: 'var(--blue)', seori: 'var(--pink)', sera: 'var(--purple-soft)' };
 const MODE_LABEL: Record<string, string> = { demo: 'DEMO', live: 'LIVE', unconfigured: 'NOT SET UP', unsupported: 'UNSUPPORTED' };
 
 /**
@@ -175,26 +172,3 @@ function AgentTitle({ lane, active }: { lane: Lane; active: boolean }) {
 }
 
 /** Head portrait: a crop of the design's cutout, else a palette-swapped face, else the vector portrait. */
-function AgentHead({ lane, active }: { lane: Lane; active: boolean }) {
-  const { stem, crop, fallback } = AGENT_ART[lane];
-  const cutout = ART[stem];
-  const face = ART[fallback.stem];
-  return (
-    <div className={`agent-head head-${lane} ${active ? 'active' : ''}`} data-art={cutout ? 'design' : face ? 'image' : 'vector'}>
-      {cutout ? (
-        <div className="agent-head-frame">
-          <img className="crop" src={cutout} alt={NAME[lane]} draggable={false} style={{ width: `${crop.width}%`, left: `${crop.left}%`, top: `${crop.top}%` }} />
-        </div>
-      ) : face ? (
-        <div className="agent-head-frame">
-          <img src={face} alt={NAME[lane]} draggable={false} />
-          {fallback.tint && <div className="agent-tint" style={{ background: fallback.tint }} />}
-        </div>
-      ) : (
-        <div style={{ ['--accent' as string]: VECTOR_ACCENT[lane] }}>
-          <Portrait state={active ? 'working' : 'idle'} size={76} />
-        </div>
-      )}
-    </div>
-  );
-}

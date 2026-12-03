@@ -30,7 +30,7 @@
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; height: 100%; }
 html[data-view='chat'] body { background: var(--ink); }
-html[data-view='companion'] body, html[data-view='callout'] body { background: transparent; overflow: hidden; }
+html[data-view='companion'] body, html[data-view='callout'] body, html[data-view='bubble'] body { background: transparent; overflow: hidden; }
 button { font: inherit; color: inherit; cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.45; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
@@ -546,20 +546,67 @@ a { color: var(--blue); }
 .construct-tags { position: absolute; left: -2px; bottom: -6px; display: flex; gap: 3px; }
 .construct-tags .construct-tag { font-size: 9px; padding: 3px 7px; box-shadow: 2px 2px 0 #000; }
 
+/* ---------- speech bubbles (D-053): desktop bubble chat, Sera heads-ups ----------
+   Comic bubbles in the art's style: pale fill, thick dark-purple outline (the
+   four-way drop-shadow trick, so cut corners and the tail are outlined too),
+   hard shadow. DEMO stays amber-dashed and UNTRUSTED purple-hatched. */
+.sb { --sb-fill: #fdf5fb; --sb-ink: #1c1028; --sb-line: #3a0c56; --sb-name: #1f6fb0; display: flex; align-items: flex-start; gap: 12px; color: var(--sb-ink); animation: sb-pop 0.2s steps(4, end) both; }
+.sb-sera { --sb-fill: #f6f1ff; --sb-name: #6b3fd1; }
+.sb.tail-down-right { transform-origin: 90% 100%; }
+.sb.tail-down-left { transform-origin: 10% 100%; }
+.sb-head { width: 46px !important; height: 46px !important; margin-top: 2px; }
+.sb-head .agent-head-frame { filter: none !important; }
+.sb-shape { position: relative; flex: 1; min-width: 0; filter: drop-shadow(2px 0 0 var(--sb-line)) drop-shadow(-2px 0 0 var(--sb-line)) drop-shadow(0 2px 0 var(--sb-line)) drop-shadow(0 -2px 0 var(--sb-line)) drop-shadow(3px 4px 0 rgba(0, 0, 0, 0.55)); }
+.sb-body { position: relative; background: var(--sb-fill); padding: 8px 12px 10px; clip-path: polygon(12px 0, 100% 0, 100% calc(100% - 12px), calc(100% - 12px) 100%, 0 100%, 0 12px); }
+.sb-tail { position: absolute; background: var(--sb-fill); }
+.tail-left .sb-tail { left: -13px; top: 13px; width: 16px; height: 14px; clip-path: polygon(100% 0, 0 55%, 100% 100%); }
+.tail-down-right .sb-tail { right: 26px; bottom: -15px; width: 22px; height: 17px; clip-path: polygon(0 0, 62% 0, 100% 100%); }
+.tail-down-left .sb-tail { left: 26px; bottom: -15px; width: 22px; height: 17px; clip-path: polygon(38% 0, 100% 0, 0 100%); }
+.sb-top { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+.sb-name { font: 900 11px/1 -apple-system, system-ui, sans-serif; letter-spacing: 0.1em; text-transform: uppercase; font-style: italic; color: var(--sb-name); }
+.sb-tag { font: 800 9px/1 ui-monospace, 'SF Mono', monospace; letter-spacing: 0.06em; padding: 2px 5px; }
+.sb-tag-demo { color: #7a4a00; border: 1px dashed #d98c12; background: rgba(255, 181, 71, 0.3); }
+.sb-tag-untrusted { color: #5a2fc0; border: 1px solid var(--purple); background: repeating-linear-gradient(135deg, rgba(143, 92, 255, 0.22) 0 4px, transparent 4px 8px); }
+.sb-close { margin-left: auto; background: none; border: 0; padding: 0 2px; font-size: 16px; line-height: 1; color: var(--sb-line); opacity: 0.55; }
+.sb-close:hover { opacity: 1; }
+.sb-text { font-size: 13px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sb-text.compact .sb-details { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.sb-text.reply.long { display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
+.sb-title { font-weight: 700; }
+.sb-details { color: #3b2c4f; }
+.sb-muted { color: #6e6283; font-size: 12px; }
+.sb-foot { display: flex; align-items: center; gap: 10px; margin-top: 5px; font-size: 11px; color: #6e6283; }
+.sb-foot a, .sb-link { color: var(--sb-name); font-weight: 700; text-decoration: none; background: none; border: 0; padding: 0; font-size: 11px; }
+.sb-foot a:hover, .sb-link:hover { text-decoration: underline; }
+.sb-live { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; align-items: center; }
+.sb-live .working-dot { background: #ff5cb4; }
+.sb-live.needs-you .working-dot { background: var(--purple); animation: none; }
+.sb-status { font-weight: 700; }
+.sb-detail { grid-column: 2; font-size: 12px; color: #6e6283; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@keyframes sb-pop { 0% { transform: scale(0.6); opacity: 0; } 60% { transform: scale(1.04); opacity: 1; } 100% { transform: none; opacity: 1; } }
+
+/* The bubble window: sized by main to fit; bubbles stack upward toward Somi. */
+.bubbles { display: flex; flex-direction: column; gap: 14px; padding: 8px 10px 20px 8px; }
+.sb-compose { margin-top: 8px; display: flex; align-items: center; gap: 6px; padding: 5px 5px 5px 10px; background: #fdf5fb; box-shadow: 0 0 0 2px #3a0c56, 3px 4px 0 2px rgba(0, 0, 0, 0.55); clip-path: inset(-6px -8px -8px -6px); }
+.sb-compose input { flex: 1; min-width: 0; border: 0; background: none; color: #1c1028; font: 13px/1.4 inherit; padding: 4px 0; outline: none; }
+.sb-compose input::placeholder { color: #8b7fa3; }
+.sb-send, .sb-expand { flex: none; width: 28px; height: 26px; border: 0; display: grid; place-items: center; font-weight: 900; }
+.sb-send { background: #ff5cb4; color: #1c1028; clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }
+.sb-expand { background: none; color: #3a0c56; font-size: 15px; }
+.sb-error { font-size: 12px; color: #fff; background: var(--magenta); padding: 4px 8px; }
+
+/* Heads-up in the callout window (chat style "window") and in the chat list */
+.callout-sb { position: absolute; inset: 8px 10px 10px 8px; animation: callout-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+.callout-sb.still, .callout-sb.still .sb { animation: none; }
+.msg-sb { max-width: 92%; }
+.msg-sb .sb { animation: none; }
+.bubble-toggle.on { color: #1c1028; background: var(--pink); border-color: var(--pink); }
+
 /* ---------- callout banner (separate, non-focusable window) ---------- */
 .callout { position: absolute; inset: 6px; display: flex; gap: 0; background: #0b0a12; color: var(--text); --cut: 16px; clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut))); box-shadow: inset 0 0 0 2px var(--purple); animation: callout-in 0.22s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
 .callout.callout-needs-you, .callout.callout-duo { box-shadow: inset 0 0 0 2px var(--pink); }
 .callout.callout-failed { box-shadow: inset 0 0 0 2px var(--magenta); }
 .callout.still { animation: none; }
-/* Sera heads-up bubble (D-052): lavender edge, untrusted text, one at a time */
-.callout.callout-heads-up { box-shadow: inset 0 0 0 2px var(--purple-soft, var(--purple)); }
-.callout-heads-up .callout-kind { color: var(--purple-soft, var(--purple)); }
-.callout-heads-up .callout-open { flex-direction: column; align-items: flex-start; gap: 3px; }
-.heads-up-line { font-size: 12px; color: var(--muted); text-align: left; }
-.heads-up-bubble { border-left: 3px solid var(--purple-soft, var(--purple)); display: flex; flex-direction: column; gap: 3px; }
-.heads-up-label { font: 800 10px/1 ui-monospace, 'SF Mono', monospace; letter-spacing: 0.08em; color: var(--purple-soft, var(--purple)); }
-.heads-up-title { font-weight: 600; }
-.heads-up-source { overflow-wrap: anywhere; font-size: 12px; }
 .heads-up-list { margin: 12px 0 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); font-size: 12px; }
 .heads-up-list h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 12px; }
 .heads-up-list ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

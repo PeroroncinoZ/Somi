@@ -30,6 +30,8 @@ function setup() {
     'companion:hit': vi.fn(() => null),
     'companion:untuck': vi.fn(() => null),
     'companion:jump': vi.fn(() => null),
+    'bubble:layout': vi.fn(() => null),
+    'bubble:compose': vi.fn(() => null),
   } satisfies IpcHandlers;
   const dispatch = createIpcDispatcher(handlers, makeTrustedUrlCheck(RENDERER, null));
   return { handlers, dispatch };
@@ -51,6 +53,10 @@ describe('renderer → main IPC boundary', () => {
     ['companion:drag with a fractional coordinate', 'companion:drag', { phase: 'move', x: 1.5, y: 2 }],
     ['companion:drag with an unknown phase', 'companion:drag', { phase: 'teleport', x: 1, y: 2 }],
     ['companion:drag far off any screen', 'companion:drag', { phase: 'move', x: 1e9, y: 0 }],
+    ['bubble:layout with a negative height', 'bubble:layout', { height: -5 }],
+    ['bubble:layout with a fractional height', 'bubble:layout', { height: 10.5 }],
+    ['bubble:layout with extra fields (e.g. smuggled bounds)', 'bubble:layout', { height: 100, x: 0, y: 0 }],
+    ['bubble:compose without a boolean', 'bubble:compose', { open: 'yes' }],
     ['task:open with an extra key', 'task:open', { taskId: 'task_00000000000000000000000000', url: 'https://evil' }],
     ['oversized chat text', 'chat:send', { text: 'x'.repeat(4001) }],
     ['extra keys', 'chat:send', { text: 'hi', grant: 'calendar.create_event' }],

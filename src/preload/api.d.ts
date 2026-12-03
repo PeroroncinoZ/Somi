@@ -36,6 +36,10 @@ export interface SomiApi {
   jumpToEdge(animate: boolean): Promise<IpcResult>;
   /** Pointer offset from the companion (screen px), for the head turn. Only position, nothing else. */
   onPointer(cb: (p: unknown) => void): () => void;
+  /** Speech-bubble window only: the height its bubbles need (0 hides it). */
+  bubbleLayout(height: number): Promise<IpcResult>;
+  /** Opens (focusing the type-here bubble) or closes speech-bubble chat input. */
+  composeBubble(open: boolean): Promise<IpcResult>;
 }
 
 declare global {

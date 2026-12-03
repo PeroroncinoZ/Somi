@@ -6,6 +6,7 @@ import { CONSTRUCT_NAME } from './character/FaceCard';
 import { useReducedMotion } from './character/useReducedMotion';
 import { useAppState } from './useAppState';
 import { Portrait } from './Portrait';
+import { HeadsUpBubble } from './SpeechBubble';
 
 const HEADLINE: Record<CutinKind, string> = {
   done: 'Done',
@@ -39,7 +40,7 @@ export function CalloutApp() {
   const show = app?.shell.callout ?? null;
   const seq = show?.seq ?? 0;
 
-  if (show?.headsUp) return <HeadsUpBubble key={seq} item={show.headsUp} reduced={reduced} />;
+  if (show?.headsUp) return <CalloutHeadsUp key={seq} item={show.headsUp} reduced={reduced} />;
   const events = show?.events ?? [];
   const first = events[0];
   if (!first) return null;
@@ -83,25 +84,11 @@ export function CalloutApp() {
   );
 }
 
-/** A Sera heads-up (D-052): untrusted text from Instinct, shown as Somi's speech bubble. Never focusable; a click opens chat. */
-function HeadsUpBubble({ item, reduced }: { item: HeadsUpView; reduced: boolean }) {
-  const line = item.details || item.hiddenNote || '';
+/** A Sera heads-up (D-052) as her speech bubble (D-053). Never focusable; untrusted text, shown as-is. */
+function CalloutHeadsUp({ item, reduced }: { item: HeadsUpView; reduced: boolean }) {
   return (
-    <div className={`callout callout-heads-up ${reduced ? 'still' : ''}`} data-testid="callout" data-kind="heads-up" data-heads-up={item.id}>
-      <div className="callout-body">
-        <div className="callout-head">
-          <span className="callout-kind">Sera says</span>
-          <span className="construct-tag construct-sera">{item.demo ? 'DEMO' : 'Heads-up'}</span>
-          <button className="callout-close" onClick={() => void window.somi.dismissCallout(null)} aria-label="Dismiss" title="Dismiss">
-            ×
-          </button>
-        </div>
-        <button className="callout-open" onClick={() => void window.somi.openChat()} data-testid="callout-open">
-          <span className="callout-title">{item.title || item.hiddenNote || 'Heads-up'}</span>
-          {line && <span className="heads-up-line">{line.length > 140 ? `${line.slice(0, 139)}…` : line}</span>}
-        </button>
-      </div>
+    <div className={`callout-sb ${reduced ? 'still' : ''}`} data-testid="callout" data-kind="heads-up" data-heads-up={item.id}>
+      <HeadsUpBubble item={item} compact onClose={() => void window.somi.dismissCallout(null)} />
     </div>
   );
 }
-

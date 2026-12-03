@@ -1,5 +1,6 @@
 import { BrowserWindow, screen, shell, type Rectangle } from 'electron';
 import type { CompanionStyle, DisplayMode } from '../shared/schemas';
+import { BUBBLE_WIDTH, bubbleBounds } from './bubble-layout';
 import { DASH_MS, dashSpan, nearestSide, peekBounds, type PeekSide } from './peek';
 
 export interface RendererTarget {
@@ -36,7 +37,7 @@ function lockDown(win: BrowserWindow): void {
   });
 }
 
-function load(win: BrowserWindow, target: RendererTarget, view: 'chat' | 'companion' | 'callout'): void {
+function load(win: BrowserWindow, target: RendererTarget, view: 'chat' | 'companion' | 'callout' | 'bubble'): void {
   if (target.devUrl) void win.loadURL(`${target.devUrl}?view=${view}`);
   else if (target.file) void win.loadFile(target.file, { query: { view } });
 }
@@ -52,7 +53,16 @@ export class WindowManager {
   chat: BrowserWindow | null = null;
   companion: BrowserWindow | null = null;
   callout: BrowserWindow | null = null;
+  /** Speech-bubble chat beside the companion (D-053). */
+  bubble: BrowserWindow | null = null;
   quitting = false;
+  private chatStyle: 'window' | 'bubbles' = 'window';
+  private bubbleHeight = 0;
+  /** The type-here bubble is open (the only time the bubble window takes focus). */
+  composing = false;
+  bubbleSide: 'left' | 'right' = 'left';
+  /** Called when the bubble side or compose state changes (both are in shell state). */
+  onBubbleChange?: () => void;
   private mode: DisplayMode = 'companion';
   style: CompanionStyle = 'character';
   private alwaysOnTop = true;
@@ -124,6 +134,116 @@ export class WindowManager {
     else this.showChat();
   }
 
+  /** Bubble chat is in use: bubbles mode with the companion on screen (Hidden stays hidden). */
+  get bubblesActive(): boolean {
+    return this.chatStyle === 'bubbles' && this.mode !== 'hidden';
+  }
+
+  setChatStyle(style: 'window' | 'bubbles'): void {
+    if (style === this.chatStyle) return;
+    this.chatStyle = style;
+    if (style === 'bubbles') this.hideCallout(); // heads-ups move into the bubbles
+    else this.composing = false;
+    this.updateBubble();
+  }
+
+  /** The bubble renderer reports the height its bubbles need (0 = nothing to show). */
+  setBubbleHeight(height: number): void {
+    this.bubbleHeight = height;
+    this.updateBubble();
+  }
+
+  /** Opens (and focuses: the user asked for it) or closes the type-here bubble. */
+  setComposing(open: boolean): void {
+    if (open && !this.bubblesActive) return;
+    if (open === this.composing) {
+      if (open) this.focusBubble();
+      return;
+    }
+    this.composing = open;
+    this.updateBubble();
+    if (open) this.focusBubble();
+    this.onBubbleChange?.();
+  }
+
+  toggleCompose(): void {
+    const focused = this.bubble && !this.bubble.isDestroyed() && this.bubble.isFocused();
+    this.setComposing(!(this.composing && focused));
+  }
+
+  private focusBubble(): void {
+    const win = this.ensureBubble();
+    const reveal = () => {
+      win.show();
+      win.focus();
+    };
+    if (win.webContents.isLoading()) win.webContents.once('did-finish-load', reveal);
+    else reveal();
+  }
+
+  /** Shows the bubble window (never taking focus) while it has something to show, beside the companion. */
+  private updateBubble(): void {
+    const companion = this.companion;
+    // The window exists (hidden) whenever bubble chat is on, so its page can render and report a height.
+    if (this.bubblesActive) this.ensureBubble();
+    const want = this.bubblesActive && (this.bubbleHeight > 0 || this.composing) && companion !== null && !companion.isDestroyed() && companion.isVisible();
+    if (!want) {
+      this.composing = this.composing && this.bubblesActive;
+      if (this.bubble && !this.bubble.isDestroyed() && this.bubble.isVisible()) this.bubble.hide();
+      return;
+    }
+    const win = this.ensureBubble();
+    this.positionBubble();
+    win.setAlwaysOnTop(true, 'floating');
+    if (!win.isVisible()) win.showInactive();
+  }
+
+  private positionBubble(): void {
+    const win = this.bubble;
+    const companion = this.companion;
+    if (!win || win.isDestroyed() || !companion || companion.isDestroyed()) return;
+    const anchor = companion.getBounds();
+    const area = screen.getDisplayMatching(anchor).workArea;
+    const { bounds, side } = bubbleBounds(anchor, area, this.bubbleHeight, this.peeking);
+    win.setBounds(bounds);
+    if (side !== this.bubbleSide) {
+      this.bubbleSide = side;
+      this.onBubbleChange?.();
+    }
+  }
+
+  private ensureBubble(): BrowserWindow {
+    if (this.bubble && !this.bubble.isDestroyed()) return this.bubble;
+    const win = new BrowserWindow({
+      width: BUBBLE_WIDTH,
+      height: 80,
+      show: false,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      maximizable: false,
+      minimizable: false,
+      fullscreenable: false,
+      hasShadow: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      focusable: true, // focused only when the user opens the type-here bubble
+      title: 'Somi Bubbles',
+      webPreferences: { ...securePrefs(this.target.preload), backgroundThrottling: false },
+    });
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    lockDown(win);
+    win.on('close', (e) => {
+      if (!this.quitting) {
+        e.preventDefault();
+        win.hide();
+      }
+    });
+    load(win, this.target, 'bubble');
+    this.bubble = win;
+    return win;
+  }
+
   get peeking(): boolean {
     return this.mode === 'compact' || (this.mode === 'companion' && this.tucked);
   }
@@ -150,6 +270,7 @@ export class WindowManager {
     if (this.mode === 'hidden') {
       this.companion?.hide(); // hiding the character never pauses tasks
       this.hideCallout(); // Hidden means hidden: no callouts either
+      this.updateBubble(); // nor bubbles
       return;
     }
     const win = this.ensureCompanion();
@@ -175,6 +296,7 @@ export class WindowManager {
     this.ensureCompanionVisible();
     this.updateMouseIgnore();
     if (!win.isVisible()) win.showInactive(); // never steal focus
+    this.updateBubble();
   }
 
   ensureCompanionVisible(): void {
@@ -232,7 +354,10 @@ export class WindowManager {
     const dx = x - d.pt.x;
     const dy = y - d.pt.y;
     if (Math.abs(dx) + Math.abs(dy) >= DRAG_THRESHOLD) d.moved = true;
-    if (d.moved) win.setPosition(Math.round(d.win.x + dx), Math.round(d.win.y + dy));
+    if (d.moved) {
+      win.setPosition(Math.round(d.win.x + dx), Math.round(d.win.y + dy));
+      this.positionBubble(); // the bubbles follow Somi
+    }
     if (phase === 'move') return { moved: d.moved };
     this.drag = null;
     if (d.moved && this.peekSide) {
@@ -243,6 +368,7 @@ export class WindowManager {
     }
     this.ensureCompanionVisible();
     this.updateMouseIgnore();
+    this.positionBubble();
     return { moved: d.moved };
   }
 
@@ -359,7 +485,7 @@ export class WindowManager {
   }
 
   broadcast(channel: string, payload: unknown): void {
-    for (const w of [this.chat, this.companion, this.callout]) {
+    for (const w of [this.chat, this.companion, this.callout, this.bubble]) {
       if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
     }
   }

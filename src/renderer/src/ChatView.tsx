@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { RuntimeSnapshot } from '../../shared/schemas';
 import { buildTimeline } from '../../shared/chat-timeline';
+import { HeadsUpBubble } from './SpeechBubble';
 
 const SUGGESTIONS = ['Show a demo exam task', 'Help', 'Open example.com'];
 
@@ -10,6 +11,7 @@ export function ChatView({ snapshot }: { snapshot: RuntimeSnapshot | null }) {
   const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const messages = snapshot?.messages ?? [];
+  const bubbles = snapshot?.preferences.chatStyle === 'bubbles';
   const timeline = buildTimeline(messages, snapshot?.tasks ?? [], sending, snapshot?.headsUps ?? []);
 
   useEffect(() => {
@@ -53,21 +55,8 @@ export function ChatView({ snapshot }: { snapshot: RuntimeSnapshot | null }) {
         {timeline.map((item) => {
           if (item.kind === 'heads-up') {
             return (
-              <div key={item.key} className="msg msg-somi" data-testid="msg-heads-up">
-                <div className="bubble heads-up-bubble">
-                  <div className="heads-up-label">
-                    {item.demo ? 'DEMO · ' : ''}SERA HEADS-UP · UNTRUSTED TEXT
-                  </div>
-                  {item.title && <div className="heads-up-title">{item.title}</div>}
-                  {item.details && <div className="heads-up-details">{item.details}</div>}
-                  {item.hiddenNote && <div className="muted">{item.hiddenNote}</div>}
-                  {item.source && (
-                    <a href={item.source} target="_blank" rel="noreferrer" className="heads-up-source">
-                      {item.source}
-                    </a>
-                  )}
-                  {item.time && <div className="muted">{item.time}</div>}
-                </div>
+              <div key={item.key} className="msg msg-somi msg-sb" data-testid="msg-heads-up">
+                <HeadsUpBubble item={item} compact={false} />
               </div>
             );
           }
@@ -113,6 +102,24 @@ export function ChatView({ snapshot }: { snapshot: RuntimeSnapshot | null }) {
           void send(text);
         }}
       >
+        <button
+          type="button"
+          className={`icon-btn bubble-toggle ${bubbles ? 'on' : ''}`}
+          aria-pressed={bubbles}
+          data-testid="bubble-toggle"
+          title={bubbles ? 'Speech bubbles are on: Somi answers beside the character. Click to chat here instead.' : 'Chat in speech bubbles beside Somi'}
+          aria-label="Speech bubbles"
+          onClick={() => {
+            const next = bubbles ? 'window' : 'bubbles';
+            void window.somi.updatePreferences({ chatStyle: next }).then(() => {
+              if (next === 'bubbles') void window.somi.composeBubble(true);
+            });
+          }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
+            <path d="M4 5h16v10H10l-5 4v-4H4z" />
+          </svg>
+        </button>
         <button type="button" className="icon-btn" disabled title="Voice input is unavailable until milestone M6." aria-label="Voice input (unavailable until M6)">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
             <rect x="9" y="3" width="6" height="11" rx="3" />

@@ -297,6 +297,14 @@ Run the manual checks above. Next milestone per IMPLEMENTATION_PLAN.md: M2 (live
 - Seori's head is redrawn on copy in Somi's flat cel style (palette, thick outline). Sera has lavender hair and is mirrored so she reads as distinct from Somi. Run `npm run art:copy` to regenerate the copies.
 - Checks: `npm run typecheck`, `npm run lint`, `npm run build`, `npm test` (264 pass), `npm run test:e2e` (5 pass, with and without the art). A zoomed screenshot of the three heads was checked.
 
+### Speech-bubble chat and heads-up bubbles (2026-12-02, D-053)
+- **Works:**
+  - Chat can be switched between the chat window and speech bubbles beside Somi, from the chat composer, Settings → Chat, or the menu bar.
+  - In bubble chat, clicking Somi or pressing the shortcut opens a type-here bubble. Replies and live task status pop up as comic bubbles that point at Somi, follow her when dragged, and stay hidden in Hidden mode.
+  - Sera's heads-ups are her speech bubble (head, DEMO and UNTRUSTED tags, source link) in the bubbles, in the callout window, and in the chat list.
+- **Checks:** `npm run typecheck`, `npm run lint`, `npm run build`, `npm test` (289 pass, including the new `bubbles` tests for what shows and where the window goes, and IPC rejections for `bubble:layout` / `bubble:compose`), and `npm run test:e2e` (6 pass with and without the art). The new GUI test covers bubble chat: the chat window stays closed, the heads-up goes to the bubbles and not the callout, typing sends and clears, then the working line and the DEMO result, the window sits beside Somi, Hidden hides it, and switching back turns it off. Screenshots were checked for the heads-up, typing, working, the result, the window-mode callout and the chat list.
+- **Manual:** on your desktop, check where the bubbles sit next to Somi (left and right of the screen, and when peeking), and that the shortcut opens the type-here bubble and focuses it.
+
 ## M2 — Live model planner and approval policy — 2026-12-02
 
 Scope (user): Somi's own LLM, planning and routing to the existing Muse/Instinct bridges and desktop tools, and the approval policy. Out of scope: voice, the Ed-to-calendar workflow, new integrations, other agents.

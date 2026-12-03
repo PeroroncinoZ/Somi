@@ -280,3 +280,18 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
 - The cleanup and hashing code lives in the runtime, not `src/shared/`, because shared code is also bundled into the sandboxed renderer, which can't use `node:crypto`.
 - **Demo mode:** one fixture heads-up (DEMO) when the switch is on; no Google calls.
 - **Check tab** (`src/main/heads-up-check.ts`, after the user's first try reported "no tab"): it lists the sheet's tabs first and matches the name ignoring case, spaces, hyphens/underscores and a trailing "s". It then saves the tab's exact name. A real miss names the tabs that exist. A sheet that can't be opened is reported as that, not as "no tab".
+
+## D-053 — Speech-bubble chat beside Somi; heads-ups as Sera's speech bubble
+**Date:** 2026-12-02 · **Status:** accepted (user request: "a mode for chat that is speech bubbles instead of the full chat … the heads up ui should match")
+
+- **Preference** `chatStyle: 'window' | 'bubbles'` (default `window`). It can be toggled from the chat composer (speech-bubble button), Settings → Chat, and the menu bar ("Chat as").
+- **Bubble window** (`view=bubble`, `BubbleApp.tsx`): a transparent, frameless, always-on-top window beside the companion, on the side with more room. Its bottom sits near Somi's head so bubbles grow upward (`src/main/bubble-layout.ts`). It follows Somi when dragged, peeks with her, and is never shown in Hidden mode. The renderer reports the height its bubbles need over typed IPC (`bubble:layout`, a bounded integer only). Main sizes and positions the window and shows it without focus while there is something to show.
+- **Typing:** clicking Somi, or pressing the global shortcut, opens the type-here bubble (`bubble:compose`). That is the only time the bubble window takes focus, because the user asked for it. Return sends and clears it at once; Esc or clicking away closes it. ⤢ opens the full chat window, which the menu bar can always open as well. In bubble chat the chat window doesn't open at launch.
+- **What the bubbles show** (`src/shared/bubbles.ts`, from the D-048 timeline):
+  - Live lines (working, waiting, "Needs your OK" with Review in Tasks, Thinking…) stay while that state is real.
+  - Somi's latest reply shows for 20 s after it arrives, or while the type-here bubble is open. It can be dismissed with ×.
+  - A reply older than your latest message is never shown. At most three bubbles show at once.
+  - Long replies are clamped, with "Read it all in chat".
+  - The 20 s limit only hides text; it never stands in for task progress.
+- **Heads-ups:** in bubble chat, the callout controller's heads-up queue (one at a time) renders in the bubbles, not the callout window. Task callouts are not shown separately there, because the bubbles already carry results and "needs you". In window chat, the callout window and the chat list use the same Sera speech bubble (`SpeechBubble.tsx` `HeadsUpBubble`): her head with the tail pointing at it, the DEMO tag (amber, dashed) and the UNTRUSTED tag (purple, hatched) kept distinct, the title, details clamped on the desktop, the time, and a "source ↗" link (https only; it opens in the browser).
+- **Look:** a comic bubble in the art's style: pale fill, thick dark-purple outline (a four-way drop-shadow, so cut corners and tails are outlined), hard shadow, italic name tag (Somi blue, Sera violet), and a stepped pop-in that Reduce Motion turns off. `AgentHead` moved to `character/AgentHead.tsx` so the board and the bubbles share it.

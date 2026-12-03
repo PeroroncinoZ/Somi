@@ -54,6 +54,9 @@ export const ipcRequestSchemas = {
   'companion:hit': CompanionHitRequest,
   'companion:untuck': EmptyRequest,
   'companion:jump': z.object({ animate: z.boolean() }).strict(),
+  /** Speech-bubble window (D-053): the height its bubbles need (0 = nothing to show), and opening/closing the type-here bubble. */
+  'bubble:layout': z.object({ height: z.number().int().min(0).max(2000) }).strict(),
+  'bubble:compose': z.object({ open: z.boolean() }).strict(),
 } as const;
 
 export type IpcChannel = keyof typeof ipcRequestSchemas;

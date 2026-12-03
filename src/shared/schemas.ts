@@ -187,6 +187,8 @@ export const Preferences = z.object({
   calendarName: z.string().trim().min(1).max(100).nullable(),
   /** Sera heads-ups (D-052): watch the task sheet's Heads-ups tab and show new rows as bubbles. Off by default. */
   headsUps: HeadsUpSettings,
+  /** How chat shows (D-053): the chat window, or speech bubbles beside the companion on the desktop. */
+  chatStyle: z.enum(['window', 'bubbles']),
 });
 export type Preferences = z.infer<typeof Preferences>;
 
@@ -205,6 +207,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   modelDailyTokenBudget: 200_000,
   calendarName: null,
   headsUps: DEFAULT_HEADS_UP_SETTINGS,
+  chatStyle: 'window',
 };
 
 export const PreferencesPatch = Preferences.partial().strict();
@@ -342,6 +345,8 @@ export const ShellState = z.object({
     /** During the double-click dash only: the window spans to the edge; figure and landing spot inside it (px). */
     dash: z.object({ side: z.enum(['left', 'right']), offsetX: z.number().int(), targetX: z.number().int(), width: z.number().int() }).nullable(),
   }),
+  /** Speech-bubble chat (D-053): which side of Somi the bubbles sit on, and whether the type-here bubble is open. */
+  bubble: z.object({ side: z.enum(['left', 'right']), composing: z.boolean() }),
 });
 export type ShellState = z.infer<typeof ShellState>;
 

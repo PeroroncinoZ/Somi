@@ -70,9 +70,11 @@ async function main(): Promise<void> {
       if (callouts.chatOpened()) publish();
     },
   );
+  windows.onBubbleChange = () => publish();
   const callouts = new CalloutController(
     {
-      show: () => windows.showCallout(),
+      // In bubble chat, heads-ups show in the bubbles (rendered from state) and the bubbles carry task results.
+      show: () => (windows.bubblesActive ? publish() : windows.showCallout()),
       hide: () => {
         windows.hideCallout();
         publish();
@@ -82,6 +84,7 @@ async function main(): Promise<void> {
   );
 
   let snapshot: RuntimeSnapshot | null = null;
+  let openChatOnFirstSnapshot: (() => void) | null = null;
   const forcedDemo = process.env.SOMI_FORCE_DEMO === '1';
   // The runtime decides the mode at launch (saved preference unless forced to demo).
   const effectiveMode = (): 'demo' | 'live' => (snapshot?.mode === 'live' && !forcedDemo ? 'live' : 'demo');
@@ -100,10 +103,11 @@ async function main(): Promise<void> {
     }
     return { ...s, connecting: googleAuth.connecting, error: googleError, secureStorageAvailable: secrets.available };
   };
-  const shortcuts = new ShortcutManager(globalShortcut, () => windows.toggleChat());
+  const shortcuts = new ShortcutManager(globalShortcut, () => (windows.bubblesActive ? windows.toggleCompose() : windows.toggleChat()));
   const tray = new TrayController({
     openChat: (tab) => windows.showChat(tab),
     setDisplayMode: (mode) => void setDisplayMode(mode),
+    setChatStyle: (style) => void setChatStyle(style),
     quit: () => app.quit(),
   });
 
@@ -150,6 +154,11 @@ async function main(): Promise<void> {
       const firstSnapshot = snapshot === null;
       snapshot = s;
       if (firstSnapshot) applyPreferences(s.preferences);
+      if (firstSnapshot && openChatOnFirstSnapshot) {
+        const open = openChatOnFirstSnapshot;
+        openChatOnFirstSnapshot = null;
+        open();
+      }
       const events = callouts.onSnapshot(s.tasks);
       callouts.onHeadsUps(s.headsUps ?? []);
       // A real event brings a tucked Somi back out; otherwise re-check the tuck rule.
@@ -211,6 +220,7 @@ async function main(): Promise<void> {
       unseenDone: callouts.unseenDone as ShellState['unseenDone'],
       callout: callouts.current,
       companion: { peekSide: windows.peekSide, tucked: windows.isTucked, dash: windows.dash },
+      bubble: { side: windows.bubbleSide, composing: windows.composing },
     };
   }
 
@@ -226,7 +236,14 @@ async function main(): Promise<void> {
 
   function applyPreferences(p: Preferences): void {
     windows.applyDisplay(p.displayMode, p.companionAlwaysOnTop, p.companionStyle);
+    windows.setChatStyle(p.chatStyle);
     shortcuts.apply(p.shortcut);
+  }
+
+  async function setChatStyle(style: Preferences['chatStyle']): Promise<void> {
+    windows.setChatStyle(style);
+    publish();
+    await runtime.request({ method: 'prefs.update', params: { chatStyle: style } });
   }
 
   async function setDisplayMode(mode: DisplayMode): Promise<void> {
@@ -282,6 +299,7 @@ async function main(): Promise<void> {
         if (req.displayMode !== undefined || req.companionAlwaysOnTop !== undefined || req.companionStyle !== undefined) {
           windows.applyDisplay(prefs.displayMode, prefs.companionAlwaysOnTop, prefs.companionStyle);
         }
+        if (req.chatStyle !== undefined) windows.setChatStyle(prefs.chatStyle);
         publish();
         return prefs;
       },
@@ -387,6 +405,11 @@ async function main(): Promise<void> {
         await windows.dashToEdge(req.animate, publish);
         await setDisplayMode('compact');
       },
+      'bubble:layout': (req) => windows.setBubbleHeight(req.height),
+      'bubble:compose': (req) => {
+        windows.setComposing(req.open);
+        publish();
+      },
       'companion:untuck': () => {
         tuck.release(Date.now());
         windows.setTucked(false);
@@ -413,7 +436,17 @@ async function main(): Promise<void> {
     // Without the runtime, still give the user a window explaining why.
     windows.showChat();
   } else if (process.env.SOMI_OPEN_CHAT !== '0') {
-    windows.showChat();
+    // In bubble chat, Somi's bubbles are the way in: decide once the saved preferences have arrived.
+    const decide = () => {
+      if ((snapshot as RuntimeSnapshot | null)?.preferences.chatStyle !== 'bubbles') windows.showChat();
+    };
+    if (snapshot) decide();
+    else openChatOnFirstSnapshot = decide;
+    setTimeout(() => {
+      const open = openChatOnFirstSnapshot; // still no snapshot: open chat anyway
+      openChatOnFirstSnapshot = null;
+      open?.();
+    }, 5000).unref();
   }
   publish();
 }

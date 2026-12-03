@@ -42,6 +42,8 @@ const api: SomiApi = {
   untuck: () => invoke('companion:untuck'),
   jumpToEdge: (animate) => invoke('companion:jump', { animate }),
   onPointer: (cb) => subscribe('companion:pointer', cb),
+  bubbleLayout: (height) => invoke('bubble:layout', { height }),
+  composeBubble: (open) => invoke('bubble:compose', { open }),
 };
 
 contextBridge.exposeInMainWorld('somi', api);

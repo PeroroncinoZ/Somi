@@ -45,7 +45,9 @@ export function CompanionApp() {
   const near = usePointerNear();
   const [leap, setLeap] = useState<'left' | 'right' | null>(null);
 
-  const onClick = () => void (tucked ? window.somi.untuck() : window.somi.openChat());
+  const bubbleChat = prefs?.chatStyle === 'bubbles';
+  // Click: open the chat window, or in bubble chat the type-here bubble beside Somi.
+  const onClick = () => void (tucked ? window.somi.untuck() : bubbleChat ? window.somi.composeBubble(true) : window.somi.openChat());
   // Double-click: wind up, then dash to the nearest screen edge and peek (Compact).
   const onDouble = () => {
     if (leap) return;
@@ -59,8 +61,8 @@ export function CompanionApp() {
   const onPeekDouble = () => void (tucked ? window.somi.untuck() : window.somi.setDisplayMode('companion'));
   const title = tucked
     ? 'Somi tucked away while you work — click to bring it back, drag to move'
-    : 'Click to open chat · double-click to send to the screen edge · drag to move';
-  const peekTitle = tucked ? title : 'Click to open chat · double-click to jump back out · drag to move';
+    : `Click to ${bubbleChat ? 'talk to Somi' : 'open chat'} · double-click to send to the screen edge · drag to move`;
+  const peekTitle = tucked ? title : `Click to ${bubbleChat ? 'talk to Somi' : 'open chat'} · double-click to jump back out · drag to move`;
   const boxDrag = useDragMove(onClick, onDouble);
 
   if (dash) return <DashFx dash={dash} art={ART} />;

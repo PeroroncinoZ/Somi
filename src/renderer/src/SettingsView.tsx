@@ -60,6 +60,31 @@ export function SettingsView({ state }: { state: AppState }) {
           </div>
           <span className="muted">Character stands free on your desktop; Box shows close-up faces in a frame. Compact peeks from the screen edge.</span>
         </div>
+        <div className="field">
+          <label id="chat-style-label">Chat</label>
+          <div className="segmented" role="radiogroup" aria-labelledby="chat-style-label">
+            {(
+              [
+                ['window', 'Chat window'],
+                ['bubbles', 'Speech bubbles'],
+              ] as const
+            ).map(([v, text]) => (
+              <button
+                key={v}
+                role="radio"
+                aria-checked={(prefs?.chatStyle ?? 'window') === v}
+                className={(prefs?.chatStyle ?? 'window') === v ? 'active' : ''}
+                onClick={() => void window.somi.updatePreferences({ chatStyle: v })}
+                data-testid={`chat-style-${v}`}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+          <span className="muted">
+            Speech bubbles: Somi answers in bubbles beside the character; click Somi or press the shortcut to type. The chat window still opens from the menu bar. Not shown in Hidden mode.
+          </span>
+        </div>
         <label className="check">
           <input
             type="checkbox"

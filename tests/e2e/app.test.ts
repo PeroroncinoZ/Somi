@@ -329,4 +329,54 @@ describe('Somi desktop shell (built app)', () => {
     await expect.poll(() => chat.getByTestId('instinct-doorbell').inputValue()).toBe('manual');
     await quit(app);
   });
+  it('bubble chat: talk to Somi in speech bubbles; heads-ups join them; Hidden hides them', async () => {
+    const dataDir = newDataDir();
+    const first = await launch(dataDir);
+    await waitFor(() => state(first.chat), (s) => s.snapshot !== null);
+    await quit(first.app);
+    seedPref(dataDir, 'headsUps', { enabled: true, tabName: 'Heads-ups' });
+    seedPref(dataDir, 'chatStyle', 'bubbles');
+    const { app, chat, companion } = await launch(dataDir);
+    if (!companion) throw new Error('companion window expected');
+    await waitFor(() => state(chat), (s) => s.snapshot !== null && s.shell.runtimeAvailable);
+    const win = (view: string) =>
+      app.evaluate(({ BrowserWindow }, v) => {
+        const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes(`view=${v}`));
+        return w ? { visible: w.isVisible(), bounds: w.getBounds() } : null;
+      }, view);
+    let bubble: Page | undefined;
+    await expect.poll(() => (bubble = app.windows().find((w) => w.url().includes('view=bubble'))) !== undefined).toBe(true);
+    const b = bubble!;
+
+    // The chat window stays closed at launch; the demo heads-up shows as Sera's bubble, not in the callout window.
+    expect((await win('chat'))?.visible).toBe(false);
+    await b.getByTestId('bubble-heads-up').waitFor({ timeout: 15_000 });
+    expect((await win('callout'))?.visible ?? false).toBe(false);
+    expect((await win('bubble'))?.visible).toBe(true);
+
+    // Click Somi (same call the companion makes) → the type-here bubble; Return sends and clears it.
+    await companion.evaluate(() => window.somi.composeBubble(true));
+    await b.getByTestId('bubble-input').fill('Show a demo exam task');
+    await b.getByTestId('bubble-input').press('Enter');
+    await expect.poll(() => b.getByTestId('bubble-input').inputValue()).toBe('');
+    await waitFor(() => state(chat), (s) => s.snapshot!.tasks.length === 1);
+    await b.getByTestId('bubble-working').waitFor({ timeout: 15_000 });
+    await waitFor(() => state(chat), (s) => s.snapshot!.tasks[0]!.status === 'succeeded', 80_000);
+    await expect.poll(() => b.getByTestId('bubble-reply').textContent(), { timeout: 10_000 }).toMatch(/DEMO RECEIPT/);
+    expect(await b.getByTestId('bubble-working').count()).toBe(0);
+
+    // The bubbles sit beside Somi, inside the screen.
+    const [cb, bb] = [(await win('companion'))!.bounds, (await win('bubble'))!.bounds];
+    expect(bb.x + bb.width <= cb.x + cb.width / 2 || bb.x >= cb.x + cb.width / 2).toBe(true);
+
+    // Hidden stays hidden; switching back to the chat window turns the bubbles off.
+    await chat.evaluate(() => window.somi.setDisplayMode('hidden'));
+    await expect.poll(async () => (await win('bubble'))?.visible).toBe(false);
+    await chat.evaluate(() => window.somi.setDisplayMode('companion'));
+    await companion.evaluate(() => window.somi.composeBubble(true));
+    await expect.poll(async () => (await win('bubble'))?.visible).toBe(true);
+    await chat.evaluate(() => window.somi.updatePreferences({ chatStyle: 'window' }));
+    await expect.poll(async () => (await win('bubble'))?.visible).toBe(false);
+    await quit(app);
+  });
 });
