@@ -22,6 +22,9 @@ Run this on the installed `/Applications/Somi.app` after a rebuild, before relyi
 ## 2. Voice
 - [ ] Hold ⌥Space, speak, release. The transcript goes through chat. The microphone prompt names **Somi** with Somi's sentence, not "Electron".
 - [ ] Hold the mic button in chat. The same result.
+- [ ] With Safari or VS Code focused, hold ⌥Space, speak, release. Recording ends within 2 s (D-067: silence or the release).
+- [ ] Press ⌥Space, speak, then press ⌥Space again (no holding): it stops and sends.
+- [ ] Press ⌥Space and say nothing: about 8 s later it stops with "I didn't hear anything", and nothing is sent.
 - [ ] Speak replies on: the reply is spoken in the chosen voice, and Esc stops it.
 - [ ] With the ElevenLabs key removed, typing still works and Voice says "unconfigured".
 

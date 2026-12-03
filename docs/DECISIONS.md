@@ -521,3 +521,19 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
   - Somi never reads Messages.
   - Tasks already waiting on the manual doorbell stay manual.
 
+## D-067 — Push-to-talk ends without seeing the key release (M8 Part 1)
+**Date:** 2026-12-03 · **Status:** accepted (user request, M8). Amends D-056.
+
+- **Problem:** Electron's `globalShortcut` reports the press only. When another app keeps focus, the keyUp never reaches Somi's window, so recording ran to the 60 s cap.
+- **Fix, with no native hook and no Input Monitoring permission.** Recording ends on the first of:
+  - the release (when seen);
+  - a second press of the shortcut;
+  - 1.5 s of silence after speech;
+  - Esc;
+  - the 60 s cap.
+
+  8 s with no speech cancels, and nothing is sent.
+- **Key repeat:** a press toggles only if it comes at least the repeat gap after both the start and the previous press event (repeats included). The gap is `max(400 ms, InitialKeyRepeat × 15 ms + 150 ms)`, read from macOS defaults; the default delay is 375 ms. So a held key's repeat stream, even on a slow repeat setting, never toggles off.
+- **Silence detection:** `src/shared/vad.ts`, pure and tested with fake levels. The renderer samples an `AnalyserNode` every 50 ms. The threshold is `max(3 × floor, floor + 0.01, 0.012)`, with the floor taken from the first 300 ms. Speech means 150 ms above the threshold. Only levels are read; audio stays in the window as before.
+- **Applies to** hotkey and mic-button sessions alike, so a pause of 1.5 s or more ends a recording.
+

@@ -238,6 +238,12 @@ async function main(): Promise<void> {
       if (wc && !wc.isDestroyed()) wc.send(channel, payload);
     },
     accelerator: () => pttShortcut.state.accelerator,
+    // macOS InitialKeyRepeat is in 15 ms units (default 25 → 375 ms); a held key's first repeat must never read as a second press (D-067).
+    repeatGapMs: () => {
+      if (process.platform !== 'darwin') return 0;
+      const units = Number(systemPreferences.getUserDefault('InitialKeyRepeat', 'integer')) || 25;
+      return units * 15 + 150;
+    },
     publish: () => publish(),
   });
   const pttShortcut = new ShortcutManager(globalShortcut, () => void voiceControl.onPttPress());

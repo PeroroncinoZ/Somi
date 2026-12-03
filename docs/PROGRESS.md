@@ -709,3 +709,15 @@ M7 is the last milestone in IMPLEMENTATION_PLAN.md. What's left is the unverifie
 - **Fix:** `tests/e2e/app.test.ts` tracks every launched app and kills any still running after each test, pass or fail.
 - **Checks:** a full `npm run test:e2e` (8 pass, 0 orphans). A deliberately failing test also left 0 orphans; that change was reverted. The stray instance and 23 leftover `somi-e2e-*` temp folders were removed.
 
+## M8 — voice fixes, wake word, routing, routines (in progress)
+
+### Part 1 — push-to-talk ends without the key release (2026-12-03, D-067)
+- **What works:** recording ends on the release, a second press, 1.5 s of silence after speech, Esc or 60 s. Key repeat never toggles off. 8 s of no speech cancels.
+- **Checks:**
+  - `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`, `npm run test:e2e`.
+  - New tests in `tests/unit/vad.test.ts` and `tests/unit/voice-controller.test.ts`: a missed release ends on silence, a second press stops, key repeat (including a slow repeat setting) doesn't, and silence before speech lasts until the 8 s timeout.
+  - A mutation check (no repeat guard) failed the key-repeat test.
+- **Not yet verified (needs you, on this Mac):**
+  - The live check: hold ⌥Space while Safari or VS Code has focus, speak, release, and see recording end within 2 s. I can't press keys or speak, so it hasn't been run.
+  - Whether the default silence threshold suits your microphone and room.
+

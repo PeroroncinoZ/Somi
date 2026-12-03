@@ -2,7 +2,11 @@
  * Push-to-talk wiring (M6, D-056). Main owns when listening starts and stops:
  * - The hotkey press focuses Somi's input and arms a session. Electron can't
  *   see a global key release, so the release is read from the focused Somi
- *   window's own key events. Presses while listening (key repeat) are ignored.
+ *   window's own key events. That often misses when another app keeps focus
+ *   (M8, D-067), so a recording also ends on a second press (toggle), on
+ *   silence after speech (the window's VAD), on Esc, or at the cap.
+ * - Key repeat never toggles: a press only counts when it comes at least
+ *   `repeatGapMs` after the start and after the previous press event.
  * - Esc is a global shortcut only while Somi is listening or speaking.
  * - Every session ends by the cap even if no release arrives.
  */
@@ -31,7 +35,16 @@ export interface VoiceControllerDeps {
   accelerator(): string;
   publish(): void;
   setTimer?(fn: () => void, ms: number): { cancel(): void };
+  now?(): number;
+  /**
+   * The quiet gap that separates a real second press from key repeat: at
+   * least MIN_TOGGLE_GAP_MS, and longer than macOS's initial key-repeat delay.
+   */
+  repeatGapMs?(): number;
 }
+
+/** Presses within this long of the start, or of the previous press event, are key repeat. */
+export const MIN_TOGGLE_GAP_MS = 400;
 
 /** After a release, how long the window has to deliver the recording before Somi gives up on it. */
 export const DELIVERY_MS = 15_000;
@@ -45,6 +58,8 @@ export class VoiceController {
   private escapeRegistered = false;
   /** Release listener, cap timer and delivery watchdog all belong to one session; others never touch them. */
   private watch: { sessionId: string; win: InputWindowLike | null; listener: ((e: unknown, input: KeyInput) => void) | null; timer: { cancel(): void } | null } | null = null;
+  /** The hotkey session being recorded, when it started and when the last press event (incl. repeats) arrived. */
+  private hotkey: { sessionId: string; startedAt: number; lastPress: number } | null = null;
 
   constructor(private readonly deps: VoiceControllerDeps) {}
 
@@ -56,12 +71,25 @@ export class VoiceController {
   async onPttPress(): Promise<void> {
     const { voice } = this.deps;
     voice.dropStaleSession(); // a recording that never came back must not block push-to-talk forever
-    if (voice.currentSession) return; // still held (key repeat) or already transcribing
+    const cur = voice.currentSession;
+    if (cur) {
+      const t = this.now();
+      const h = this.hotkey;
+      if (h && h.sessionId === cur.id && !cur.transcribing) {
+        const gap = Math.max(MIN_TOGGLE_GAP_MS, this.deps.repeatGapMs?.() ?? 0);
+        const isRepeat = t - h.startedAt < gap || t - h.lastPress < gap;
+        h.lastPress = t;
+        if (!isRepeat) this.release(cur.id); // a second, separate press: stop and send
+      }
+      return; // key repeat, or already transcribing
+    }
     const win = this.deps.focusInput();
     const res = await voice.beginCapture('hotkey', { webContentsId: win.webContents.id, senderVisible: true, senderFocused: true });
     this.deps.publish();
     if (!res.ok) return;
     const sessionId = res.value.sessionId;
+    const startedAt = this.now();
+    this.hotkey = { sessionId, startedAt, lastPress: startedAt };
     const accelerator = this.deps.accelerator();
     const listener = (_e: unknown, input: KeyInput) => {
       if (isPttRelease(accelerator, input)) this.release(sessionId);
@@ -69,6 +97,10 @@ export class VoiceController {
     win.webContents.on('before-input-event', listener);
     this.setWatch({ sessionId, win, listener, timer: this.timer(() => this.release(sessionId), res.value.maxMs) });
     this.send(win.webContents.id, { action: 'start', sessionId, maxMs: MAX_RECORDING_MS, fixture: res.value.fixture });
+  }
+
+  private now(): number {
+    return this.deps.now?.() ?? Date.now();
   }
 
   private timer(fn: () => void, ms: number): { cancel(): void } {

@@ -5,7 +5,7 @@ import { isPttRelease, type KeyInput } from '../../src/main/voice/ptt';
 import { VoiceService } from '../../src/main/voice/service';
 import { DEFAULT_VOICE_SETTINGS } from '../../src/shared/voice';
 
-function setup() {
+function setup(repeatGap = 525) {
   const sent: { id: number; channel: string; payload: unknown }[] = [];
   const registered = new Map<string, () => void>();
   const gs = {
@@ -46,6 +46,8 @@ function setup() {
     sendTo: (id, channel, payload) => sent.push({ id, channel, payload }),
     accelerator: () => 'Alt+Space',
     publish: () => {},
+    now: () => now,
+    repeatGapMs: () => repeatGap, // default: macOS InitialKeyRepeat (375 ms) + 150
     setTimer: (fn, ms) => {
       const t = { fn, ms, cancelled: false };
       timers.push(t);
@@ -83,6 +85,48 @@ describe('push-to-talk controller', () => {
     await s.control.onPttPress();
     expect(s.focusInput).toHaveBeenCalledTimes(1);
     expect(s.sent.filter((e) => (e.payload as { action: string }).action === 'start')).toHaveLength(1);
+  });
+
+  it('release missed: a second, separate press stops and sends (toggle, D-067)', async () => {
+    const s = setup();
+    await s.control.onPttPress();
+    s.advance(2_000); // talking; the keyUp went to another app
+    await s.control.onPttPress();
+    expect(s.sent.at(-1)).toMatchObject({ id: 11, payload: { action: 'stop' } });
+    expect(s.hasListener()).toBe(false);
+    expect(s.starts()).toBe(1);
+  });
+
+  it('key repeat while holding never toggles off: the first repeat and a stream every 90 ms', async () => {
+    const s = setup();
+    await s.control.onPttPress();
+    s.advance(375); // macOS default initial repeat delay
+    await s.control.onPttPress();
+    for (let i = 0; i < 40; i++) {
+      s.advance(90);
+      await s.control.onPttPress();
+    }
+    expect(s.sent.map((e) => (e.payload as { action: string }).action)).toEqual(['start']);
+    // Let go (keyUp missed), pause, press again: that one toggles.
+    s.advance(800);
+    await s.control.onPttPress();
+    expect(s.sent.at(-1)).toMatchObject({ payload: { action: 'stop' } });
+  });
+
+  it('a quick double tap within 400 ms of the start does not toggle off', async () => {
+    const s = setup();
+    await s.control.onPttPress();
+    s.advance(300);
+    await s.control.onPttPress();
+    expect(s.sent.map((e) => (e.payload as { action: string }).action)).toEqual(['start']);
+  });
+
+  it('a slow key-repeat setting widens the gap: a first repeat at 1.8 s still does not toggle', async () => {
+    const s = setup(1_950); // InitialKeyRepeat 120 units (1.8 s) + 150
+    await s.control.onPttPress();
+    s.advance(1_800);
+    await s.control.onPttPress();
+    expect(s.sent.map((e) => (e.payload as { action: string }).action)).toEqual(['start']);
   });
 
   it('the 60 s cap stops a recording whose release was never seen', async () => {

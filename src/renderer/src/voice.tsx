@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { VoicePlayEvent, VoicePttEvent } from '../../shared/ipc';
 import type { AppState } from '../../shared/schemas';
 import { MIN_RECORDING_MS, type AudioMime, type VoiceResult, type VoiceShellStatus } from '../../shared/voice';
+import { rms, SilenceDetector } from '../../shared/vad';
 
 interface Recording {
   sessionId: string;
@@ -17,6 +18,39 @@ interface Recording {
   stream: MediaStream | null;
   chunks: Blob[];
   mime: AudioMime;
+  /** Level meter for end-of-speech detection (D-067): released with the tracks. */
+  meter?: { ctx: AudioContext; timer: ReturnType<typeof setInterval> };
+}
+
+const METER_MS = 50;
+
+/**
+ * Watches the microphone level and calls `onEnd` once: 1.5 s of silence after
+ * speech, or 8 s with no speech. Audio stays in this window; only levels are read.
+ */
+function startMeter(stream: MediaStream, onEnd: (why: 'silence' | 'no_speech') => void): Recording['meter'] {
+  try {
+    const ctx = new AudioContext();
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 1024;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    const buf = new Float32Array(analyser.fftSize);
+    const vad = new SilenceDetector();
+    const t0 = performance.now();
+    let done = false;
+    const timer = setInterval(() => {
+      if (done) return;
+      analyser.getFloatTimeDomainData(buf);
+      const verdict = vad.push(performance.now() - t0, rms(buf));
+      if (verdict !== 'continue') {
+        done = true;
+        onEnd(verdict);
+      }
+    }, METER_MS);
+    return { ctx, timer };
+  } catch {
+    return undefined; // no meter: the release, a second press, Esc and the cap still end it
+  }
 }
 
 function pickMime(): AudioMime {
@@ -27,6 +61,11 @@ function pickMime(): AudioMime {
 }
 
 function stopTracks(r: Recording): void {
+  if (r.meter) {
+    clearInterval(r.meter.timer);
+    void r.meter.ctx.close();
+    r.meter = undefined;
+  }
   r.stream?.getTracks().forEach((t) => t.stop());
 }
 
@@ -124,6 +163,14 @@ export function useVoiceInput(onTranscript: (text: string) => void) {
             if (e.data.size > 0) r.chunks.push(e.data);
           });
           recorder.start(250);
+          r.meter = startMeter(stream, (why) => {
+            if (rec.current?.sessionId !== sessionId) return;
+            if (why === 'silence') void finish(sessionId);
+            else {
+              cancel(sessionId, true);
+              setNote("I didn't hear anything, so nothing was sent.");
+            }
+          });
           rec.current = r;
           setRecording(true);
         } catch {
@@ -262,7 +309,7 @@ export function VoiceStatus({ app, input, compact = false }: { app: AppState | n
       <div className={`voice-line listening${compact ? ' compact' : ''}`} role="status" aria-live="polite" data-testid="voice-listening">
         <span className="rec-dot" aria-hidden="true" />
         <span className="voice-text">
-          {voice.phase === 'arming' ? 'Waiting for microphone permission…' : `Listening… release to send, Esc to cancel${demo}`}
+          {voice.phase === 'arming' ? 'Waiting for microphone permission…' : `Listening… stops when you pause, or release or press again · Esc to cancel${demo}`}
         </span>
         {input.recording && (
           <>

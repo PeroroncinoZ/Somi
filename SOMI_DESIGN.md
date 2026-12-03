@@ -377,7 +377,13 @@ Implemented in M6 (D-055, D-056, D-057). Speech goes through a `SpeechProvider` 
 
 - **Push-to-talk only.** Hold the global shortcut (default ⌥Space, configurable), or hold the mic button in chat or the type-here bubble. There's no wake word and no always-on listening.
   - Main arms a short capture session, and Electron's permission handler allows audio only for that window. The shortcut may start while Somi is hidden, because the user pressed it. The mic button needs a visible, focused window.
-  - Recording stops when the key is released, after 60 s, or on Esc (which cancels). Esc is a global shortcut only while Somi is listening or speaking.
+  - Recording stops on the first of (D-067):
+    - the key release, when Somi's window sees it;
+    - a second press of the shortcut, ignoring key repeat;
+    - 1.5 s of silence after speech (renderer VAD on WebAudio levels, calibrated from the first 300 ms);
+    - Esc, which cancels;
+    - 60 s.
+  - 8 s with no speech at all cancels, and nothing is sent. Esc is a global shortcut only while Somi is listening or speaking.
 - **A visible listening state:** the character's listening pose, a "Mic on" badge on the companion, and a listening line beside the input with Send and Cancel. Reduce Motion stops the pulse, not the indicator.
 - **Same pipeline as typing.** Audio is transcribed (ElevenLabs Scribe v3) and dropped. The transcript appears in the input and goes through `chat:send` like typed text, so voice creates the same messages, tasks and history. "Cancel that task" cancels the newest unfinished task through the same code as the Cancel button, and reports what had already gone out.
 - **Spoken replies** ("Speak replies", off by default): Somi speaks only a message's `speech` text, which the runtime fills with Somi's own words. That means the planner's reply, the model-phrased result, or a code-written line.
