@@ -8,9 +8,11 @@ import { ChatView } from './ChatView';
 import { SettingsView } from './SettingsView';
 import { TasksView } from './TasksView';
 import { useAppState } from './useAppState';
+import { useVoicePlayer } from './voice';
 
 export function ChatApp() {
   const state = useAppState();
+  useVoicePlayer(); // the chat window plays Somi's spoken replies (it hides rather than closes)
   const [tab, setTab] = useState<UiTab>('chat');
   const [focusTask, setFocusTask] = useState<{ id: string; n: number } | null>(null);
 
@@ -55,9 +57,21 @@ export function ChatApp() {
           </div>
         )}
       </header>
-      <nav className="tabs" role="tablist">
+      <nav
+        className="tabs"
+        role="tablist"
+        aria-label="Somi"
+        onKeyDown={(e) => {
+          // Arrow keys move between tabs (WAI-ARIA tabs pattern).
+          if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+          const order = ['chat', 'tasks', 'agents', 'settings'] as const;
+          const next = order[(order.indexOf(tab) + (e.key === 'ArrowRight' ? 1 : order.length - 1)) % order.length]!;
+          setTab(next);
+          (e.currentTarget.querySelector(`[data-testid="tab-${next}"]`) as HTMLButtonElement | null)?.focus();
+        }}
+      >
         {(['chat', 'tasks', 'agents', 'settings'] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'active' : ''} onClick={() => setTab(t)} data-testid={`tab-${t}`}>
+          <button key={t} role="tab" aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} className={tab === t ? 'active' : ''} onClick={() => setTab(t)} data-testid={`tab-${t}`}>
             {t === 'chat' ? 'Chat' : t === 'tasks' ? `Tasks${active ? ` (${active})` : ''}` : t === 'agents' ? 'Agents' : 'Settings'}
           </button>
         ))}
@@ -85,7 +99,7 @@ export function ChatApp() {
       )}
       {state && state.shell.notices.length > 0 && tab !== 'settings' && <Notices notices={state.shell.notices} />}
       <main className="content">
-        {tab === 'chat' && <ChatView snapshot={snap} />}
+        {tab === 'chat' && <ChatView snapshot={snap} app={state} />}
         {tab === 'tasks' && <TasksView snapshot={snap} focus={focusTask} />}
         {tab === 'agents' && <AgentsView snapshot={snap} onOpenSettings={() => setTab('settings')} />}
         {tab === 'settings' && state && <SettingsView state={state} />}

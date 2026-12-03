@@ -6,9 +6,16 @@ export interface IpcMainLike {
 }
 export interface IpcEventLike {
   senderFrame: { url: string } | null;
+  /** The sending webContents (voice uses its id to tie a capture session to one window). */
+  sender?: { id: number };
 }
 
-export type IpcHandlers = { [C in IpcChannel]: (request: IpcRequest<C>) => Promise<unknown> | unknown };
+/** Who sent a request: only the webContents id, nothing the renderer can choose. */
+export interface IpcContext {
+  senderId: number | null;
+}
+
+export type IpcHandlers = { [C in IpcChannel]: (request: IpcRequest<C>, ctx: IpcContext) => Promise<unknown> | unknown };
 
 /**
  * Creates the single validated entry point for renderer requests: the
@@ -25,8 +32,8 @@ export function createIpcDispatcher(handlers: IpcHandlers, isTrustedUrl: (url: s
     const parsed = schema.safeParse(payload ?? {});
     if (!parsed.success) return { ok: false, error: `Invalid request: ${z.prettifyError(parsed.error).slice(0, 300)}` };
     try {
-      const handler = handlers[channel] as (req: unknown) => Promise<unknown> | unknown;
-      return { ok: true, value: await handler(parsed.data) };
+      const handler = handlers[channel] as (req: unknown, ctx: IpcContext) => Promise<unknown> | unknown;
+      return { ok: true, value: await handler(parsed.data, { senderId: event.sender?.id ?? null }) };
     } catch (err) {
       return { ok: false, error: (err instanceof Error ? err.message : String(err)).slice(0, 300) };
     }

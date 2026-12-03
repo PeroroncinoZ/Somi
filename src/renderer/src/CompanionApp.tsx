@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { z } from 'zod';
 import { activeConstructs, deriveExpression } from '../../shared/expression';
+import { voiceCharacterState } from '../../shared/voice';
 import { ART } from './character/art';
 import { greetingFrames } from './character/art-map';
 import { isPointerNear } from './character/idle';
@@ -30,7 +31,9 @@ export function CompanionApp() {
   const snap = state?.snapshot ?? null;
   const prefs = snap?.preferences;
   const reduced = useReducedMotion(prefs?.reduceMotion);
-  const character = snap?.characterState ?? 'idle';
+  // Voice (M6): listening/speaking come from main's real voice phase, never a decorative loop.
+  const voicePhase = state?.shell.voice.phase;
+  const character = voiceCharacterState(snap?.characterState ?? 'idle', voicePhase);
   const style = prefs?.companionStyle ?? 'character';
   const tasks = useMemo(() => snap?.tasks ?? [], [snap]);
   const expression = deriveExpression({ characterState: character, tasks, unseenDone: state?.shell.unseenDone ?? [] });
@@ -87,6 +90,11 @@ export function CompanionApp() {
         {label}
         {snap?.mode === 'demo' && <span className="demo-chip">DEMO</span>}
       </div>
+      {(voicePhase === 'listening' || voicePhase === 'arming') && (
+        <div className="companion-mic" role="status" aria-label="Somi is listening" data-testid="companion-mic">
+          <span className="rec-dot" aria-hidden="true" /> Mic on
+        </div>
+      )}
     </div>
   );
 }

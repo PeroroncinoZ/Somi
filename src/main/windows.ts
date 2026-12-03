@@ -1,4 +1,4 @@
-import { BrowserWindow, screen, shell, type Rectangle } from 'electron';
+import { app, BrowserWindow, screen, shell, type Rectangle } from 'electron';
 import type { CompanionStyle, DisplayMode } from '../shared/schemas';
 import { BUBBLE_WIDTH, bubbleBounds } from './bubble-layout';
 import { DASH_MS, dashSpan, nearestSide, peekBounds, type PeekSide } from './peek';
@@ -482,6 +482,34 @@ export class WindowManager {
     load(win, this.target, 'companion');
     this.companion = win;
     return win;
+  }
+
+  /** Push-to-talk (M6): show and focus the input that will record (type-here bubble or chat window); returns that window. */
+  focusVoiceInput(): BrowserWindow {
+    // The user pressed push-to-talk in another app: bring Somi to the front so its window becomes key
+    // and receives the key release. win.focus() alone does not activate an inactive app on macOS
+    // (live finding: voice worked once, then releases went to the other app).
+    if (process.platform === 'darwin') app.focus({ steal: true });
+    if (this.bubblesActive) {
+      this.setComposing(true);
+      return this.ensureBubble();
+    }
+    this.showChat('chat');
+    return this.ensureChat();
+  }
+
+  /** Is this webContents one of Somi's windows, and is that window visible and focused? */
+  windowState(webContentsId: number): { visible: boolean; focused: boolean } | null {
+    for (const w of [this.chat, this.companion, this.callout, this.bubble]) {
+      if (w && !w.isDestroyed() && w.webContents.id === webContentsId) return { visible: w.isVisible(), focused: w.isFocused() };
+    }
+    return null;
+  }
+
+  /** A display was added, removed or changed: keep the companion on screen and the bubbles beside it. */
+  onDisplayChange(): void {
+    this.ensureCompanionVisible();
+    this.updateBubble();
   }
 
   broadcast(channel: string, payload: unknown): void {

@@ -32,6 +32,17 @@ function setup() {
     'companion:jump': vi.fn(() => null),
     'bubble:layout': vi.fn(() => null),
     'bubble:compose': vi.fn(() => null),
+    'voice:begin': vi.fn(() => null),
+    'voice:transcribe': vi.fn(() => null),
+    'voice:cancel': vi.fn(() => null),
+    'voice:stop': vi.fn(() => null),
+    'voice:playback': vi.fn(() => null),
+    'voice:import-key': vi.fn(() => null),
+    'voice:clear-key': vi.fn(() => null),
+    'voice:test-key': vi.fn(() => null),
+    'voice:list-voices': vi.fn(() => null),
+    'voice:set-ptt': vi.fn(() => null),
+    'voice:preview': vi.fn(() => null),
   } satisfies IpcHandlers;
   const dispatch = createIpcDispatcher(handlers, makeTrustedUrlCheck(RENDERER, null));
   return { handlers, dispatch };
@@ -42,7 +53,7 @@ describe('renderer → main IPC boundary', () => {
     const { handlers, dispatch } = setup();
     const res = await dispatch('chat:send', trusted, { text: '  Show a demo exam task ' });
     expect(res).toEqual({ ok: true, value: 'sent' });
-    expect(handlers['chat:send']).toHaveBeenCalledWith({ text: 'Show a demo exam task' });
+    expect(handlers['chat:send']).toHaveBeenCalledWith({ text: 'Show a demo exam task' }, { senderId: null });
   });
 
   it.each([
@@ -76,6 +87,20 @@ describe('renderer → main IPC boundary', () => {
     ['token budget below the floor', 'prefs:update', { modelDailyTokenBudget: 5 }],
     ['uppercase/invalid choice', 'task:resolve', { taskId: 'task_0000000001', choice: 'APPROVE; rm' }],
     ['incomplete Muse settings object', 'prefs:update', { muse: { spreadsheetId: 'x' } }],
+    // Voice (M6)
+    ['ElevenLabs key passed through the renderer', 'voice:import-key', { key: 'sk_0123456789abcdef0123456789abcdef' }],
+    ['a renderer claiming a hotkey session', 'voice:begin', { source: 'hotkey' }],
+    ['audio as a plain array', 'voice:transcribe', { sessionId: 'voice_abc_1', audio: [1, 2, 3], mime: 'audio/webm', durationMs: 1000 }],
+    ['oversized audio', 'voice:transcribe', { sessionId: 'voice_abc_1', audio: new Uint8Array(5 * 1024 * 1024 + 1), mime: 'audio/webm', durationMs: 1000 }],
+    ['empty audio', 'voice:transcribe', { sessionId: 'voice_abc_1', audio: new Uint8Array(0), mime: 'audio/webm', durationMs: 1000 }],
+    ['an audio file path instead of bytes', 'voice:transcribe', { sessionId: 'voice_abc_1', audio: '/tmp/a.webm', mime: 'audio/webm', durationMs: 1000 }],
+    ['an unknown audio type', 'voice:transcribe', { sessionId: 'voice_abc_1', audio: new Uint8Array(10), mime: 'video/mp4', durationMs: 1000 }],
+    ['a recording longer than the cap', 'voice:transcribe', { sessionId: 'voice_abc_1', audio: new Uint8Array(10), mime: 'audio/webm', durationMs: 120_000 }],
+    ['a malformed session id', 'voice:transcribe', { sessionId: '../x', audio: new Uint8Array(10), mime: 'audio/webm', durationMs: 1000 }],
+    ['text to speak sent by the renderer', 'voice:stop', { text: 'say this' }],
+    ['text smuggled into the preview', 'voice:preview', { text: 'say this instead' }],
+    ['shell-like push-to-talk shortcut', 'voice:set-ptt', { accelerator: 'Alt+Space; say hi' }],
+    ['voice settings without a voice model', 'prefs:update', { voice: { speakReplies: true } }],
   ])('rejects %s without calling any handler', async (_label, channel, payload) => {
     const { handlers, dispatch } = setup();
     const res = await dispatch(channel, trusted, payload);
@@ -99,6 +124,14 @@ describe('renderer → main IPC boundary', () => {
     expect(check('http://localhost:5173/?view=chat')).toBe(true);
     expect(check('http://localhost:5174/')).toBe(false);
     expect(check('file:///anything')).toBe(false);
+  });
+
+  it('accepts in-memory audio bytes and tells the handler which window sent them', async () => {
+    const { handlers, dispatch } = setup();
+    const audio = new Uint8Array([1, 2, 3]);
+    const res = await dispatch('voice:transcribe', { ...trusted, sender: { id: 7 } }, { sessionId: 'voice_mj3k2_1', audio, mime: 'audio/webm;codecs=opus', durationMs: 1500 });
+    expect(res.ok).toBe(true);
+    expect(handlers['voice:transcribe']).toHaveBeenCalledWith({ sessionId: 'voice_mj3k2_1', audio, mime: 'audio/webm;codecs=opus', durationMs: 1500 }, { senderId: 7 });
   });
 
   it('wraps handler exceptions in a sanitized envelope', async () => {

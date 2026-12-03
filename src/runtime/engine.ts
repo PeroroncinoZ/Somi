@@ -69,6 +69,21 @@ export interface EngineOptions {
 
 export type ControlAction = 'pause' | 'resume' | 'cancel';
 
+/** "Cancel that task", "stop the task", "cancel it" (typed or spoken). Anything longer goes to the planner. */
+export const CANCEL_COMMAND = /^(?:please\s+)?(?:cancel|stop)(?:\s+(?:that|the|this|my|last|current|it))?(?:\s+(?:task|request|job|one))?(?:\s+please)?[.!]?$/i;
+const TERMINAL: readonly TaskStatus[] = ['succeeded', 'failed', 'cancelled'];
+
+function effectLabel(operation: string): string {
+  const labels: Record<string, string> = {
+    'muse.create_row': 'a row was added to the task sheet',
+    'muse.send_email': 'the email to Seori was sent',
+    'bridge.send_imessage': 'the iMessage to Sera was sent',
+  };
+  return labels[operation] ?? `${operation} ran`;
+}
+
+const failedSpeech = (title: string) => `"${title}" didn't finish. The details are in chat.`;
+
 const MAX_TIMER_MS = 2 ** 31 - 1;
 /** SOMI_DESIGN.md §7: at most eight model calls per task execution segment. */
 const MAX_MODEL_CALLS_PER_TASK = 8;
@@ -174,6 +189,14 @@ export class TaskEngine {
     const now = this.nowIso();
     const history = this.repo.listMessages(40).map((m) => ({ role: m.role, content: m.content }));
     this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'user', content: text, taskId: null, now });
+    if (CANCEL_COMMAND.test(text.trim())) {
+      // "Cancel that task", typed or spoken: the same cancellation as the button, reporting what really happened.
+      const target = this.repo.latestActiveTaskId();
+      const reply = target ? this.cancelWithOutcome(target) : "There's no running task to cancel.";
+      this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: reply, taskId: target, now: this.nowIso(), speech: reply });
+      this.emit();
+      return { taskId: target };
+    }
     this.planning = true;
     this.emit();
     let firstTaskId: string | null = null;
@@ -184,7 +207,7 @@ export class TaskEngine {
           const id = this.createTask(plan, text, now);
           firstTaskId ??= id;
         }
-        this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: turn.reply, taskId: firstTaskId, now });
+        this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: turn.reply, taskId: firstTaskId, now, speech: turn.reply });
       });
     } finally {
       this.planning = false;
@@ -280,22 +303,55 @@ export class TaskEngine {
    * ever replaces message text, so it can't create steps, grants or tasks.
    * The verified evidence line is always written by code.
    */
+  /** Agent results are re-phrased by the model; their speech waits for that phrasing (M6). */
+  private willPhrase(task: TaskRow): boolean {
+    return this.provider.kind === 'claude' && (task.kind === 'muse_task' || task.kind === 'instinct_task');
+  }
+
+  /** Code-written speech for a finished task: never the agent's result text. */
+  private completionSpeech(task: TaskRow, output: unknown): string {
+    if (task.kind === COURSE_CALENDAR_KIND) {
+      const o = z.object({ title: z.string(), mode: z.string(), demo: z.boolean() }).safeParse(output);
+      if (o.success) return `${o.data.demo ? 'Demo: ' : ''}${o.data.mode === 'update' ? 'Updated' : 'Added'} "${o.data.title}" on your calendar.`;
+    }
+    if (task.kind === 'muse_connection_test') return 'The Muse connection test passed.';
+    if (task.kind === 'instinct_connection_test') return 'The Instinct connection test passed.';
+    if (task.kind === 'demo_exam') return 'Demo task complete. The details are in chat.';
+    return `"${task.title}" is done. The details are in chat.`;
+  }
+
   private async phraseFinished(job: { taskId: string; messageId: string; outcome: 'completed' | 'failed' }): Promise<void> {
     if (this.provider.kind !== 'claude') return;
     const task = this.repo.getTask(job.taskId);
     if (!task || (task.kind !== 'muse_task' && task.kind !== 'instinct_task')) return;
+    const fallbackSpeech = job.outcome === 'completed' ? this.completionSpeech(task, null) : failedSpeech(task.title);
+    try {
+      await this.phraseWith(task, job, fallbackSpeech);
+    } catch (err) {
+      this.repo.setMessageSpeech(job.messageId, fallbackSpeech);
+      this.emit();
+      throw err;
+    }
+  }
+
+  private async phraseWith(task: TaskRow, job: { taskId: string; messageId: string; outcome: 'completed' | 'failed' }, fallbackSpeech: string): Promise<void> {
     const output = task.output_json ? (JSON.parse(task.output_json) as Record<string, unknown>) : {};
     const result = job.outcome === 'completed' ? String(output.result ?? '') : (task.status_reason ?? 'unknown reason');
     const text = await this.provider.phrase(
       { title: task.title, construct: task.kind === 'instinct_task' ? 'Sera' : 'Seori', outcome: job.outcome, result },
       { modelAllowed: () => this.modelBlockedReason(task.id), recordUsage: (purpose, outcome, usage) => this.recordUsage(task.id, purpose, outcome, usage) },
     );
-    if (!text) return; // keep the deterministic message
+    if (!text) {
+      // Keep the deterministic message; speak a code-written line, not the agent's text.
+      this.repo.setMessageSpeech(job.messageId, fallbackSpeech);
+      this.emit();
+      return;
+    }
     const evidence =
       job.outcome === 'completed'
         ? `✓ Verified by Somi: ${String(output.museTaskId ?? '')} · row ${String(output.row ?? '?')}${output.completedAt ? ` · completed_at ${String(output.completedAt)}` : ''}`
         : `✗ Failed (verified): ${task.status_reason ?? 'unknown reason'}`;
-    this.repo.updateMessage(job.messageId, `${text}\n\n${evidence}`);
+    this.repo.updateMessage(job.messageId, `${text}\n\n${evidence}`, text);
     this.emit();
   }
 
@@ -428,6 +484,32 @@ export class TaskEngine {
     this.kick();
   }
 
+  /**
+   * Cancels a task and reports the real outcome: which external effects had
+   * already happened (they are not undone) and which are uncertain. The
+   * Cancel button and "cancel that task" share this text.
+   */
+  cancelWithOutcome(taskId: string): string {
+    const task = this.repo.getTask(taskId);
+    if (!task) return "Somi couldn't find that task.";
+    if (TERMINAL.includes(task.status as TaskStatus)) return `"${task.title}" already ${task.status === 'succeeded' ? 'finished' : task.status}; nothing to cancel.`;
+    this.control(taskId, 'cancel');
+    const after = this.repo.getTask(taskId);
+    if (after?.status !== 'cancelled') return `Somi could not cancel "${task.title}" (it is ${after?.status ?? 'gone'}).`;
+    return after.status_reason ?? `Cancelled "${task.title}".`;
+  }
+
+  private cancellationReport(taskId: string, title: string): string {
+    const effects = this.repo.listEffectOutcomes(taskId);
+    const done = effects.filter((e) => e.status === 'confirmed').map((e) => effectLabel(e.operation));
+    const unsure = effects.filter((e) => e.status === 'unknown' || e.status === 'in_flight').map((e) => effectLabel(e.operation));
+    const parts = [`Cancelled "${title.replace(/[.!?]+$/, '')}". No further steps will run.`];
+    if (done.length) parts.push(`Already done and not undone: ${[...new Set(done)].join('; ')}.`);
+    if (unsure.length) parts.push(`Might have gone out (unconfirmed): ${[...new Set(unsure)].join('; ')}.`);
+    if (!done.length && !unsure.length) parts.push('Nothing had been sent yet.');
+    return parts.join(' ');
+  }
+
   control(taskId: string, action: ControlAction): void {
     const now = this.nowIso();
     const task = this.repo.getTask(taskId);
@@ -436,7 +518,8 @@ export class TaskEngine {
     if (action === 'resume' && task.status !== 'paused') throw new Error(`Cannot resume a ${task.status} task`);
     assertTransition(task.status, target);
     transaction(this.opts.db, () => {
-      this.repo.updateTask(taskId, { status: target, input_request_json: null, status_reason: action === 'pause' ? 'Paused by you.' : action === 'cancel' ? 'Cancelled by you.' : null }, now);
+      const reason = action === 'pause' ? 'Paused by you.' : action === 'cancel' ? this.cancellationReport(taskId, task.title) : null;
+      this.repo.updateTask(taskId, { status: target, input_request_json: null, status_reason: reason }, now);
       if (action === 'cancel') {
         this.repo.skipRemainingSteps(taskId, now);
         this.repo.closeWatches(taskId, 'cancelled', now);
@@ -982,7 +1065,7 @@ export class TaskEngine {
             const output = this.assembleOutput(task, result);
             this.repo.updateTask(task.id, { status: 'succeeded', output_json: JSON.stringify(output), status_reason: null, next_check_at: null }, now);
             const messageId = this.opts.ids('msg');
-            this.repo.insertMessage({ id: messageId, role: 'somi', content: this.completionMessage(task, output), taskId: task.id, now });
+            this.repo.insertMessage({ id: messageId, role: 'somi', content: this.completionMessage(task, output), taskId: task.id, now, speech: this.willPhrase(task) ? null : this.completionSpeech(task, output) });
             phrase = { taskId: task.id, messageId, outcome: 'completed' };
           }
           this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'step_succeeded', detail: step.capability, now });
@@ -1015,7 +1098,7 @@ export class TaskEngine {
             this.repo.closeWatches(task.id, 'cancelled', now);
             this.repo.updateTask(task.id, { status: 'failed', status_reason: result.message }, now);
             const messageId = this.opts.ids('msg');
-            this.repo.insertMessage({ id: messageId, role: 'somi', content: `"${task.title}" failed: ${result.message}`, taskId: task.id, now });
+            this.repo.insertMessage({ id: messageId, role: 'somi', content: `"${task.title}" failed: ${result.message}`, taskId: task.id, now, speech: this.willPhrase(task) ? null : failedSpeech(task.title) });
             phrase = { taskId: task.id, messageId, outcome: 'failed' };
             this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'step_failed', detail: `${result.code}: ${result.message}`, now });
           }
@@ -1032,7 +1115,7 @@ export class TaskEngine {
     if (!paused) {
       this.repo.updateTask(task.id, { status: 'waiting_user', status_reason: reason, input_request_json: JSON.stringify(request) }, now);
     }
-    this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: `"${task.title}" needs your input: ${reason}`, taskId: task.id, now });
+    this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: `"${task.title}" needs your input: ${reason}`, taskId: task.id, now, speech: `"${task.title}" needs you. The details are in chat.` });
   }
 
   private hasUncertainEffect(taskId: string, step: StepRow): boolean {

@@ -8,6 +8,8 @@ import { z } from 'zod';
 import { DEFAULT_HEADS_UP_SETTINGS, HeadsUpSettings, HeadsUpView, HeadsUpWatchStatus } from './heads-up';
 import { DEFAULT_MUSE_SETTINGS, GoogleShellStatus, MuseSettings } from './muse';
 import { DEFAULT_INSTINCT_SETTINGS, InstinctSettings } from './messages';
+import { Accelerator } from './accelerator';
+import { DEFAULT_VOICE_SETTINGS, VoiceSettings, VoiceShellStatus } from './voice';
 
 // ---------------------------------------------------------------------------
 // Identifiers
@@ -143,17 +145,7 @@ export const ConnectionInfo = z.object({
 });
 export type ConnectionInfo = z.infer<typeof ConnectionInfo>;
 
-/**
- * Electron accelerator syntax, restricted to printable modifier+key combos.
- * Registration success is still checked at runtime by the shortcut manager.
- */
-export const Accelerator = z
-  .string()
-  .max(64)
-  .regex(
-    /^((CommandOrControl|CmdOrCtrl|Command|Cmd|Control|Ctrl|Alt|Option|Shift|Super|Meta)\+)+([A-Z0-9]|F([1-9]|1[0-9]|2[0-4])|Space|Tab|Enter|Escape|Up|Down|Left|Right|Plus|[`\-=[\];',./\\])$/,
-    'expected an accelerator such as CommandOrControl+Shift+Space',
-  );
+export { Accelerator } from './accelerator';
 
 /** Free-standing character (default) or the framed face card. */
 export const CompanionStyle = z.enum(['character', 'box']);
@@ -189,6 +181,8 @@ export const Preferences = z.object({
   headsUps: HeadsUpSettings,
   /** How chat shows (D-053): the chat window, or speech bubbles beside the companion on the desktop. */
   chatStyle: z.enum(['window', 'bubbles']),
+  /** Voice (M6): push-to-talk and spoken replies through ElevenLabs. */
+  voice: VoiceSettings,
 });
 export type Preferences = z.infer<typeof Preferences>;
 
@@ -208,6 +202,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   calendarName: null,
   headsUps: DEFAULT_HEADS_UP_SETTINGS,
   chatStyle: 'window',
+  voice: DEFAULT_VOICE_SETTINGS,
 };
 
 export const PreferencesPatch = Preferences.partial().strict();
@@ -223,6 +218,8 @@ export const MessageView = z.object({
   content: z.string(),
   createdAt: isoUtc,
   taskId: TaskId.nullable(),
+  /** What Somi may say aloud for this message (its own words only; never agent results or heads-ups). M6. */
+  speech: z.string().nullable().optional(),
 });
 export type MessageView = z.infer<typeof MessageView>;
 
@@ -347,6 +344,8 @@ export const ShellState = z.object({
   }),
   /** Speech-bubble chat (D-053): which side of Somi the bubbles sit on, and whether the type-here bubble is open. */
   bubble: z.object({ side: z.enum(['left', 'right']), composing: z.boolean() }),
+  /** Voice (M6): status only; the ElevenLabs key never leaves main. */
+  voice: VoiceShellStatus,
 });
 export type ShellState = z.infer<typeof ShellState>;
 

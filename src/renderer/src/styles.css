@@ -667,3 +667,19 @@ a { color: var(--blue); }
 }
 html[data-motion='reduced'] *, html[data-motion='reduced'] *::before, html[data-motion='reduced'] *::after { animation: none !important; transition: none !important; }
 html[data-motion='reduced'] .portrait[data-state='working'] .scan, html[data-motion='reduced'] .portrait[data-state='planning'] .scan { opacity: 0; }
+
+/* ---------- voice (M6): listening is always visible; Reduce Motion stops the pulse ---------- */
+.mic-btn.recording { color: var(--ink); background: var(--magenta); border-color: var(--magenta); }
+.voice-line { display: flex; align-items: center; gap: 8px; margin: 0 12px 6px; padding: 6px 10px; border: 1.5px solid var(--line); background: var(--panel-2); font-size: 12.5px; }
+.voice-line.listening { border-color: var(--magenta); }
+.voice-line.speaking { border-color: var(--blue); }
+.voice-line.problem { border-color: var(--amber); color: var(--text); }
+.voice-line.compact { margin: 4px 0; font-size: 12px; background: var(--fx-pale); color: var(--ink); }
+.voice-line .voice-text { flex: 1; }
+.rec-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--magenta); box-shadow: 0 0 0 0 rgba(255, 79, 122, 0.6); animation: rec-pulse 1.2s ease-out infinite; flex: none; }
+.speak-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--blue); flex: none; }
+@keyframes rec-pulse { 0% { box-shadow: 0 0 0 0 rgba(255, 79, 122, 0.6); } 100% { box-shadow: 0 0 0 8px rgba(255, 79, 122, 0); } }
+.companion-mic { position: absolute; left: 50%; bottom: 6px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 4px 9px; background: var(--ink); color: var(--text); border: 1.5px solid var(--magenta); font: 700 11px/1 ui-monospace, 'SF Mono', monospace; letter-spacing: 0.05em; text-transform: uppercase; pointer-events: none; }
+.sb-mic { background: none; border: 0; color: var(--ink); padding: 2px 4px; cursor: pointer; }
+.sb-mic.recording { color: var(--magenta); }
+.sb-mic:disabled { opacity: 0.4; cursor: default; }

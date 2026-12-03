@@ -299,3 +299,71 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
   - The 20 s limit only hides text; it never stands in for task progress.
 - **Heads-ups:** in bubble chat, the callout controller's heads-up queue (one at a time) renders in the bubbles, not the callout window. Task callouts are not shown separately there, because the bubbles already carry results and "needs you". In window chat, the callout window and the chat list use the same Sera speech bubble (`SpeechBubble.tsx` `HeadsUpBubble`): her head with the tail pointing at it, the DEMO tag (amber, dashed) and the UNTRUSTED tag (purple, hatched) kept distinct, the title, details clamped on the desktop, the time, and a "source ↗" link (https only; it opens in the browser).
 - **Look:** a comic bubble in the art's style: pale fill, thick dark-purple outline (a four-way drop-shadow, so cut corners and tails are outlined), hard shadow, italic name tag (Somi blue, Sera violet), and a stepped pop-in that Reduce Motion turns off. `AgentHead` moved to `character/AgentHead.tsx` so the board and the bubbles share it.
+
+
+## D-055 — ElevenLabs for speech to text and text to speech
+**Date:** 2026-12-02 · **Status:** accepted (user decision: "ElevenLabs for both directions")
+
+- **Interface:** both directions sit behind `SpeechProvider` (`src/main/voice/provider.ts`). `ElevenLabsProvider` calls the REST API with `fetch` from main, sending the key in the `xi-api-key` header. `FixtureSpeechProvider` is used in demo mode and tests: no network and no microphone, with a fixed transcript and a short tone, labeled DEMO.
+- **No SDK:** the official `@elevenlabs/elevenlabs-js` exists, but Somi needs only three endpoints. Calling them directly keeps the dependency list short and every request visible in one file, the way the Google broker works.
+- **Models (verified 2026-12-02, docs/INTEGRATIONS.md):**
+  - Speech to text: Scribe v3 (`scribe_v3`) through `POST /v1/speech-to-text`, with `tag_audio_events=false`. (Not `enable_logging=false`: see D-058.)
+  - Text to speech: `eleven_v4_turbo` by default. ElevenLabs' model guide says to use it for low latency. `eleven_flash_v2_5` is offered as the cheaper low-latency option.
+  - Voices: listed through `GET /v2/voices`.
+- **Main brokers every call, so the runtime stays network-free (D-015).** The key is stored like the Claude key: pasted from the clipboard into main, then saved with safeStorage (Keychain-backed). There's no plaintext fallback, and the key never reaches the renderer, logs, prompts or the database.
+- **One request at a time, never retried automatically.** Errors are mapped by HTTP status and ElevenLabs' documented `detail.status` code only (`invalid_api_key`, `quota_exceeded`, `too_many_concurrent_requests`, `system_busy`, `voice_not_found`). Somi never shows response text.
+- **Usage:** this month's spoken characters and transcribed seconds are counted in `voice-usage.json` in the data directory. It holds counts only, no text or audio. It is an estimate; the ElevenLabs dashboard is authoritative.
+- **No voice cloning:** the picker lists the voices already in the user's account. Somi calls no voice-creation or cloning endpoint.
+
+## D-056 — Push-to-talk only; how "hold" works
+**Date:** 2026-12-02 · **Status:** accepted (user requirement: "Push-to-talk only … No wake word and no always-on listening")
+
+- **Two ways to talk:** hold the global push-to-talk shortcut (default ⌥Space, configurable in Settings → Voice), or hold the mic button in chat or in the type-here bubble. The mic button also works from the keyboard: hold Space or Enter while it has focus.
+- **Holding the shortcut:** Electron's `globalShortcut` reports a press but never a release. On the press, main shows and focuses Somi's input (the type-here bubble in bubble chat, otherwise the chat window). It then reads the release from that window's own key events (`before-input-event`), since that window now has focus.
+  - Presses while already listening are ignored, because macOS may repeat a held key.
+  - If the release is missed, recording still ends at the 60 s cap, with Esc, or with Send on the listening line. Somi doesn't use a native keyboard hook: that needs a native module and macOS Input Monitoring permission.
+- **Capture gate:** Electron's permission handler denies all media except audio for a session main armed. A session starts in two ways:
+  - **The push-to-talk shortcut**, even while Somi is hidden: pressing it is a deliberate act, and it brings up the input with a visible listening state.
+  - **The mic button**, only in a visible, focused Somi window.
+  - **Limits:** a session belongs to one window and expires after 60 s plus a short grace. A renderer can't open the microphone on its own.
+- **Microphone permission:** `systemPreferences.askForMediaAccess('microphone')` runs on first use only. If access is denied, Somi explains how to turn it back on in System Settings, and typed chat is unaffected. `NSMicrophoneUsageDescription` is in `build/mac-info.plist` for packaging (M7). Development runs show Electron's own prompt.
+- **Esc:** registered as a global shortcut only while Somi is listening or speaking, then released. While listening it cancels the recording, and nothing is sent. While speaking it stops the audio.
+- **Audio:** kept only in memory. The renderer sends the bytes once over a size-capped IPC channel (5 MB) and main drops them after transcription. Nothing is written to disk or logged.
+- **Transcript:** goes through the same `chat:send` path as typed text (`tests/integration/voice-pipeline.test.ts` checks that planner input is identical).
+
+## D-057 — What Somi says aloud, and the cancellation report
+**Date:** 2026-12-02 · **Status:** accepted (M6 spec)
+
+- **Speech text:** messages gain a `speech` column (migration 0006). The runtime fills it only with Somi's own words:
+  - the planner's reply
+  - the model-phrased result, without the evidence line
+  - a code-written line for other cases, such as `"<title>" is done. The details are in chat.`, `"<title>" needs you…` or `"<title>" didn't finish…`
+- **Never spoken:** agent results, failure details from agents, heads-ups and links. Main speaks only `speech`, once per message, only for messages created after launch, and only when "Speak replies" is on (off by default). Links are replaced with "the link", long codes are dropped, and text is capped at 1,000 characters.
+- **Cancel:** "cancel that task" or "stop the task" (typed or spoken) is a fixed command. It cancels the newest unfinished task through the same `control()` as the Cancel button. The task's status reason and the chat reply carry the same report:
+  - that no further steps will run
+  - which effects had already happened and are not undone (for example, "a row was added to the task sheet; the email to Seori was sent")
+  - which are unconfirmed
+  - Longer sentences ("cancel my 3pm meeting…") still go to the planner.
+
+## D-058 — No zero-retention flag on ElevenLabs requests (live finding)
+**Date:** 2026-12-02 · **Status:** accepted (found in the user's first live voice test)
+
+- **Symptom:** the user held push-to-talk and talked, but nothing was transcribed. Somi showed "ElevenLabs refused this request…" (HTTP 403 → `auth`).
+- **Cause:** Somi sent `enable_logging=false` on speech to text. ElevenLabs' docs say zero-retention mode "may only be used by enterprise customers", and the user's subscription isn't enterprise.
+- **Change:** Somi no longer sends the flag (text to speech never did).
+- **Consequence, stated in Settings → Voice and SOMI_DESIGN.md §12:** ElevenLabs may keep the request's audio and transcript in the account's history, under the account's own settings. Somi itself still keeps no audio.
+- **Error messages:** they now end with ElevenLabs' own code word and the HTTP status, for example "(ElevenLabs: missing_permissions, HTTP 403)". The code word must look like `[a-z_]` and is never free text, so a refusal can be told apart from a missing permission.
+
+## D-059 — Live findings: a cloned voice sounded different; push-to-talk stopped after the first time
+**Date:** 2026-12-02 · **Status:** accepted (the user's second live voice test)
+
+- **Cloned voice:** the saved voice ("Somi", from the user's account) was being requested with `eleven_v4_turbo`. ElevenLabs' cloning docs say a clone on Eleven v4 "may sound substantially different". They also say professional clones train automatically on Flash v2.5 and Multilingual v2, and on v4 only after fine-tuning.
+  - **Changes:** Settings now offers Eleven Multilingual v2 as well, and each model's label says how it handles clones. A **Preview** button speaks a fixed, code-written sentence with the chosen voice and model.
+  - The default stays v4 Turbo (the M6 spec asked for low latency). Settings tells clone users to try Flash v2.5 or Multilingual v2.
+- **Push-to-talk stopped after the first time.** Four causes, all fixed:
+  1. **Release missed:** the hotkey press called `win.focus()`, which doesn't activate an inactive app on macOS. Once the user was back in another app, the key release went to that app, so recording ran until the 60 s cap and ignored presses meanwhile. The press now calls `app.focus({ steal: true })` first; the user pressed Somi's shortcut.
+  2. **Mic still opening:** a release, or the mic button letting go, that arrived while the microphone was still opening was dropped. The renderer now remembers it and finishes (or cancels) as soon as the microphone is open.
+  3. **Old timers:** an old session's 60 s timer could clear a newer session's release listener. Timers and listeners now belong to one session.
+  4. **Nothing came back:** a recording that never arrived kept Somi "listening" forever. After a release, the window has 15 s to deliver it, or the session is dropped with a message. An expired session never blocks the next press.
+- **Tests:** controller regressions (old timer, delivery watchdog, expired session, a transcription in progress is kept). The e2e voice test now holds, quick-taps, and holds again.
+

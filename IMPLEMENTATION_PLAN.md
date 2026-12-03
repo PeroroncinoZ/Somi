@@ -192,6 +192,7 @@ Acceptance: the fixture and fake tests in `tests/unit/course-date.test.ts` and `
 Deliver:
 
 - SpeechProvider abstraction, push-to-talk, transcript, speech output, interrupt controls.
+- Provider: ElevenLabs for both directions (user decision, D-055); push-to-talk only (D-056).
 - Visible recording state and no default raw-audio retention by Somi.
 - Shared voice/chat task pipeline and animation driven by actual audio/workflow events.
 - Reduced motion, keyboard navigation, display reconnection, and full-screen behavior checks.

@@ -95,15 +95,21 @@ export class Repository {
       .run(DEFAULT_CONVERSATION_ID, now);
   }
 
-  insertMessage(m: { id: string; role: 'user' | 'somi' | 'system'; content: string; taskId: string | null; now: string }): void {
+  /** `speech` is what Somi may say aloud (M6): only Somi's own words, never agent results or heads-ups. */
+  insertMessage(m: { id: string; role: 'user' | 'somi' | 'system'; content: string; taskId: string | null; now: string; speech?: string | null }): void {
     this.db
-      .prepare('INSERT INTO messages (id, conversation_id, role, content, task_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(m.id, DEFAULT_CONVERSATION_ID, m.role, m.content, m.taskId, m.now);
+      .prepare('INSERT INTO messages (id, conversation_id, role, content, task_id, created_at, speech) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(m.id, DEFAULT_CONVERSATION_ID, m.role, m.content, m.taskId, m.now, m.speech ?? null);
   }
 
   /** Replaces a message's text (used once, when a finished task's message is re-phrased in Somi's voice). */
-  updateMessage(id: string, content: string): void {
-    this.db.prepare('UPDATE messages SET content = ? WHERE id = ?').run(content, id);
+  updateMessage(id: string, content: string, speech?: string | null): void {
+    if (speech === undefined) this.db.prepare('UPDATE messages SET content = ? WHERE id = ?').run(content, id);
+    else this.db.prepare('UPDATE messages SET content = ?, speech = ? WHERE id = ?').run(content, speech, id);
+  }
+
+  setMessageSpeech(id: string, speech: string): void {
+    this.db.prepare('UPDATE messages SET speech = ? WHERE id = ? AND speech IS NULL').run(speech, id);
   }
 
   recordModelUsage(u: { taskId: string | null; purpose: 'plan' | 'phrase'; outcome: string; inputTokens: number; outputTokens: number; now: string }): void {
@@ -327,6 +333,19 @@ export class Repository {
       );
   }
 
+  /** Effects a task performed or may have performed (for the cancellation report). */
+  listEffectOutcomes(taskId: string): { operation: string; status: string }[] {
+    return this.db.prepare('SELECT operation, status FROM effects WHERE task_id = ? ORDER BY created_at').all(taskId) as { operation: string; status: string }[];
+  }
+
+  /** The newest task that hasn't finished (what "cancel that task" means). */
+  latestActiveTaskId(): string | null {
+    const row = this.db
+      .prepare(`SELECT id FROM tasks WHERE status NOT IN ('succeeded', 'failed', 'cancelled') ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+      .get() as { id: string } | undefined;
+    return row?.id ?? null;
+  }
+
   countEffects(taskId: string): number {
     return (this.db.prepare('SELECT COUNT(*) AS n FROM effects WHERE task_id = ?').get(taskId) as { n: number }).n;
   }
@@ -368,8 +387,8 @@ export class Repository {
   listMessages(limit = 200): MessageView[] {
     const rows = this.db
       .prepare('SELECT * FROM (SELECT rowid AS seq, * FROM messages ORDER BY created_at DESC, rowid DESC LIMIT ?) ORDER BY created_at, seq')
-      .all(limit) as { id: string; role: MessageView['role']; content: string; created_at: string; task_id: string | null }[];
-    return rows.map((r) => ({ id: r.id, role: r.role, content: r.content, createdAt: r.created_at, taskId: r.task_id }));
+      .all(limit) as { id: string; role: MessageView['role']; content: string; created_at: string; task_id: string | null; speech: string | null }[];
+    return rows.map((r) => ({ id: r.id, role: r.role, content: r.content, createdAt: r.created_at, taskId: r.task_id, speech: r.speech }));
   }
 
   listTasks(limit = 30): TaskView[] {

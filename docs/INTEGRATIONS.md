@@ -138,3 +138,55 @@ Test performed and observed result:
   - About 12,500 tokens in total. The string `sk-ant` appears in no Somi database file.
 - **Wording bug found and fixed (D-044):** the planner's reply said "Nothing's sent yet, so you can review it in Tasks first" for a task that ran automatically. Code now writes the running or waiting status line itself.
 Status: **verified-live** (planning, the AUTO tier, a read-only bridge task, phrasing).
+
+## Voice provider (ElevenLabs)
+Product / account type: the ElevenLabs API with the user's own API key. The user has a subscription and enters the key in Settings → Voice. It was never requested in chat.
+Required capability: speech to text for push-to-talk recordings; text to speech for Somi's own replies; listing the account's voices.
+Official documentation verified (2026-12-02):
+- Speech to text: https://elevenlabs.io/docs/api-reference/speech-to-text/convert
+  - `POST https://api.elevenlabs.io/v1/speech-to-text`, multipart. `model_id` is required. Also used: `file` and `tag_audio_events`. Not used: `enable_logging=false`. The page says zero-retention mode "may only be used by enterprise customers" (D-058).
+  - The transcript is in the top-level `text` field. Minimum 100 ms of audio; files under 5.0 GB.
+- Models: https://elevenlabs.io/docs/overview/models.md
+  - Scribe v3 (`scribe_v3`) is the current batch model; `scribe_v1` is deprecated.
+  - The selection guide's low-latency row says to use `eleven_v4_turbo` (~100 ms median latency). `eleven_flash_v2_5` is the cost-effective low-latency option, with a 40,000-character limit per request.
+  - Concurrency by plan: Free 2/4, Starter 3/6, Creator 5/10, Pro 10/20 (Multilingual/Flash), with separate STT limits.
+- Text to speech: https://elevenlabs.io/docs/api-reference/text-to-speech/convert
+  - `POST /v1/text-to-speech/{voice_id}` with a JSON body of `text` and `model_id`. Query `output_format`; the default `mp3_44100_128` is the one used.
+  - MP3 at 192 kbps needs Creator or above; 44.1 kHz PCM/WAV needs Pro.
+- Voices: https://elevenlabs.io/docs/api-reference/voices/search
+  - `GET /v2/voices` with `page_size` (max 100), `next_page_token` and `has_more`. Each voice has `voice_id`, `name` and `category`.
+- Authentication: https://elevenlabs.io/docs/api-reference/authentication.md
+  - The key goes in the `xi-api-key` header. Keys can be restricted by endpoint scope, credit quota and IP allowlist; a non-allowlisted IP gets a 403.
+- Errors:
+  - https://elevenlabs.io/docs/help-center/technical/api-error-code-400-or-401.md: `invalid_api_key` (401), `quota_exceeded`, `max_character_limit_exceeded`, `voice_not_found`.
+  - https://elevenlabs.io/docs/help-center/technical/api-error-code-429.md: 429 with `too_many_concurrent_requests` or `system_busy`.
+- SDK: `@elevenlabs/elevenlabs-js` exists (https://elevenlabs.io/docs/eleven-api/resources/libraries.md). It is not used (D-055).
+Not confirmed by the docs (checked by the live test, or treated defensively):
+- Whether Scribe accepts the browser's WebM/Opus recordings. The docs say "all major audio and video formats". **The live test will settle this.**
+- The exact HTTP status for `quota_exceeded`. It is grouped under "400 or 401", so Somi maps the code word, and 402, to the credits message.
+- The names of key permissions, and the maximum STT duration. Somi caps recordings at 60 s anyway.
+- `eleven_v4_turbo`'s per-request character limit. Somi sends at most 1,000 characters.
+Authentication mechanism: the key is pasted from the clipboard into main and encrypted with safeStorage (Keychain-backed). It is never in the renderer, prompts, logs, the database or the repo.
+Interface: main only (`src/main/voice/`). The runtime never sees audio or the key. One request at a time, no automatic retries, a 45 s timeout.
+Data sent: the push-to-talk recording (audio, in memory, dropped after transcription), and the text of Somi's own replies when "Speak replies" is on. Never agent results, heads-ups, credentials or links: links are replaced with "the link".
+Test performed and observed result:
+- Automated, with no network:
+  - `tests/unit/elevenlabs-provider.test.ts` (fake fetch: request shapes, pagination, error mapping, no key in messages)
+  - `tests/unit/voice-service.test.ts`
+  - `tests/unit/voice-controller.test.ts`
+  - `tests/integration/voice-pipeline.test.ts`
+  - the e2e voice test in demo mode (fixture provider)
+- **Live, 2026-12-02 (user):** the first push-to-talk attempt was refused: "ElevenLabs refused this request…", HTTP 403. The cause was Somi sending `enable_logging=false`, which is enterprise-only. That flag is now removed (D-058); a rerun is pending.
+- **Live, 2026-12-02 (second test, user):** transcription worked. Two problems were reported and fixed in D-059: the cloned voice didn't sound right with `eleven_v4_turbo`, and push-to-talk stopped after the first use.
+- Voice cloning docs (https://elevenlabs.io/docs/eleven-creative/voices/voice-cloning/professional-voice-cloning.md and the help center):
+  - "All Professional Voice Clones (PVCs) will automatically train on the Flash v2.5, Turbo v2.5 and Multilingual v2 models."
+  - "A clone on Eleven v4 may sound substantially different from the same clone on Eleven v3."
+  - Most PVCs fine-tune on v4 automatically, otherwise manually.
+  - Instant clone guidance per model: not stated.
+- Data retention: without zero-retention mode, ElevenLabs may keep request audio and transcripts in the account's history, under the account's settings.
+- The remaining manual checks are in docs/PROGRESS.md (M6 → Not yet verified).
+- **Live, 2026-12-02 (after D-059): passed.**
+  - The user confirmed voice works: repeated push-to-talk transcription (Scribe v3 accepts Chromium's WebM/Opus recordings) and spoken replies with a voice from their account on `eleven_v4_turbo`.
+  - Local counters: 1,851 characters, 53.1 s.
+  - Not exercised live: the denial path, a bad key, quota or rate limits.
+Status: **verified-live** (push-to-talk speech to text; text to speech with an account voice). Connection state: demo (fixture), unconfigured (no key) or live (key stored).

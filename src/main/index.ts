@@ -2,12 +2,12 @@
  * Electron main process: windows, menu bar, global shortcut, validated IPC,
  * desktop executors, and the task-runtime host. Holds no task state itself.
  */
-import { app, clipboard, dialog, globalShortcut, ipcMain, powerMonitor, safeStorage, screen, session, shell } from 'electron';
+import { app, clipboard, dialog, globalShortcut, ipcMain, powerMonitor, safeStorage, screen, session, shell, systemPreferences, webContents } from 'electron';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
-import { IPC_EVENT_FOCUS_TASK, IPC_EVENT_OPEN_TAB, IPC_EVENT_POINTER, IPC_EVENT_STATE, UiTab } from '../shared/ipc';
+import { IPC_EVENT_FOCUS_TASK, IPC_EVENT_OPEN_TAB, IPC_EVENT_POINTER, IPC_EVENT_STATE, IPC_EVENT_VOICE_PLAY, IPC_EVENT_VOICE_STOP, UiTab } from '../shared/ipc';
 import type { AppState, DisplayMode, Preferences, RuntimeSnapshot, ShellState } from '../shared/schemas';
 import { checkHeadsUpTab } from './heads-up-check';
 import { CalloutController } from './callouts';
@@ -25,6 +25,12 @@ import { ShortcutManager } from './shortcut';
 import { TrayController } from './tray';
 import { TuckTracker } from './tuck';
 import { WindowManager } from './windows';
+import { VoiceController } from './voice/controller';
+import { ELEVENLABS_KEY_PATTERN } from './voice/key';
+import { ElevenLabsProvider, FixtureSpeechProvider, type FetchLike } from './voice/provider';
+import { FileUsageStore } from './voice/ptt';
+import { VoiceService, type MicStatus } from './voice/service';
+import { DEFAULT_VOICE_SETTINGS } from '../shared/voice';
 
 const execFileAsync = promisify(execFile);
 
@@ -143,6 +149,57 @@ async function main(): Promise<void> {
     live: () => effectiveMode() === 'live',
   });
 
+  // Voice (M6): ElevenLabs key only here; audio in memory only; the runtime never sees either.
+  const readVoiceKey = () => {
+    try {
+      return secrets.get('elevenlabs-api-key');
+    } catch {
+      return null;
+    }
+  };
+  const micStatus = (): MicStatus => {
+    if (process.platform !== 'darwin' && process.platform !== 'win32') return 'unknown';
+    const s = systemPreferences.getMediaAccessStatus('microphone');
+    return s === 'granted' || s === 'denied' || s === 'restricted' || s === 'not-determined' ? s : 'unknown';
+  };
+  const voice: VoiceService = new VoiceService({
+    live: () => effectiveMode() === 'live',
+    getKey: readVoiceKey,
+    secureStorageAvailable: () => secrets.available,
+    settings: () => snapshot?.preferences.voice ?? DEFAULT_VOICE_SETTINGS,
+    createProvider: (key) => new ElevenLabsProvider(key, globalThis.fetch as unknown as FetchLike),
+    fixture: new FixtureSpeechProvider(),
+    mic: {
+      status: micStatus,
+      ask: async () => (process.platform === 'darwin' ? systemPreferences.askForMediaAccess('microphone') : micStatus() === 'granted'),
+    },
+    usage: new FileUsageStore(dataDir),
+    playback: {
+      play: (id, audio, fixture) => {
+        const win = windows.ensureChat(); // the chat window hides instead of closing, so it can always play
+        if (win.isDestroyed()) return false;
+        win.webContents.send(IPC_EVENT_VOICE_PLAY, { id, audio, fixture });
+        return true;
+      },
+      stop: () => windows.broadcast(IPC_EVENT_VOICE_STOP, null),
+    },
+    now: () => new Date(),
+    onChange: () => publish(),
+    setEscapeActive: (active) => voiceControl.setEscapeActive(active),
+  });
+  const voiceControl: VoiceController = new VoiceController({
+    voice,
+    globalShortcut,
+    focusInput: () => windows.focusVoiceInput(),
+    sendTo: (id, channel, payload) => {
+      const wc = webContents.fromId(id);
+      if (wc && !wc.isDestroyed()) wc.send(channel, payload);
+    },
+    accelerator: () => pttShortcut.state.accelerator,
+    publish: () => publish(),
+  });
+  const pttShortcut = new ShortcutManager(globalShortcut, () => void voiceControl.onPttPress());
+
   const runtime = new RuntimeHost(
     join(__dirname, 'runtime.js'),
     dataDir,
@@ -161,6 +218,7 @@ async function main(): Promise<void> {
       }
       const events = callouts.onSnapshot(s.tasks);
       callouts.onHeadsUps(s.headsUps ?? []);
+      voice.onMessages(s.messages);
       // A real event brings a tucked Somi back out; otherwise re-check the tuck rule.
       if (events.length > 0 && tuck.release(Date.now())) windows.setTucked(false);
       else checkTuck();
@@ -221,6 +279,7 @@ async function main(): Promise<void> {
       callout: callouts.current,
       companion: { peekSide: windows.peekSide, tucked: windows.isTucked, dash: windows.dash },
       bubble: { side: windows.bubbleSide, composing: windows.composing },
+      voice: (voice.setPttStatus(pttShortcut.state), voice.status()),
     };
   }
 
@@ -238,6 +297,7 @@ async function main(): Promise<void> {
     windows.applyDisplay(p.displayMode, p.companionAlwaysOnTop, p.companionStyle);
     windows.setChatStyle(p.chatStyle);
     shortcuts.apply(p.shortcut);
+    pttShortcut.apply(p.voice.pttShortcut);
   }
 
   async function setChatStyle(style: Preferences['chatStyle']): Promise<void> {
@@ -267,6 +327,8 @@ async function main(): Promise<void> {
     event.preventDefault();
     void (async () => {
       shortcuts.dispose();
+      pttShortcut.dispose();
+      voiceControl.dispose();
       await runtime.shutdown(); // saves state; local monitoring stops here
       tray.destroy();
       shutdownComplete = true;
@@ -285,7 +347,11 @@ async function main(): Promise<void> {
     if (!allowed) console.warn(`[somi] blocked renderer network request: ${u}`);
     callback({ cancel: !allowed });
   });
-  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
+  // Everything is denied except audio-only capture for a session main armed (push-to-talk or a held mic button).
+  session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+    const mediaTypes = 'mediaTypes' in details ? details.mediaTypes : undefined;
+    callback(voice.permitMedia(wc.id, permission, mediaTypes));
+  });
 
   registerIpc(
     ipcMain,
@@ -300,6 +366,7 @@ async function main(): Promise<void> {
           windows.applyDisplay(prefs.displayMode, prefs.companionAlwaysOnTop, prefs.companionStyle);
         }
         if (req.chatStyle !== undefined) windows.setChatStyle(prefs.chatStyle);
+        if (req.voice !== undefined && !prefs.voice.speakReplies) voice.stopSpeaking();
         publish();
         return prefs;
       },
@@ -410,6 +477,55 @@ async function main(): Promise<void> {
         windows.setComposing(req.open);
         publish();
       },
+      'voice:begin': async (_req, ctx) => {
+        const state = ctx.senderId === null ? null : windows.windowState(ctx.senderId);
+        if (ctx.senderId === null || !state) throw new Error('Unknown window.');
+        const res = await voice.beginCapture('button', { webContentsId: ctx.senderId, senderVisible: state.visible, senderFocused: state.focused });
+        if (res.ok) voiceControl.buttonSessionStarted(res.value.sessionId, res.value.maxMs);
+        publish();
+        return res;
+      },
+      'voice:transcribe': async (req) => {
+        const res = await voice.transcribe(req);
+        publish();
+        return res;
+      },
+      'voice:cancel': (req) => {
+        voice.cancelCapture(req.sessionId);
+        publish();
+      },
+      'voice:stop': () => {
+        voice.stopSpeaking();
+        publish();
+      },
+      'voice:playback': (req) => voice.playbackEnded(req.id, req.state === 'error'),
+      'voice:import-key': async () => {
+        // clipboard → main → Keychain-encrypted file; the key never enters the renderer.
+        if (!secrets.available) throw new Error('macOS secure storage is unavailable; Somi will not store the key.');
+        const text = (await clipboard.readText()).trim();
+        if (!ELEVENLABS_KEY_PATTERN.test(text)) throw new Error('The clipboard does not hold an ElevenLabs API key. Copy it from elevenlabs.io → Developers → API keys, then try again.');
+        secrets.set('elevenlabs-api-key', text);
+        clipboard.clear();
+        voice.keyChanged();
+        return { configured: true };
+      },
+      'voice:clear-key': () => {
+        secrets.delete('elevenlabs-api-key');
+        voice.stopSpeaking();
+        voice.keyChanged();
+        return { configured: false };
+      },
+      'voice:test-key': () => voice.testKey(),
+      'voice:preview': () => voice.preview(),
+      'voice:list-voices': () => voice.listVoices(),
+      'voice:set-ptt': async (req) => {
+        const status = pttShortcut.apply(req.accelerator);
+        if (status.registered && status.accelerator === req.accelerator && snapshot) {
+          await runtime.request({ method: 'prefs.update', params: { voice: { ...snapshot.preferences.voice, pttShortcut: req.accelerator } } });
+        }
+        publish();
+        return status;
+      },
       'companion:untuck': () => {
         tuck.release(Date.now());
         windows.setTucked(false);
@@ -419,8 +535,9 @@ async function main(): Promise<void> {
     isTrustedUrl,
   );
 
-  screen.on('display-removed', () => windows.ensureCompanionVisible());
-  screen.on('display-metrics-changed', () => windows.ensureCompanionVisible());
+  screen.on('display-added', () => windows.onDisplayChange());
+  screen.on('display-removed', () => windows.onDisplayChange());
+  screen.on('display-metrics-changed', () => windows.onDisplayChange());
 
   // Test hook (unpackaged builds only): occupy an accelerator in-process so the
   // real registration-failure path can be exercised end to end. On macOS a

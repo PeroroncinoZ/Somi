@@ -12,7 +12,8 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | Companion and UI pass (user-requested) | complete (manual Mac checks listed in its section are still pending) |
 | M2 — Live model planner and approval policy (user-scoped) | complete; **live test passed 2026-12-02** (wording bug found live, fixed in D-044) |
 | Course date → calendar (Sera finds it, Seori adds it) (user-scoped; replaces M3, covers M4/M5 course-date parts) | complete; **live test passed 2026-12-02** (all-day event) |
-| M6–M7 | pending (M3/M4/M5 reconciled in IMPLEMENTATION_PLAN.md) |
+| M6 — Voice (ElevenLabs, push-to-talk) | complete; **live voice test passed 2026-12-02** after two live fixes (D-058, D-059); some manual checks still pending (listed in its section) |
+| M7 | pending (M3/M4/M5 reconciled in IMPLEMENTATION_PLAN.md) |
 
 ## M0 — Repository, contracts, and fixtures (complete)
 
@@ -427,3 +428,123 @@ Scope (user): Somi's own LLM, planning and routing to the existing Muse/Instinct
 
 ### Exact next action
 1. None for this milestone. Optional: watch a few real heads-ups from Instinct over the next days for false "looked like a code" hiding.
+
+## M6 — Voice (ElevenLabs, push-to-talk) — 2026-12-02
+
+Scope (user): voice in and out for Somi's existing chat; Muse and Instinct only, no new agents. Plus the M6 polish items: reduced motion, keyboard navigation, display changes and full-screen behavior.
+
+### Step 0
+- The fast-polling change (D-050) was committed on its own as `092975f`, after typecheck, lint, test (289), build and test:e2e (6) passed in a clean worktree holding only that change.
+- DECISIONS.md had no duplicate D-049 left: the never-ask decision was already renumbered to D-051 in `12d574d`, and nothing referred to the old number. No change.
+
+### What works
+- **SpeechProvider** (`src/main/voice/provider.ts`): ElevenLabs (Scribe v3 speech to text; `eleven_v4_turbo` or `eleven_flash_v2_5` text to speech; voices from `/v2/voices`) and a fixture provider for demo mode and tests. All calls happen in main; the runtime stays network-free.
+- **Push-to-talk** (D-056): hold ⌥Space (configurable) or hold the mic button in chat or the type-here bubble (Space or Enter also hold it from the keyboard).
+  - Main arms the session, and the permission handler allows audio only for that window.
+  - Release, the 60 s cap or Send stops it; Esc cancels.
+  - The mic button can't start capture from a hidden or unfocused window; only the shortcut can while Somi is hidden.
+- **Listening state:** the character's listening pose, a "Mic on" badge on the companion, and a listening line with Send and Cancel. Transcribing and speaking lines too; the speaking line has Stop.
+- **Same pipeline:** the transcript appears in the input and goes through `chat:send`, exactly like typing.
+- **Spoken replies** ("Speak replies", off by default): Somi speaks only the new `speech` text (migration 0006), which holds Somi's own words. Agent results, heads-ups and links are never spoken (D-057). Stop or Esc stops it at once.
+- **Cancel by voice:** "cancel that task" / "stop the task" cancels the newest unfinished task through the Cancel button's code. The button and the chat reply now give the same report: what had already gone out, and what is unconfirmed.
+- **Settings → Voice:**
+  - the key: import from clipboard, replace, remove, Test (Keychain-encrypted like the Claude key)
+  - voice picker (the account's voices), speech model, "Speak replies", and the push-to-talk shortcut
+  - microphone status, with how to re-enable it in System Settings
+  - this month's usage estimate
+- **Connections:** a Voice row showing demo, unconfigured or live.
+- **Polish:**
+  - Reduce Motion stops the listening pulse but keeps the indicator.
+  - Chat tabs move with the arrow keys; the conversation is a focusable `log` region.
+  - The bubbles reposition on display add, remove and change, and the companion stays on screen.
+  - The companion and bubble windows already show over full-screen apps.
+- **Docs:** SOMI_DESIGN.md §12 (and the §2 row, open questions); IMPLEMENTATION_PLAN.md M6; DECISIONS D-055/D-056/D-057; INTEGRATIONS.md (ElevenLabs record); `build/mac-info.plist` (NSMicrophoneUsageDescription for packaging).
+
+### How to run
+- Demo (no key, no microphone, no network): `npm run demo`, then hold the mic button in chat. Somi "hears" a fixture sentence, labeled DEMO, and spoken replies play a short tone.
+- Live: `npm run build && npm start`, live mode, then Settings → Voice:
+  1. Copy your ElevenLabs API key, then Import key from clipboard → Test → Load my voices → pick one.
+  2. Optionally turn on Speak replies.
+  3. Hold ⌥Space and talk.
+
+### Checks actually executed (macOS 26.6, arm64)
+- `npm run typecheck`, `npm run lint`, `npm run build`: pass.
+- `npm test`: 359 tests pass (289 before M6, plus 70 new or extended). No test makes a real ElevenLabs call: providers use a fake fetch or the fixture.
+  - `tests/unit/voice-service.test.ts` (22):
+    - No capture from a hidden or unfocused window without the hotkey; the hotkey works while hidden.
+    - Audio only, for the armed window, until the session ends or expires.
+    - The mic prompt runs on first use only. Denied → a System Settings explanation, the mic never opens.
+    - A missing key → unconfigured, no prompt, no provider. A rejected key → one message, no retry.
+    - Transcript normalization; one transcription per recording.
+    - Speech: only new Somi messages with speech text. "Speak replies" off → silence. Stop during a request and during playback; Esc.
+    - Demo uses the fixture. Usage resets monthly. The key never appears in status or console output.
+  - `tests/unit/elevenlabs-provider.test.ts` (16): request shapes (URL, `xi-api-key`, `scribe_v3`, the TTS body, voice pagination); HTTP error mapping without echoing response text; network and timeout made once; abort → cancelled; no key in errors; key format.
+  - `tests/unit/voice-controller.test.ts` (12): the hotkey press focuses and starts; the key release stops; key repeat is ignored; the 60 s cap; Esc cancels and unregisters; `isPttRelease` cases.
+  - `tests/integration/voice-pipeline.test.ts` (7, real engine): a voice request and the same typed request produce **identical planner input** and the same task; demo fixture; the planner reply is spoken; agent results are never spoken (phrased, and when phrasing fails); **cancel by voice reports the same outcome as the button** (row and email already sent); nothing running; longer sentences go to the planner.
+  - `tests/unit/ipc-boundary.test.ts` (+13): the key can't pass through the renderer; a renderer can't claim a hotkey session; audio must be 1 byte–5 MB of `Uint8Array` with a known type and a duration ≤ cap; no text to speak from the renderer; the sender's window id reaches the handler.
+- Mutation check: removing the mic-button visibility gate (1 failure), letting any window use the mic (4), speaking agent results verbatim (1), adding the result to phrased speech (1), and Stop not aborting the request (1) were all caught, then restored.
+- `npm run test:e2e`: 7 GUI tests pass. The new one runs in demo with the fixture provider:
+  - Holding the mic shows the listening line and the companion's "Mic on" badge, and releasing sends the fixture transcript as the user message.
+  - With speak replies on, a reply puts Somi in speaking, and Stop returns it to idle.
+  - The mic button in the hidden chat window is refused (`not_allowed`).
+  - Settings shows voice `demo`.
+
+### Live finding (user, 2026-12-02): push-to-talk transcription refused
+- The key had Text to Speech, Speech to Text and Voices: read. Talking showed "ElevenLabs refused this request…" (HTTP 403), and nothing was written down.
+- **Cause:** Somi sent `enable_logging=false` (zero retention), which ElevenLabs allows only for enterprise accounts.
+- **Fixed in D-058:** the flag is removed. Errors now show ElevenLabs' code word and the HTTP status.
+- **Checks after the fix:** `npm run typecheck`, `npm run lint` and `npm run build` pass; `npm test` 360 pass (one new test, for the code-word suffix); `npm run test:e2e` 7 pass.
+- **Rerun pending:** check 1.
+
+### Live finding (user, 2026-12-02, second test): wrong-sounding clone; push-to-talk stopped after the first time
+- **Local records (read-only):** voice "Somi" (`LLixd6Ypw1HCeuigXv3O`) with `eleven_v4_turbo`; 179 characters spoken and 28.5 s transcribed this month. So transcription worked after D-058.
+- **Fixed in D-059:**
+  - The model choice now explains clones (Flash v2.5 and Multilingual v2 are trained for them; v4 may sound different), and a Preview button was added.
+  - The hotkey activates Somi so the key release arrives.
+  - A release while the microphone is opening is no longer lost.
+  - Timers and listeners belong to one session.
+  - A recording that never arrives is dropped after 15 s, and an expired session can't block the next press.
+- **Checks after D-059:**
+  - `npm run typecheck`, `npm run lint` and `npm run build` pass; `npm test` 365 pass.
+  - `npm run test:e2e` passed 7/7 in two full runs after the fix, and the voice test alone passed 6 of 6.
+  - Mutation check: removing the session guard on old timers, the stale-session drop, or the delivery watchdog each failed a test.
+  - **Observed flakes before the fix:** the voice test failed twice out of about 12 runs, when another app took focus on the test host (the test now re-focuses the window). The live-mode test failed once in about 9 full runs: the reply was the demo fallback instead of "Muse is not set up yet". It passed 5 of 5 when run alone, and the cause wasn't found.
+
+### Live check passed (user, 2026-12-02, after D-059)
+- The user reported "it works now".
+- **Local records (read-only):**
+  - 9 user messages since the fix.
+  - This month: 1,851 characters spoken, 53.1 s transcribed.
+  - Settings: "Speak replies" on, a different account voice ("Somi v2"), `eleven_v4_turbo`, ⌥Space.
+- **What this covers:** checks 1 (real microphone, repeated push-to-talk), 2 (the permission prompt, which was answered), 5 (a real voice) and 6 (Scribe accepts the browser's WebM/Opus).
+
+### Not yet verified (manual checks on your Mac; items 1, 2, 5 and 6 were covered by the live check above)
+1. **Real microphone:** hold ⌥Space in another app (say Safari) and say "When is my CSE 311 midterm?".
+   - Somi's input comes up with the listening line and the Mic on badge.
+   - On release, the words appear and go to chat.
+   - Also check a quick tap (under 0.3 s) says "Hold the key…".
+2. **Permission prompt:** on first use, macOS asks for microphone access (in development it names "Electron"). Allow it, and it shouldn't ask again.
+3. **Denial path:** System Settings → Privacy & Security → Microphone → turn Electron off, then hold ⌥Space.
+   - Somi explains how to turn it back on, and typed chat still works.
+   - Turn it back on afterwards.
+4. **Bad key:** import a deliberately wrong key (for example, your real key with the last character changed), then click Test.
+   - It should say ElevenLabs rejected the key, and typing still works.
+   - Then re-import the real key.
+5. **Real voice:** Test → Load my voices → pick one → Speak replies on → type "hello". You should hear the reply in that voice. Press Esc mid-sentence, and also click Stop: speech stops at once.
+6. **WebM/Opus to Scribe:** step 1 confirms ElevenLabs accepts the browser's recording format. The docs don't name it.
+7. **Release detection:** hold ⌥Space for about 5 s while another app is focused, and confirm the release (not the 60 s cap) ends recording. Also try it in bubble chat.
+8. **Hidden:** with display mode Hidden, the mic button path is unavailable, and ⌥Space still works (it opens the chat window with the listening line).
+9. **Full screen and displays:** with an app in full screen, ⌥Space shows the listening state. Unplug or plug in a display while the companion is on it, and the companion and bubbles stay on screen.
+10. **Usage:** after a few spoken replies, Settings shows plausible character counts. Compare with the ElevenLabs dashboard.
+11. **Reduce Motion:** turn it on, and the listening pulse stops while the indicator stays.
+
+### Limitations
+- **Missed release:** the hold is detected through Somi's focused window (D-056). If macOS doesn't give Somi focus in time, the release is missed, and recording ends at 60 s, on Send, or on Esc (which cancels).
+- **⌥Space conflicts:** it may clash with another app's shortcut. macOS doesn't report conflicts with other apps (D-011), so change it in Settings if needed.
+- **Prompt wording:** the development microphone prompt shows Electron's wording until packaging (M7) applies `build/mac-info.plist`.
+- **Usage is an estimate,** counted locally.
+- **Esc while Somi speaks or listens** briefly takes Esc from other apps.
+
+### Exact next action
+1. Run the manual checks above and tell me the results (no key in chat).
+2. Next milestone: M7 (personal distribution readiness: packaging, `NSMicrophoneUsageDescription` via `build/mac-info.plist`, signing if you choose to distribute).

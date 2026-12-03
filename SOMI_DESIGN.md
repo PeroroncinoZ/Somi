@@ -15,7 +15,7 @@ This document is intended for Codex, Claude Code, and a human developer. Impleme
 | Topic | User requirement | Proposed implementation default |
 | --- | --- | --- |
 | Platform | macOS first | Apple silicon development target; verify Intel separately if added |
-| Interaction | Voice and chat | Chat first; push-to-talk before wake-word support |
+| Interaction | Voice and chat | Chat first; push-to-talk voice through ElevenLabs (M6); no wake word |
 | Appearance | Character can remain visible or be hidden | Draggable 2D holographic portrait, compact mode, menu bar fallback |
 | Orchestration | Delegate to multiple agents, including Instinct and Muse | Capability-based adapter registry; built-in workers available independently |
 | Computer access | Open browsers, apps, websites | Explicit URL and app-launch tools first; deeper UI control later |
@@ -359,9 +359,20 @@ Local monitoring pauses when the Mac sleeps or Somi quits. On wake/restart, proc
 
 ## 12. Voice
 
-Introduce a SpeechProvider abstraction after text tasks work. Push-to-talk records only while deliberately activated; show recording state and a transcript. Voice creates the same task records as typed input. Stop/interrupt halts audio playback and requests cancellation of the current response; task cancellation is separately explicit when an external job is already running.
+Implemented in M6 (D-055, D-056, D-057). Speech goes through a `SpeechProvider` interface: ElevenLabs in live mode, chosen by the user, and a labeled fixture provider in demo mode and tests. Main brokers every call; the runtime never sees audio or the key.
 
-If speech credentials, network, or microphone access are unavailable, chat remains usable and voice shows why. Do not label prerecorded audio or simulated transcripts as live speech recognition. Wake-word listening and full-duplex conversation are later features.
+- **Push-to-talk only.** Hold the global shortcut (default ⌥Space, configurable), or hold the mic button in chat or the type-here bubble. There's no wake word and no always-on listening.
+  - Main arms a short capture session, and Electron's permission handler allows audio only for that window. The shortcut may start while Somi is hidden, because the user pressed it. The mic button needs a visible, focused window.
+  - Recording stops when the key is released, after 60 s, or on Esc (which cancels). Esc is a global shortcut only while Somi is listening or speaking.
+- **A visible listening state:** the character's listening pose, a "Mic on" badge on the companion, and a listening line beside the input with Send and Cancel. Reduce Motion stops the pulse, not the indicator.
+- **Same pipeline as typing.** Audio is transcribed (ElevenLabs Scribe v3) and dropped. The transcript appears in the input and goes through `chat:send` like typed text, so voice creates the same messages, tasks and history. "Cancel that task" cancels the newest unfinished task through the same code as the Cancel button, and reports what had already gone out.
+- **Spoken replies** ("Speak replies", off by default): Somi speaks only a message's `speech` text, which the runtime fills with Somi's own words. That means the planner's reply, the model-phrased result, or a code-written line.
+  - It never reads agent results, heads-ups or links aloud.
+  - Main fetches the audio, and the chat window plays it with Web Audio.
+  - Stop or Esc aborts the request and stops playback at once. Listening also cuts speech off.
+- **Privacy:** Somi writes no audio to disk and puts none in logs. ElevenLabs may keep request audio and transcripts in the account's history, because zero retention is enterprise-only (D-058). Transcripts are kept exactly like typed chat. Settings shows an estimate of this month's usage (characters spoken, seconds transcribed), counted on this Mac.
+- **Unavailable voice never blocks chat.** Missing permission, key, credits or network each show a plain reason near the mic, and typing keeps working. Microphone permission is requested on first use only. If it's denied, Somi explains how to re-enable it in System Settings.
+- **Later features:** wake-word listening and full-duplex conversation.
 
 ## 13. Memory
 
@@ -431,4 +442,4 @@ Reviewed for the planning baseline; re-check current official documentation befo
 - Instinct public product information: https://instinct.com/
 - MCP / A2A distinction: https://a2a-protocol.org/latest/topics/a2a-and-mcp/
 
-External-agent APIs, Ed authentication/posting/monitoring, exact model choice, speech provider, signing identity, and distribution channel remain unresolved. They do not block a local deterministic scaffold.
+External-agent APIs, Ed authentication/posting/monitoring, signing identity, and distribution channel remain unresolved. (The model is Claude Haiku 5.5, D-041; the speech provider is ElevenLabs, D-055.) They do not block a local deterministic scaffold.

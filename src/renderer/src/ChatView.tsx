@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
-import type { RuntimeSnapshot } from '../../shared/schemas';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { AppState, RuntimeSnapshot } from '../../shared/schemas';
 import { buildTimeline } from '../../shared/chat-timeline';
 import { HeadsUpBubble } from './SpeechBubble';
+import { MicButton, VoiceStatus, useVoiceInput } from './voice';
 
 const SUGGESTIONS = ['Show a demo exam task', 'Help', 'Open example.com'];
 
-export function ChatView({ snapshot }: { snapshot: RuntimeSnapshot | null }) {
+export function ChatView({ snapshot, app }: { snapshot: RuntimeSnapshot | null; app: AppState | null }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -19,6 +20,14 @@ export function ChatView({ snapshot }: { snapshot: RuntimeSnapshot | null }) {
     // scrollIntoView, which React would mistake for a cleanup function.
     void endRef.current?.scrollIntoView({ block: 'end' });
   }, [timeline.length]);
+
+  // Voice (M6): the transcript shows in the input, then goes through the same send() as typing.
+  const sendRef = useRef<(v: string) => Promise<void>>(async () => {});
+  const onTranscript = useCallback((t: string) => {
+    setText(t);
+    void sendRef.current(t);
+  }, []);
+  const voice = useVoiceInput(onTranscript);
 
   async function send(value: string) {
     const trimmed = value.trim();
@@ -37,9 +46,13 @@ export function ChatView({ snapshot }: { snapshot: RuntimeSnapshot | null }) {
     }
   }
 
+  useEffect(() => {
+    sendRef.current = send;
+  });
+
   return (
     <div className="chat">
-      <div className="messages" data-testid="messages">
+      <div className="messages" data-testid="messages" role="log" aria-label="Conversation" tabIndex={0}>
         {messages.length === 0 && (
           <div className="empty">
             <p>Hi, I'm Somi. In demo mode I run simulated workflows with fixture data.</p>
@@ -95,6 +108,7 @@ export function ChatView({ snapshot }: { snapshot: RuntimeSnapshot | null }) {
         <div ref={endRef} />
       </div>
       {error && <div className="alert error">{error}</div>}
+      <VoiceStatus app={app} input={voice} />
       <form
         className="composer"
         onSubmit={(e) => {
@@ -120,12 +134,7 @@ export function ChatView({ snapshot }: { snapshot: RuntimeSnapshot | null }) {
             <path d="M4 5h16v10H10l-5 4v-4H4z" />
           </svg>
         </button>
-        <button type="button" className="icon-btn" disabled title="Voice input is unavailable until milestone M6." aria-label="Voice input (unavailable until M6)">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-            <rect x="9" y="3" width="6" height="11" rx="3" />
-            <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
-          </svg>
-        </button>
+        <MicButton voice={app?.shell.voice} input={voice} />
         <textarea
           data-testid="chat-input"
           value={text}

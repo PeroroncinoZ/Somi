@@ -379,4 +379,79 @@ describe('Somi desktop shell (built app)', () => {
     await expect.poll(async () => (await win('bubble'))?.visible).toBe(false);
     await quit(app);
   });
+
+  it('voice (demo fixture): hold the mic to talk, the transcript goes through chat; spoken replies; no capture from a hidden window', async () => {
+    const dataDir = newDataDir();
+    const { app, chat, companion } = await launch(dataDir);
+    await waitFor(() => state(chat), (s) => s.snapshot !== null);
+    const voice = async () => ((await state(chat)).shell as unknown as { voice: { mode: string; phase: string; message: string | null } }).voice;
+    expect((await voice()).mode).toBe('demo');
+    const focusChat = () =>
+      app.evaluate(({ app: a, BrowserWindow }) => {
+        const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('view=chat'))!;
+        a.focus({ steal: true });
+        w.show();
+        w.focus();
+      });
+    await focusChat();
+
+    // Hold the mic button: the listening line and the companion's mic badge show; releasing sends the fixture transcript.
+    const mic = chat.getByTestId('mic-button');
+    await expect.poll(() => mic.isEnabled()).toBe(true);
+    await mic.hover();
+    await chat.mouse.down();
+    await chat.getByTestId('voice-listening').waitFor({ timeout: 10_000 });
+    expect(await chat.getByTestId('voice-listening').textContent()).toMatch(/DEMO/);
+    await companion!.getByTestId('companion-mic').waitFor({ timeout: 10_000 });
+    await chat.mouse.up();
+    const after = await waitFor(() => state(chat), (s) => s.snapshot!.messages.some((m) => m.role === 'user'));
+    expect(after.snapshot!.messages.find((m) => m.role === 'user')!.content).toBe('When is my DEMO 101 midterm? Put it on my calendar');
+    await waitFor(() => state(chat), (s) => s.snapshot!.tasks.length === 1);
+    await expect.poll(async () => (await voice()).phase).toBe('idle');
+    expect(await companion!.getByTestId('companion-mic').count()).toBe(0);
+
+    // Live finding: voice must keep working after the first time, including after a quick tap.
+    const userCount = async () => (await state(chat)).snapshot!.messages.filter((m) => m.role === 'user').length;
+    await focusChat();
+    await mic.hover();
+    await chat.mouse.down();
+    await chat.mouse.up(); // released before the session was even armed
+    await expect.poll(userCount, { timeout: 15_000 }).toBe(2);
+    await expect.poll(async () => (await voice()).phase).toBe('idle');
+    await focusChat(); // the mic button needs a focused window; on a test host another app can take focus
+    await mic.hover();
+    await chat.mouse.down();
+    await chat.getByTestId('voice-listening').waitFor({ timeout: 10_000 });
+    await chat.mouse.up();
+    await expect.poll(userCount, { timeout: 15_000 }).toBe(3);
+    await expect.poll(async () => (await voice()).phase).toBe('idle');
+
+    // Speak replies (fixture tone): a new Somi reply is spoken; Stop returns to idle at once.
+    await chat.evaluate(async () => {
+      const r = (await window.somi.getState()) as { ok: true; value: { snapshot: { preferences: { voice: Record<string, unknown> } } } };
+      await window.somi.updatePreferences({ voice: { ...r.value.snapshot.preferences.voice, speakReplies: true } } as never);
+    });
+    // The demo tone lasts ~0.4 s, too short to catch by polling: record every voice phase the page is sent.
+    await chat.evaluate(() => {
+      const w = window as unknown as { __phases: string[] };
+      w.__phases = [];
+      window.somi.onState((st) => w.__phases.push((st as { shell: { voice: { phase: string } } }).shell.voice.phase));
+    });
+    await chat.getByTestId('chat-input').fill('Help');
+    await chat.getByTestId('chat-send').click();
+    await expect.poll(() => chat.evaluate(() => (window as unknown as { __phases: string[] }).__phases.includes('speaking')), { timeout: 15_000 }).toBe(true);
+    await chat.evaluate(() => window.somi.voiceStop());
+    await expect.poll(async () => (await voice()).phase).toBe('idle');
+
+    // The mic button in a hidden window can't start a capture (only the hotkey may while Somi is hidden).
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('view=chat'))!.hide());
+    const res = (await chat.evaluate(() => window.somi.voiceBegin())) as { ok: true; value: { ok: boolean; code?: string } };
+    expect(res.value).toMatchObject({ ok: false, code: 'not_allowed' });
+    expect((await voice()).phase).toBe('idle');
+
+    await chat.evaluate(() => window.somi.openChat());
+    await chat.getByTestId('tab-settings').click();
+    await expect.poll(() => chat.getByTestId('voice-status').textContent()).toMatch(/demo/);
+    await quit(app);
+  });
 });

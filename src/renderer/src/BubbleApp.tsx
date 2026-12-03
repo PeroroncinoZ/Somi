@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { pickBubbles, type BubbleItem } from '../../shared/bubbles';
 import { buildTimeline } from '../../shared/chat-timeline';
 import { HeadsUpBubble, SpeechBubble, type Tail } from './SpeechBubble';
 import { useAppState, useNow } from './useAppState';
+import { MicButton, VoiceStatus, useVoiceInput } from './voice';
 
 const LONG_REPLY = 320;
 
@@ -57,8 +58,17 @@ export function BubbleApp() {
     return () => window.removeEventListener('blur', onBlur);
   }, [composing]);
 
-  async function send() {
-    const trimmed = text.trim();
+  // Voice (M6): the transcript shows in the input, then goes through the same send() as typing.
+  const sendRef = useRef<(v?: string) => Promise<void>>(async () => {});
+  const onTranscript = useCallback((t: string) => {
+    setText(t);
+    void sendRef.current(t);
+  }, []);
+  const voice = useVoiceInput(onTranscript);
+  const voiceActive = voice.recording || voice.busy || (app?.shell.voice.phase ?? 'idle') !== 'idle';
+
+  async function send(value: string = text) {
+    const trimmed = value.trim();
     if (!trimmed || sending) return;
     setText('');
     setSending(true);
@@ -71,6 +81,10 @@ export function BubbleApp() {
     }
   }
 
+  useEffect(() => {
+    sendRef.current = send;
+  });
+
   return (
     <div ref={rootRef} className="bubbles-root">
       {any && (
@@ -79,6 +93,7 @@ export function BubbleApp() {
           {items.map((item, i) => (
             <SomiBubble key={item.key} item={item} tail={i === items.length - 1 ? tail : 'none'} onDismiss={() => dismiss(item.key)} />
           ))}
+          {(composing || voiceActive) && <VoiceStatus app={app} input={voice} compact />}
           {composing && (
             <form
               className="sb-compose"
@@ -99,6 +114,7 @@ export function BubbleApp() {
                   if (e.key === 'Escape') void window.somi.composeBubble(false);
                 }}
               />
+              <MicButton voice={app?.shell.voice} input={voice} className="sb-mic" />
               <button type="submit" className="sb-send" disabled={!text.trim() || sending} aria-label="Send" title="Send (Return)">
                 ↵
               </button>

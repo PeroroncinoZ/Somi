@@ -40,6 +40,25 @@ export interface SomiApi {
   bubbleLayout(height: number): Promise<IpcResult>;
   /** Opens (focusing the type-here bubble) or closes speech-bubble chat input. */
   composeBubble(open: boolean): Promise<IpcResult>;
+  /** Voice (M6). Mic button: asks main to arm a capture session (main decides). */
+  voiceBegin(): Promise<IpcResult>;
+  /** Sends one recording (in memory) for transcription; main drops it afterwards. */
+  voiceTranscribe(sessionId: string, audio: Uint8Array, mime: string, durationMs: number): Promise<IpcResult>;
+  voiceCancel(sessionId: string | null): Promise<IpcResult>;
+  /** Stop speaking now. */
+  voiceStop(): Promise<IpcResult>;
+  voicePlayback(id: string, state: 'ended' | 'error'): Promise<IpcResult>;
+  /** Reads the ElevenLabs key from the clipboard in main; the key never reaches the renderer. */
+  importVoiceKey(): Promise<IpcResult>;
+  clearVoiceKey(): Promise<IpcResult>;
+  testVoiceKey(): Promise<IpcResult>;
+  listVoices(): Promise<IpcResult>;
+  setPttShortcut(accelerator: string): Promise<IpcResult>;
+  /** Speaks a fixed sample sentence with the chosen voice and model. */
+  previewVoice(): Promise<IpcResult>;
+  onVoicePtt(cb: (e: unknown) => void): () => void;
+  onVoicePlay(cb: (e: unknown) => void): () => void;
+  onVoiceStop(cb: () => void): () => void;
 }
 
 declare global {

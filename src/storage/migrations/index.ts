@@ -3,6 +3,7 @@ import { migration0002 } from './0002_input_requests';
 import { migration0003 } from './0003_model_usage';
 import { migration0004 } from './0004_calendar_workflows';
 import { migration0005 } from './0005_heads_ups';
+import { migration0006 } from './0006_message_speech';
 
 export interface Migration {
   version: number;
@@ -10,4 +11,4 @@ export interface Migration {
   sql: string;
 }
 
-export const migrations: readonly Migration[] = [migration0001, migration0002, migration0003, migration0004, migration0005];
+export const migrations: readonly Migration[] = [migration0001, migration0002, migration0003, migration0004, migration0005, migration0006];

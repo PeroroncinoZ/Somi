@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { TuckAfterMinutes, type AppState, type CompanionStyle, type DisplayMode } from '../../shared/schemas';
 import { LiveSettings } from './SettingsLive';
+import { VoiceSection, voiceConnectionReason } from './SettingsVoice';
 
 const TIME_ZONES: string[] = (() => {
   try {
@@ -172,6 +173,13 @@ export function SettingsView({ state }: { state: AppState }) {
                   : 'Add a Claude API key in Settings → Model. Until then Somi understands fixed commands only.'}
             </div>
           </li>
+          <li data-testid="voice-connection">
+            <div className="conn-head">
+              <strong>Voice (ElevenLabs)</strong>
+              <span className={`badge badge-mode-${state.shell.voice.mode}`}>{state.shell.voice.mode}</span>
+            </div>
+            <div className="muted">{voiceConnectionReason(state)}</div>
+          </li>
           <li>
             <div className="conn-head">
               <strong>Desktop tools (open URL / app)</strong>
@@ -182,16 +190,14 @@ export function SettingsView({ state }: { state: AppState }) {
         </ul>
       </section>
 
-      <section>
-        <h2>Voice</h2>
-        <p className="muted">Unavailable — push-to-talk and speech output arrive in milestone M6. Chat is fully usable without it.</p>
-      </section>
+      <VoiceSection state={state} />
 
       <section>
         <h2>Privacy</h2>
         <p className="muted">
           Demo mode sends nothing to any provider. In live mode, the Muse bridge sends task text to Google (Sheets and Gmail) and, by email, to Muse. Google credentials are encrypted with a
-          key held in the macOS Keychain and used only by Somi&apos;s background process — never shown in this window.
+          key held in the macOS Keychain and used only by Somi&apos;s background process — never shown in this window. Voice recordings go to ElevenLabs only while you hold
+          push-to-talk; Somi keeps no audio.
         </p>
       </section>
     </div>

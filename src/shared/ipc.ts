@@ -5,6 +5,7 @@
  */
 import { z } from 'zod';
 import { Accelerator, CalloutEvent, DisplayMode, PreferencesPatch, TaskId } from './schemas';
+import { AudioMime, MAX_AUDIO_BYTES, MAX_RECORDING_MS } from './voice';
 
 export const ChatSendRequest = z.object({ text: z.string().trim().min(1).max(4000) }).strict();
 export const TaskControlRequest = z
@@ -28,6 +29,15 @@ const ScreenCoord = z.number().int().min(-100_000).max(100_000);
 export const CompanionDragRequest = z.object({ phase: z.enum(['start', 'move', 'end']), x: ScreenCoord, y: ScreenCoord }).strict();
 /** Whether the pointer is over the character (the rest of the window lets clicks through). */
 export const CompanionHitRequest = z.object({ over: z.boolean() }).strict();
+
+const VoiceSessionId = z.string().regex(/^voice_[a-z0-9]{1,16}_\d{1,9}$/);
+/** Recorded audio bytes: in memory only, size-capped, never written to disk (M6). */
+export const AudioBytes = z.custom<Uint8Array>((v) => v instanceof Uint8Array && v.byteLength > 0 && v.byteLength <= MAX_AUDIO_BYTES, {
+  message: `expected 1 to ${MAX_AUDIO_BYTES} bytes of audio`,
+});
+export const VoiceTranscribeRequest = z
+  .object({ sessionId: VoiceSessionId, audio: AudioBytes, mime: AudioMime, durationMs: z.number().int().min(0).max(MAX_RECORDING_MS + 5_000) })
+  .strict();
 
 export const ipcRequestSchemas = {
   'state:get': EmptyRequest,
@@ -57,6 +67,21 @@ export const ipcRequestSchemas = {
   /** Speech-bubble window (D-053): the height its bubbles need (0 = nothing to show), and opening/closing the type-here bubble. */
   'bubble:layout': z.object({ height: z.number().int().min(0).max(2000) }).strict(),
   'bubble:compose': z.object({ open: z.boolean() }).strict(),
+  /** Voice (M6). The mic button asks main to arm a capture session (hotkey sessions start in main). */
+  'voice:begin': z.object({ source: z.literal('button') }).strict(),
+  'voice:transcribe': VoiceTranscribeRequest,
+  'voice:cancel': z.object({ sessionId: VoiceSessionId.nullable() }).strict(),
+  /** Stop speaking now (Stop button or Esc in a Somi window). */
+  'voice:stop': EmptyRequest,
+  'voice:playback': z.object({ id: z.string().min(1).max(80), state: z.enum(['ended', 'error']) }).strict(),
+  /** Reads an ElevenLabs API key from the clipboard in main and stores it encrypted (never via the renderer). */
+  'voice:import-key': EmptyRequest,
+  'voice:clear-key': EmptyRequest,
+  'voice:test-key': EmptyRequest,
+  'voice:list-voices': EmptyRequest,
+  'voice:set-ptt': SetShortcutRequest,
+  /** Settings: speak a fixed sample sentence with the chosen voice and model. */
+  'voice:preview': EmptyRequest,
 } as const;
 
 export type IpcChannel = keyof typeof ipcRequestSchemas;
@@ -71,6 +96,18 @@ export type CalloutShow = z.infer<typeof CalloutShow>;
 export const IPC_EVENT_FOCUS_TASK = 'ui:focus-task';
 /** main → companion window: pointer offset from the companion (screen px), so Somi can glance at it. */
 export const IPC_EVENT_POINTER = 'companion:pointer';
+/** main → recording window: push-to-talk started (hotkey), released, or cancelled (Esc, cap). */
+export const IPC_EVENT_VOICE_PTT = 'voice:ptt';
+/** main → chat window: play this reply audio (bytes, in memory), or stop now. */
+export const IPC_EVENT_VOICE_PLAY = 'voice:play';
+export const IPC_EVENT_VOICE_STOP = 'voice:stop-playback';
+export const VoicePttEvent = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('start'), sessionId: VoiceSessionId, maxMs: z.number().int(), fixture: z.boolean() }),
+  z.object({ action: z.enum(['stop', 'cancel']), sessionId: VoiceSessionId }),
+]);
+export type VoicePttEvent = z.infer<typeof VoicePttEvent>;
+export const VoicePlayEvent = z.object({ id: z.string(), audio: z.custom<Uint8Array>((v) => v instanceof Uint8Array), fixture: z.boolean() });
+export type VoicePlayEvent = z.infer<typeof VoicePlayEvent>;
 export const UiTab = z.enum(['chat', 'tasks', 'agents', 'settings']);
 export type UiTab = z.infer<typeof UiTab>;
 

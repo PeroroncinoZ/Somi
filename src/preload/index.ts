@@ -9,7 +9,7 @@ import type { SomiApi } from './api';
 
 const invoke = (channel: IpcChannel, payload: unknown = {}) => ipcRenderer.invoke(channel, payload) as Promise<IpcResult>;
 
-const subscribe = (channel: 'state:changed' | 'ui:open-tab' | 'ui:focus-task' | 'companion:pointer', cb: (value: unknown) => void) => {
+const subscribe = (channel: 'state:changed' | 'ui:open-tab' | 'ui:focus-task' | 'companion:pointer' | 'voice:ptt' | 'voice:play' | 'voice:stop-playback', cb: (value: unknown) => void) => {
   const listener = (_e: IpcRendererEvent, value: unknown) => cb(value);
   ipcRenderer.on(channel, listener);
   return () => void ipcRenderer.removeListener(channel, listener);
@@ -44,6 +44,20 @@ const api: SomiApi = {
   onPointer: (cb) => subscribe('companion:pointer', cb),
   bubbleLayout: (height) => invoke('bubble:layout', { height }),
   composeBubble: (open) => invoke('bubble:compose', { open }),
+  voiceBegin: () => invoke('voice:begin', { source: 'button' }),
+  voiceTranscribe: (sessionId, audio, mime, durationMs) => invoke('voice:transcribe', { sessionId, audio, mime, durationMs }),
+  voiceCancel: (sessionId) => invoke('voice:cancel', { sessionId }),
+  voiceStop: () => invoke('voice:stop'),
+  voicePlayback: (id, state) => invoke('voice:playback', { id, state }),
+  importVoiceKey: () => invoke('voice:import-key'),
+  clearVoiceKey: () => invoke('voice:clear-key'),
+  testVoiceKey: () => invoke('voice:test-key'),
+  listVoices: () => invoke('voice:list-voices'),
+  setPttShortcut: (accelerator) => invoke('voice:set-ptt', { accelerator }),
+  previewVoice: () => invoke('voice:preview'),
+  onVoicePtt: (cb) => subscribe('voice:ptt', cb),
+  onVoicePlay: (cb) => subscribe('voice:play', cb),
+  onVoiceStop: (cb) => subscribe('voice:stop-playback', () => cb()),
 };
 
 contextBridge.exposeInMainWorld('somi', api);
