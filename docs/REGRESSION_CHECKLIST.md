@@ -41,6 +41,14 @@ Run this on the installed `/Applications/Somi.app` after a rebuild, before relyi
 - [ ] Menu bar → "Turn off 'Hey Somi'": the mic closes (the orange dot goes off).
 - [ ] Settings shows the CPU while listening: detector plus companion window under 5% of one core.
 
+## 2c. Routing (D-069)
+- [ ] Settings → Routing lists the defaults. "Try a request" with "what's due on gradescope" says Sera; "when are office hours" says the model decides.
+- [ ] Add "office hours" → Sera. "When are office hours for CSE 311?" in chat creates a Sera task. If the model had picked Seori, the task's activity shows "Routed to Sera…".
+- [ ] "Ask Seori to check my Canvas grades" stays with Seori, and the activity says it was kept because you named it.
+- [ ] "Catch me up: today's calendar and the top news" creates one Seori task (one row), not two.
+- [ ] Somi never asks you which agent to use.
+- [ ] Run `ANTHROPIC_API_KEY=… npm run eval:routing` in your own terminal and record the pass rate in PROGRESS.
+
 ## 3. Muse (Seori)
 - [ ] "Test Muse connection" adds a row to the task sheet and sends one email. Seori answers, and Somi shows the verified result.
 - [ ] Cancel a running Muse task: the report lists what already went out.

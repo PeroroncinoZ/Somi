@@ -100,7 +100,7 @@ describe('planner output validation', () => {
     expect((await p.plan(ctx())).reply).toMatch(/\n\n• Sera: list due dates: running now, read-only, no approval needed\.$/);
     expect((await p.plan(ctx())).reply).toMatch(/\n\n• Sera: post thanks on Ed: waiting for your approval in Tasks\.$/);
     // A desktop action finishes almost instantly: no "running now" line repeating the reply (D-064).
-    const desk = await p.plan(ctx());
+    const desk = await p.plan(ctx({ text: 'open example.com' }));
     expect(desk.reply).toBe('Sure.');
     expect(desk.tasks).toHaveLength(1);
   });
@@ -150,11 +150,11 @@ describe('planner output validation', () => {
     }
   });
 
-  it('more than three steps is invalid output', async () => {
+  it('more than six steps is invalid output (D-069 raised the limit from three)', async () => {
     const s = oneStep('instinct', 'read', 'x').steps[0];
     const m = new FakeModel();
-    const four = { reply: 'ok', steps: [s, s, s, s] };
-    m.plans.push(FakeModel.plan(four), FakeModel.plan(four));
+    const seven = { reply: 'ok', steps: [s, s, s, s, s, s, s] };
+    m.plans.push(FakeModel.plan(seven), FakeModel.plan(seven));
     expect((await new ClaudeProvider(m).plan(ctx())).tasks).toEqual([]);
   });
 

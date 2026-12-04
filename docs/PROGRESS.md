@@ -758,3 +758,31 @@ M7 is the last milestone in IMPLEMENTATION_PLAN.md. What's left is the unverifie
   - **The mic closes while Hidden,** so "Hey Somi" doesn't work then. Push-to-talk does.
   - **If the companion's microphone fails to open after permission was granted,** the indicator still shows open. That errs toward showing the mic as open.
 
+### Part 3 — deterministic routing (2026-12-03, D-069)
+- **What works:**
+  - **The table:** a routing table (Settings → Routing: add, change, remove, reset, and "try a request") decides a step's construct after the model plans, when exactly one construct matches. With no match or several, the model's choice stands. A construct you named always wins, and every disagreement is logged on the task.
+  - **"Which agent?" replies:** rejected and re-planned once with "Route it yourself."; if the model still asks, Seori looks it up read-only.
+  - **Steps:** up to 6 per turn. Same-construct requests merge into one numbered request, giving one row and one doorbell per construct.
+- **How to try:** in live mode with a Claude key, say "catch me up on today's calendar and the news" (one Seori task), or add a phrase in Settings → Routing and use it.
+- **Checks:**
+  - `npm run typecheck`, `npm run lint`, `npm test` (525), `npm run build`, `npm run test:e2e` (10, incl. the new routing-settings test).
+  - `tests/unit/routing.test.ts` (15):
+    - the table overrides the model;
+    - ambiguous or unmatched text keeps the model's choice;
+    - a user-named construct still wins;
+    - desktop conversions both ways;
+    - unknown capabilities aren't repaired;
+    - merging (numbered, strongest effect);
+    - the "which agent?" detector;
+    - re-plan with "Route it yourself." and then the Seori fallback (2 calls max, redacted);
+    - an edited table applies.
+  - An engine test in `tests/integration/model-planner-flow.test.ts` checks the routing note in the activity log and two Seori asks producing one task.
+  - Mutation check: removing the named-construct guard, the re-plan, the "exactly one" rule or the merge each failed tests.
+  - Three older planner tests were updated: the step limit is now 6; a desktop case now uses matching user text; and the unknown-capability case exposed a real bug (routing "repaired" invalid steps), fixed in code.
+- **Routing eval pass rate:** **not run yet.** It needs the real model and your key. Run `ANTHROPIC_API_KEY=… npm run eval:routing` in your terminal and record the result here. I only checked that it skips without a key and makes no call.
+- **Not yet verified (needs you):** the eval above, and live routing in chat with real model plans.
+- **Limitations:**
+  - Matching is word-based (plain plurals only, no stemming: "scheduled" doesn't match "schedule").
+  - A desktop action can be read from the words only for "open/play/incognito/private". A custom desktop phrase without one of those keeps the model's choice.
+  - Also in this commit: the real-model wake-word test got a 30 s timeout (it timed out under the parallel suite once). `src/wake` is now typechecked.
+

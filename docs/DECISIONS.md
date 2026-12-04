@@ -574,3 +574,36 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
   - standalone real-time harness: the detector is 3.6%.
   - Settings shows live numbers while listening. A measurement with the real microphone is the user's check.
 - **Test hook (unpackaged only):** `SOMI_E2E_FAKE_MIC=1`, with an optional `SOMI_E2E_FAKE_MIC_FILE`, swaps in Chromium's fake microphone and allows listening in demo mode. The e2e test plays a `say` clip through the real worklet → port → detector → capture chain.
+
+## D-069 — Deterministic routing after planning (M8 Part 3)
+**Date:** 2026-12-03 · **Status:** accepted (user request, M8). Amends D-042 and M2's planner flow.
+
+- **Problem:** the model sometimes picked the wrong construct, or asked the user which agent to use. Routing is Somi's job.
+- **The table:** `src/shared/routing.ts`, stored as `preferences.routing.rules` and editable in Settings → Routing.
+  - **Defaults:**
+    - **instinct:** canvas, gradescope, ed, edstem, uw, myuw, course, assignment, quiz, exam, midterm, homework, due, grade, discussion, announcement.
+    - **muse:** calendar, event, reminder, schedule, email, gmail, facebook, instagram, search, news, weather, book, booking, flight, restaurant.
+    - **desktop:** `open <app>`, incognito, private, `play <playlist>`.
+  - **Matching:** case-insensitive whole words with plain plurals (quiz → quizzes, grade → grades), never substrings ("ed" doesn't match "education"). A trailing `<placeholder>` requires at least one following word.
+  - **Validation:** phrases are validated (words, an optional trailing placeholder, ≤ 60 chars, ≤ 200 rules).
+- **Override rule:** `src/agents/routing.ts`, pure. Applied after the model plans, before steps are built.
+  - **Which construct:** the step's own request decides if it matches exactly one construct; otherwise the user's message does. Desktop steps are judged by the user's message only, because their instruction is an app name or URL (a URL like gradescope.com mustn't turn "open gradescope.com" into a Sera look-up).
+  - **No override:** with no match or several, the model's choice stands.
+  - **Named constructs:** a construct the user named ("ask Seori", "have Sera") is kept even if the table disagrees, and that's logged.
+  - **Unknown capabilities:** steps with an unknown capability are never "repaired"; the planner refuses them as before.
+- **Converting a step:**
+  - Sera ⇄ Seori keeps the capability. If the target has no such capability (e.g. `course_date_to_calendar`), the step is kept and the reason logged.
+  - A step moved to desktop is read from the words: "play X" → play_spotify, "open X" → open_app (or open_url for a domain), "incognito/private" → open_private. If none can be read, the step is kept and logged.
+  - A desktop step moved to an agent becomes `read` (read-only, auto tier), with the step's instruction, or the user's redacted text if the instruction was a URL.
+- **Activity log:** every disagreement becomes a `routing` activity on the task, and turn-level notes (a rejected reply) go on the turn's first task.
+- **"Which agent?" replies:** a reply with a question that offers two constructs joined by "or", or asks which agent/construct to use, is rejected.
+  - Somi re-plans once, sending the model's reply back with the user turn "Route it yourself.".
+  - If the model still asks (or the re-plan fails), Seori gets a read-only look-up with the user's redacted text. There is never a third call.
+- **Limits:** `MAX_STEPS_PER_TURN` is 6 (was 3), and the prompt says "at most six".
+- **One row per construct:** same-construct read/act steps merge into one request: "Please do these N requests. Answer each under its own numbered heading." followed by the numbered parts.
+  - One merged task means one sheet row and one doorbell per construct.
+  - The merged step takes the strongest effect, and `act` if any part acts, so approval can only go up.
+  - Too long to merge (over 2,000 characters) → the steps stay separate.
+- **Eval:** `npm run eval:routing` (`tests/eval/routing.eval.ts`, its own vitest config) plans about 30 phrases with the real model and prints the pass rate with and without the table.
+  - It needs `ANTHROPIC_API_KEY` in the user's shell and skips without one.
+  - It creates no tasks and contacts no agent. It is never part of `npm test`.

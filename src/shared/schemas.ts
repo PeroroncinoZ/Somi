@@ -12,6 +12,7 @@ import { DEFAULT_INSTINCT_SETTINGS, InstinctSettings } from './messages';
 import { Accelerator } from './accelerator';
 import { DEFAULT_VOICE_SETTINGS, VoiceSettings, VoiceShellStatus } from './voice';
 import { DEFAULT_WAKE_SETTINGS, WakeShellStatus, WakeWordSettings } from './wake';
+import { DEFAULT_ROUTING, RoutingSettings } from './routing';
 import { SpotifyShellStatus } from './spotify';
 
 // ---------------------------------------------------------------------------
@@ -188,6 +189,8 @@ export const Preferences = z.object({
   voice: VoiceSettings,
   /** "Hey Somi" wake word (M8, D-068). Off by default. */
   wakeWord: WakeWordSettings,
+  /** Deterministic routing table (M8, D-069): keyword or phrase → construct, applied after planning. */
+  routing: RoutingSettings,
   /** Browser for private windows and "open … in a browser" when none is named (D-060); null → the system default. */
   preferredBrowser: z.string().trim().min(1).max(200).nullable(),
   /** First-run setup checklist (M7). */
@@ -213,6 +216,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   chatStyle: 'window',
   voice: DEFAULT_VOICE_SETTINGS,
   wakeWord: DEFAULT_WAKE_SETTINGS,
+  routing: DEFAULT_ROUTING,
   preferredBrowser: null,
   setup: DEFAULT_SETUP,
 };

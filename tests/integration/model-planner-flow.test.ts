@@ -40,6 +40,30 @@ const task = (rt: Runtime, id: string) => rt.engine.snapshot().tasks.find((t) =>
 const lastSomi = (rt: Runtime) => rt.engine.snapshot().messages.filter((m) => m.role === 'somi').at(-1)!.content;
 
 describe('M2: model planner through the real engine', () => {
+  it('routing (D-069): the table corrects the model and the task history says so; two Seori asks become one task', async () => {
+    const s = setup();
+    s.model.plans.push(FakeModel.plan(oneStep('muse', 'read', 'Check Canvas for new announcements in CSE 311.')));
+    const { taskId } = await s.rt.engine.handleChat('anything new for 311?');
+    expect(task(s.rt, taskId!).title).toMatch(/^Sera: Check Canvas/);
+    const routing = s.rt.engine.repository.activityFor(taskId!).filter((a) => a.kind === 'routing');
+    expect(routing.map((a) => a.detail)).toEqual([expect.stringMatching(/^Routed to Sera \(Instinct\) instead of the model's Seori \(Muse\)/)]);
+
+    const before = s.rt.engine.snapshot().tasks.length;
+    s.model.plans.push(
+      FakeModel.plan({
+        reply: 'Rounding it up.',
+        steps: [
+          { agent: 'muse', capability: 'read', instruction: "What's on my calendar today?", effect: 'read', needs_user_reason: null },
+          { agent: 'muse', capability: 'read', instruction: 'Top three news headlines.', effect: 'read', needs_user_reason: null },
+        ],
+      }),
+    );
+    const merged = await s.rt.engine.handleChat('catch me up');
+    expect(s.rt.engine.snapshot().tasks.length).toBe(before + 1);
+    expect(task(s.rt, merged.taskId!).title).toMatch(/^Muse: Please do these 2 requests/);
+    expect(s.rt.engine.repository.activityFor(merged.taskId!).map((a) => a.detail)).toContain('Merged 2 requests for Seori (Muse) into one (one row, one doorbell).');
+  });
+
   it('a read-only Sera request runs without asking: policy grant, read-only clause, existing bridge', async () => {
     const s = setup();
     s.model.plans.push(FakeModel.plan(oneStep('instinct', 'read', 'List my Gradescope assignments due this week.', 'read', 'Asking Sera to look — read only.')));

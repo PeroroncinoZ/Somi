@@ -190,6 +190,14 @@ Default limits: one active write per account/resource, at most two concurrent re
 - **Fixed commands** (connection tests, and "Ask Sera/Muse to …" when the model is unavailable) never need the model.
 - **What the model sees:** recent chat with emails, phone numbers, Sheets links and IDs removed, plus capability names. Agent results are sent as delimited untrusted data and can only change a chat message's wording. A code-written evidence line is always appended (T10).
 
+**Deterministic routing (M8, D-069):** code has the last word on which construct handles a step.
+- **The table:** a routing table of keyword or phrase → construct (Sera, Seori or a desktop action). It is code-owned with defaults, and editable in Settings → Routing with a "try a request" preview.
+- **When it overrides:** after planning, a step goes to the one construct its request matches. If the request matches none, the user's message decides. Desktop steps are judged by the user's message only. No match, or several, leaves the model's choice. A construct the user named ("ask Seori…") is never overridden. Every disagreement is written to the task's activity log.
+- **Converting a step:** Sera ⇄ Seori keeps the capability. A step moved to a desktop action is read from the words ("open …", "play …", "incognito/private"). A desktop step moved to an agent becomes a read-only look.
+- **"Which agent?" replies:** a reply asking the user to choose a construct is rejected and re-planned once with "Route it yourself.". If the model still asks, Seori looks it up read-only.
+- **Limits and merging:** up to six steps per turn. Same-construct agent steps merge into one numbered request, so each construct gets one row and one doorbell. The strongest effect wins and approval can only go up.
+- **Eval:** `npm run eval:routing` runs about 30 phrases against the real model (opt-in, never in `npm test`).
+
 ### 7a. Approval policy (M2)
 
 Code assigns each planned step a tier from its capability and its declared effect. The model's effect can raise a tier, never lower it (D-042).

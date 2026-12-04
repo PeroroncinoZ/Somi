@@ -362,5 +362,5 @@ describe('the detector process', () => {
     const spotter = new WakeSpotter(sherpa, join(ROOT, 'resources/wake'), 'medium');
     expect(spotter.accept(new Float32Array(10_000))).toBe(false);
     expect(spotter.accept('not audio')).toBe(false);
-  });
+  }, 30_000); // `say`, afconvert and model loading take seconds when the whole suite runs in parallel
 });

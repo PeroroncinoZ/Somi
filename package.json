@@ -20,7 +20,8 @@
     "build": "electron-vite build",
     "art:copy": "node scripts/copy-character-art.mjs",
     "package": "node scripts/package.mjs",
-    "install-art": "node scripts/install-art.mjs"
+    "install-art": "node scripts/install-art.mjs",
+    "eval:routing": "vitest run --config vitest.eval.config.mts tests/eval/routing.eval.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

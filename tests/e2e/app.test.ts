@@ -528,6 +528,35 @@ describe('Somi desktop shell (built app)', () => {
     await quit(app);
   });
 
+  it('routing table (D-069): try a request, add a rule, it persists and applies to the preview; reset restores the defaults', async () => {
+    const dataDir = newDataDir();
+    const { app, chat } = await launch(dataDir);
+    await waitFor(() => state(chat), (s) => s.snapshot !== null);
+    await chat.getByTestId('tab-settings').click();
+    const section = chat.getByTestId('routing-settings');
+    await section.waitFor();
+    const defaults = await section.getByTestId('routing-rule').count();
+    expect(defaults).toBe(35);
+    await chat.getByTestId('routing-try').fill("what's due on gradescope this week");
+    await expect.poll(() => chat.getByTestId('routing-verdict').textContent()).toMatch(/Sera \(Instinct\).*gradescope, due/);
+    await chat.getByTestId('routing-try').fill('when are office hours');
+    await expect.poll(() => chat.getByTestId('routing-verdict').textContent()).toMatch(/model decides/);
+    await chat.getByTestId('routing-phrase').fill('Office Hours');
+    await chat.getByTestId('routing-add').click();
+    await expect.poll(() => section.getByTestId('routing-rule').count()).toBe(defaults + 1);
+    await expect.poll(() => chat.getByTestId('routing-verdict').textContent()).toMatch(/Sera \(Instinct\).*office hours/);
+    const prefs = async () => ((await state(chat)).snapshot as unknown as { preferences: { routing: { rules: { phrase: string; construct: string }[] } } }).preferences.routing.rules;
+    expect((await prefs()).at(-1)).toEqual({ phrase: 'office hours', construct: 'instinct' });
+    // An invalid phrase is refused with a reason and nothing is saved.
+    await chat.getByTestId('routing-phrase').fill('rm -rf /');
+    await chat.getByTestId('routing-add').click();
+    await expect.poll(() => section.locator('.alert').textContent()).toMatch(/Use words/);
+    expect(await prefs()).toHaveLength(defaults + 1);
+    await chat.getByTestId('routing-reset').click();
+    await expect.poll(async () => (await prefs()).length).toBe(defaults);
+    await quit(app);
+  });
+
   it('setup checklist (M7): truthful statuses, skip, Done persists; Settings reopens it; data controls are present', async () => {
     const dataDir = newDataDir();
     const { app, chat } = await launch(dataDir, { SOMI_SHOW_SETUP: '1' });

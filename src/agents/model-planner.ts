@@ -18,6 +18,7 @@ import { normalizeUrl, parseBrowserInstruction } from '../shared/desktop';
 import { MAX_INSTRUCTION_LENGTH, museSettingsComplete, sheetSettingsComplete } from '../shared/muse';
 import { PlannerOutput, redactForModel, type ModelBridge, type ModelErrorCode, type ModelResult, type ModelUsage, type PlannerStep } from '../shared/model';
 import type { Preferences } from '../shared/schemas';
+import { asksWhichConstruct, fallbackMuseRead, routePlan, type RoutedStep } from './routing';
 
 export type TaskPlan = Extract<Plan, { kind: 'task' }>;
 export interface TurnPlan {
@@ -25,7 +26,21 @@ export interface TurnPlan {
   tasks: TaskPlan[];
   /** Set when the model couldn't be used at all (no key, demo, budget): the engine falls back to fixed commands. */
   unavailable?: 'not_configured' | 'demo_mode' | 'budget';
+  /** Turn-level routing notes for the activity log (D-069), e.g. a rejected "which agent?" reply. */
+  notes?: string[];
 }
+
+/** The routed plan before tasks are built (the routing eval stops here). */
+export interface RoutedTurn {
+  reply: string;
+  steps: RoutedStep[];
+  notes: string[];
+  /** The model's own steps before the table (the routing eval compares both). */
+  raw: PlannerStep[];
+}
+
+/** Sent after a reply that asked the user to pick a construct (D-069). */
+export const ROUTE_YOURSELF = 'Route it yourself.';
 
 export interface PlanContext {
   /** The new user message. */
@@ -222,39 +237,66 @@ export class ClaudeProvider implements ModelProvider {
     return res;
   }
 
-  async plan(ctx: PlanContext): Promise<TurnPlan> {
-    const blocked = ctx.modelAllowed();
-    if (blocked) return { reply: blocked, tasks: [], unavailable: 'budget' };
-    const messages = toModelTurns(ctx.history, ctx.text);
-    let output: PlannerOutput | null = null;
-    for (let attempt = 1; attempt <= MAX_PLAN_ATTEMPTS && !output; attempt++) {
+  /** One structured planning call (with one retry for unreadable output). */
+  private async planOnce(messages: { role: 'user' | 'assistant'; content: string }[], ctx: PlanContext): Promise<{ output: PlannerOutput } | { turn: TurnPlan }> {
+    for (let attempt = 1; attempt <= MAX_PLAN_ATTEMPTS; attempt++) {
       const res = await this.call('plan', messages, ctx.recordUsage);
       if (!res.ok) {
-        if (res.code === 'not_configured' || res.code === 'demo_mode') return { reply: modelErrorReply(res.code), tasks: [], unavailable: res.code };
+        if (res.code === 'not_configured' || res.code === 'demo_mode') return { turn: { reply: modelErrorReply(res.code), tasks: [], unavailable: res.code } };
         // Only unreadable output is retried; rate limits, refusals etc. are reported once.
         if (res.code === 'invalid_output' && attempt < MAX_PLAN_ATTEMPTS && !ctx.modelAllowed()) continue;
-        return { reply: modelErrorReply(res.code), tasks: [] };
+        return { turn: { reply: modelErrorReply(res.code), tasks: [] } };
       }
       const parsed = PlannerOutput.safeParse(res.output);
-      if (parsed.success) output = parsed.data;
-      else if (attempt >= MAX_PLAN_ATTEMPTS || ctx.modelAllowed()) return { reply: modelErrorReply('invalid_output'), tasks: [] };
+      if (parsed.success) return { output: parsed.data };
+      if (attempt >= MAX_PLAN_ATTEMPTS || ctx.modelAllowed()) break;
     }
-    if (!output) return { reply: modelErrorReply('invalid_output'), tasks: [] };
+    return { turn: { reply: modelErrorReply('invalid_output'), tasks: [] } };
+  }
 
+  /**
+   * The model's plan, corrected by code (D-069): a reply asking which
+   * construct to use is rejected and re-planned once with "Route it
+   * yourself."; if it still asks, Seori looks it up (read-only). Then the
+   * routing table decides constructs and same-construct steps merge.
+   */
+  async planSteps(ctx: PlanContext): Promise<RoutedTurn | { turn: TurnPlan }> {
+    const blocked = ctx.modelAllowed();
+    if (blocked) return { turn: { reply: blocked, tasks: [], unavailable: 'budget' } };
+    const messages = toModelTurns(ctx.history, ctx.text);
+    const first = await this.planOnce(messages, ctx);
+    if ('turn' in first) return first;
+    let output = first.output;
+    const notes: string[] = [];
+    if (asksWhichConstruct(output.reply)) {
+      notes.push('The model asked which construct to use; Somi asked it to route the request itself.');
+      const retry = ctx.modelAllowed() ? null : await this.planOnce([...messages, { role: 'assistant', content: output.reply.slice(0, TURN_CHARS) }, { role: 'user', content: ROUTE_YOURSELF }], ctx);
+      if (retry && 'output' in retry && !asksWhichConstruct(retry.output.reply)) output = retry.output;
+      else {
+        notes.push('It still did not pick one, so Seori looks it up (read-only).');
+        output = { reply: "I'll have Seori look into that.", steps: [fallbackMuseRead(ctx.text)] };
+      }
+    }
+    return { reply: output.reply, steps: routePlan(output.steps, ctx.text, ctx.prefs.routing.rules), notes, raw: output.steps };
+  }
+
+  async plan(ctx: PlanContext): Promise<TurnPlan> {
+    const routed = await this.planSteps(ctx);
+    if ('turn' in routed) return routed.turn;
     const tasks: TaskPlan[] = [];
     const lines: string[] = [];
-    for (const step of output.steps) {
+    for (const { step, notes } of routed.steps) {
       const built = await buildStep(step, ctx);
       if ('problem' in built) lines.push(built.problem);
       else {
-        tasks.push(built.plan);
+        tasks.push(notes.length ? { ...built.plan, notes } : built.plan);
         const line = statusLine(built.plan, built.tier, findCapability(step)?.readOnly === true);
         if (line) lines.push(line);
       }
     }
     // Approval state is written by code, not the model: only code knows the tier (live finding, D-044).
-    const reply = lines.length ? `${output.reply}\n\n${lines.join('\n')}` : output.reply;
-    return { reply, tasks };
+    const reply = lines.length ? `${routed.reply}\n\n${lines.join('\n')}` : routed.reply;
+    return routed.notes.length ? { reply, tasks, notes: routed.notes } : { reply, tasks };
   }
 
   async phrase(input: PhraseInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null> {

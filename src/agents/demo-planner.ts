@@ -28,6 +28,8 @@ export type Plan =
       resourceScope?: string;
       /** Why the request's grant exists: 'user_request' (default) or 'policy:<tier>' (M2 approval policy). */
       grantSource?: string;
+      /** Routing notes for the task's activity log (D-069: where the table disagreed with the model). */
+      notes?: string[];
     };
 
 /** Demo pacing; deterministic and overridable in tests. */

@@ -229,6 +229,7 @@ export class TaskEngine {
           firstTaskId ??= id;
         }
         this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: turn.reply, taskId: firstTaskId, now, speech: turn.reply });
+        for (const detail of turn.notes ?? []) this.repo.logActivity({ taskId: firstTaskId, kind: 'routing', detail, now });
       });
     } finally {
       this.planning = false;
@@ -257,6 +258,7 @@ export class TaskEngine {
       this.repo.insertGrant({ id: this.opts.ids('grant'), taskId: id, source, toolScope: plan.grantScopes, resourceScope: plan.resourceScope ?? 'demo-calendar', now });
     }
     this.repo.logActivity({ taskId: id, kind: 'created', detail: `Task created from chat (${plan.steps.length} steps).`, now });
+    for (const detail of plan.notes ?? []) this.repo.logActivity({ taskId: id, kind: 'routing', detail, now });
     if (source.startsWith('policy:')) {
       this.repo.logActivity({ taskId: id, kind: 'policy', detail: `Runs without asking under the approval policy (${source}).`, now });
     }

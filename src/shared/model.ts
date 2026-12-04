@@ -50,7 +50,8 @@ export const PlannerStep = z
   .strict();
 export type PlannerStep = z.infer<typeof PlannerStep>;
 
-export const MAX_STEPS_PER_TURN = 3;
+/** Six since M8 (D-069): routines and multi-part requests; same-construct steps still merge into one row each. */
+export const MAX_STEPS_PER_TURN = 6;
 export const PlannerOutput = z
   .object({
     reply: z.string().trim().min(1).max(2000),
