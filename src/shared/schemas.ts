@@ -13,6 +13,7 @@ import { Accelerator } from './accelerator';
 import { DEFAULT_VOICE_SETTINGS, VoiceSettings, VoiceShellStatus } from './voice';
 import { DEFAULT_WAKE_SETTINGS, WakeShellStatus, WakeWordSettings } from './wake';
 import { DEFAULT_ROUTING, RoutingSettings } from './routing';
+import { DEFAULT_ROUTINES, RoutineSettings } from './routines';
 import { SpotifyShellStatus } from './spotify';
 
 // ---------------------------------------------------------------------------
@@ -191,6 +192,8 @@ export const Preferences = z.object({
   wakeWord: WakeWordSettings,
   /** Deterministic routing table (M8, D-069): keyword or phrase → construct, applied after planning. */
   routing: RoutingSettings,
+  /** Routines (M8, D-070): trigger phrase → fixed steps, no planner call. Changed only through the routines commands (they own approval). */
+  routines: RoutineSettings,
   /** Browser for private windows and "open … in a browser" when none is named (D-060); null → the system default. */
   preferredBrowser: z.string().trim().min(1).max(200).nullable(),
   /** First-run setup checklist (M7). */
@@ -217,11 +220,13 @@ export const DEFAULT_PREFERENCES: Preferences = {
   voice: DEFAULT_VOICE_SETTINGS,
   wakeWord: DEFAULT_WAKE_SETTINGS,
   routing: DEFAULT_ROUTING,
+  routines: DEFAULT_ROUTINES,
   preferredBrowser: null,
   setup: DEFAULT_SETUP,
 };
 
-export const PreferencesPatch = Preferences.partial().strict();
+/** Routines are not patchable here: saving one goes through the runtime, which records its approval (D-070). */
+export const PreferencesPatch = Preferences.omit({ routines: true }).partial().strict();
 export type PreferencesPatch = z.infer<typeof PreferencesPatch>;
 
 // ---------------------------------------------------------------------------
@@ -277,6 +282,8 @@ export const TaskView = z.object({
   output: z.unknown().nullable(),
   /** Set when the task ran without asking under the M2 approval policy, e.g. "policy:auto". */
   policy: z.string().nullable().optional(),
+  /** A routine's child task points at the routine run (D-070). */
+  parentId: TaskId.nullable().optional(),
 });
 export type TaskView = z.infer<typeof TaskView>;
 

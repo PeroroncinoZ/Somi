@@ -4,6 +4,7 @@ import { LiveSettings } from './SettingsLive';
 import { DataSection } from './SettingsData';
 import { DesktopSection } from './SettingsDesktop';
 import { RoutingSection } from './SettingsRouting';
+import { RoutinesSection } from './SettingsRoutines';
 import { SpotifySection } from './SettingsSpotify';
 import { VoiceSection, voiceConnectionReason } from './SettingsVoice';
 
@@ -197,6 +198,7 @@ export function SettingsView({ state }: { state: AppState }) {
       <VoiceSection state={state} />
 
       <RoutingSection state={state} />
+      <RoutinesSection state={state} />
       <DesktopSection state={state} />
       <SpotifySection state={state} />
 

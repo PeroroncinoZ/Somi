@@ -68,8 +68,8 @@ const Turn = z.object({ role: z.enum(['user', 'assistant']), content: z.string()
 
 export const ModelRequest = z
   .object({
-    /** plan: a user turn → PlannerOutput. phrase: one finished agent result → a short reply. */
-    purpose: z.enum(['plan', 'phrase']),
+    /** plan: a user turn → PlannerOutput. phrase: one finished agent result → a short reply. summarize: a routine's results → one reply (D-070). */
+    purpose: z.enum(['plan', 'phrase', 'summarize']),
     messages: z.array(Turn).min(1).max(40),
   })
   .strict();

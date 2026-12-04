@@ -8,6 +8,7 @@ import { Accelerator, CalloutEvent, DisplayMode, PreferencesPatch, TaskId } from
 import { AudioMime, MAX_AUDIO_BYTES, MAX_RECORDING_MS } from './voice';
 import { SpotifyClientId } from './spotify';
 import { WakeWordSettings } from './wake';
+import { RoutineId, RoutineOp } from './routines';
 
 export const ChatSendRequest = z.object({ text: z.string().trim().min(1).max(4000) }).strict();
 export const TaskControlRequest = z
@@ -46,6 +47,9 @@ export const ipcRequestSchemas = {
   'chat:send': ChatSendRequest,
   'task:control': TaskControlRequest,
   'prefs:update': PreferencesPatch,
+  /** Settings → Routines (D-070): save (approving exactly the shown steps), enable, delete, deadline; and Run now. */
+  'routines:update': RoutineOp,
+  'routines:run': z.object({ id: RoutineId }).strict(),
   'display:set-mode': SetDisplayModeRequest,
   'shortcut:set': SetShortcutRequest,
   'window:open-chat': EmptyRequest,

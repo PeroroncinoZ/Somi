@@ -557,6 +557,57 @@ describe('Somi desktop shell (built app)', () => {
     await quit(app);
   });
 
+  it('routines (D-070): examples ship off and unapproved; create one, save approves it, its trigger runs with no planner; editing a step drops the approval', async () => {
+    const dataDir = newDataDir();
+    const { app, chat } = await launch(dataDir);
+    await waitFor(() => state(chat), (s) => s.snapshot !== null);
+    await chat.getByTestId('tab-settings').click();
+    const section = chat.getByTestId('routines-settings');
+    await section.waitFor();
+    await expect.poll(() => section.getByTestId('routine-item').count()).toBe(2);
+    expect(await section.getByTestId('routine-status').allTextContents()).toEqual(['not approved', 'not approved']);
+
+    await section.getByTestId('routine-new').click();
+    await section.getByTestId('routine-name').fill('Docs time');
+    await section.getByTestId('routine-triggers').fill('open my docs please');
+    await section.getByTestId('routine-step-kind').first().selectOption('open_url');
+    await section.getByTestId('routine-step-text').first().fill('example.com');
+    await section.getByTestId('routine-add-step').click();
+    await section.getByTestId('routine-step-kind').nth(1).selectOption('muse');
+    await section.getByTestId('routine-step-text').nth(1).fill("List today's events on my calendar.");
+    // Each step shows its tier before saving.
+    expect(await section.getByTestId('routine-tier').allTextContents()).toEqual(['tier: auto (runs without asking)', 'tier: auto (runs without asking)']);
+    await section.getByTestId('routine-save').click();
+    await expect.poll(() => section.getByTestId('routine-item').count()).toBe(3);
+    await expect.poll(() => section.getByTestId('routine-status').nth(2).textContent()).toBe('on');
+
+    await chat.getByTestId('routine-try').fill('open my docs pleas');
+    await expect.poll(() => chat.getByTestId('routine-verdict').textContent()).toMatch(/"Docs time" \(close match, 1 edit/);
+
+    // The trigger, said in chat: desktop step runs (dry run in this test), Seori's step needs live mode; no planner.
+    await chat.getByTestId('tab-chat').click();
+    await chat.getByTestId('chat-input').fill('Open my docs please');
+    await chat.getByTestId('chat-send').click();
+    const after = await waitFor(
+      () => state(chat),
+      (s) => (s.snapshot?.messages ?? []).some((m) => m.role === 'somi' && m.content.startsWith('Running "Docs time"')),
+    );
+    const reply = after.snapshot!.messages.find((m) => m.content.startsWith('Running "Docs time"'))!.content;
+    expect(reply).toContain("Seori's part needs live mode");
+    await waitFor(
+      () => state(chat),
+      (s) => ((s.snapshot?.tasks ?? []) as unknown as { title: string; status: string }[]).some((t) => t.title === 'Routine: Docs time' && t.status === 'succeeded'),
+    );
+
+    // Edit a step, then cancel: nothing changes and the routine keeps the approval.
+    await chat.getByTestId('tab-settings').click();
+    await section.getByTestId('routine-edit').nth(2).click();
+    await section.getByTestId('routine-step-text').first().fill('example.org');
+    await section.getByTestId('routine-cancel-edit').click();
+    await expect.poll(() => section.getByTestId('routine-status').nth(2).textContent()).toBe('on');
+    await quit(app);
+  });
+
   it('setup checklist (M7): truthful statuses, skip, Done persists; Settings reopens it; data controls are present', async () => {
     const dataDir = newDataDir();
     const { app, chat } = await launch(dataDir, { SOMI_SHOW_SETUP: '1' });

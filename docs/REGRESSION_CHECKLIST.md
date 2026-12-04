@@ -49,6 +49,17 @@ Run this on the installed `/Applications/Somi.app` after a rebuild, before relyi
 - [ ] Somi never asks you which agent to use.
 - [ ] Run `ANTHROPIC_API_KEY=… npm run eval:routing` in your own terminal and record the pass rate in PROGRESS.
 
+## 2d. Routines (D-070)
+- [ ] Settings → Routines lists the two examples, both off and "not approved".
+- [ ] Edit "Update me on today", save ("Save and approve these steps"; each step shows its tier) and turn it on. Type "update me on today": the reply says it's running; Tasks shows the routine with a Sera child and a Seori child; the sheet gets exactly two rows (Sera's with Gradescope/Canvas/Ed sections, Seori's with Calendar/News); one iMessage, one email.
+- [ ] Nothing is said when only one of them answers. When both have answered, Somi replies once with a summary and the ✓ evidence lines.
+- [ ] Say it with a typo ("update me on todya") or with "Hey Somi, …" first: it still runs. "Can you update me on today please" does not; it's planned as usual.
+- [ ] Set the deadline to 5 minutes and let Sera be slow: a partial reply names Sera, then a follow-up comes when she answers. No row is added twice.
+- [ ] Quit Somi while the routine waits and reopen it: it continues, with no duplicate rows or replies.
+- [ ] Cancel the routine in Tasks: its unfinished children are cancelled, and the message lists what was already sent.
+- [ ] Change one step and press Cancel: still "on". Change a step via Save: approved again. The routine never runs a changed step without a Save.
+- [ ] Edit "wake up daddy's home" with your playlist and pages, save, turn it on and say it: Spotify plays and the apps and pages open, with no extra "done" message.
+
 ## 3. Muse (Seori)
 - [ ] "Test Muse connection" adds a row to the task sheet and sends one email. Seori answers, and Somi shows the verified result.
 - [ ] Cancel a running Muse task: the report lists what already went out.

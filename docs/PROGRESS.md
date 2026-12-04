@@ -709,7 +709,7 @@ M7 is the last milestone in IMPLEMENTATION_PLAN.md. What's left is the unverifie
 - **Fix:** `tests/e2e/app.test.ts` tracks every launched app and kills any still running after each test, pass or fail.
 - **Checks:** a full `npm run test:e2e` (8 pass, 0 orphans). A deliberately failing test also left 0 orphans; that change was reverted. The stray instance and 23 leftover `somi-e2e-*` temp folders were removed.
 
-## M8 — voice fixes, wake word, routing, routines (in progress)
+## M8 — voice fixes, wake word, routing, routines (Parts 1–4 implemented; your hand tests pending)
 
 ### Part 1 — push-to-talk ends without the key release (2026-12-03, D-067)
 - **What works:** recording ends on the release, a second press, 1.5 s of silence after speech, Esc or 60 s. Key repeat never toggles off. 8 s of no speech cancels.
@@ -786,3 +786,49 @@ M7 is the last milestone in IMPLEMENTATION_PLAN.md. What's left is the unverifie
   - A desktop action can be read from the words only for "open/play/incognito/private". A custom desktop phrase without one of those keeps the model's choice.
   - Also in this commit: the real-model wake-word test got a 30 s timeout (it timed out under the parallel suite once). `src/wake` is now typechecked.
 
+
+### Part 4 — routines (2026-12-03, D-070)
+- **What works:**
+  - **Settings → Routines:** create, edit, delete, turn on/off, "Run now", and "Try a phrase". Each routine has a name, trigger phrases and up to 8 ordered steps: open an app, a page or a private window, play a Spotify playlist, or a read-only Sera/Seori look-up with a fixed instruction and an optional section label. Write steps can't be added.
+  - **Approval:** saving shows each step's tier and approves exactly those steps (a hash of them). Editing a step drops the approval, and the routine then refuses to run until saved again. The window can't approve on its own: routines aren't patchable through `prefs:update`.
+  - **Matching:** a message matching a trigger (normalized exact, or ≤ 2 typos for triggers of 3+ words, optional "Hey Somi" first) runs the steps with **no planner call**. This works typed, by push-to-talk, or after the wake word.
+  - **Running:** a parent task with child tasks. Sera's requests share one row and Seori's share another (numbered, labelled sections), so each construct gets one doorbell. Desktop steps run right away.
+  - **Replying:** children don't reply on their own. When all are done, one model call summarizes every result (each inside `<agent_result>`) and Somi replies once, with code-written ✓ evidence lines.
+  - **Deadline** (10 min, configurable 5–60 in Settings): a partial reply names who's missing, then a follow-up with only the late answers. Rows and doorbells are never re-sent.
+  - **Restart and cancel:** a restart resumes the run (no duplicate rows, doorbells or partial replies). Cancelling the routine cancels its unfinished children and lists what had already been sent.
+  - **Examples:** both ship off and unapproved. "wake up daddy's home" uses placeholders (Liked Songs, VS Code, canvas.uw.edu, github.com), so put in your own. "update me on today": Sera covers Gradescope, Canvas and Ed; Seori covers today's calendar and the top news.
+  - **Tasks view:** a child task says which routine it belongs to.
+- **How to try:**
+  - **Live mode:** Settings → Routines → Edit "Update me on today" → "Save and approve these steps" → tick On, then type or say "update me on today".
+  - **Demo mode:** desktop steps run (dry run in tests), and Sera's and Seori's parts say they need live mode.
+  - The installed /Applications/Somi.app doesn't have this until you rebuild and reinstall (docs/INSTALL.md).
+- **Checks:**
+  - `npm run typecheck`, `npm run lint`, `npm test` (552), `npm run build`.
+  - `npm run test:e2e`: 11 tests, including the new routines Settings test (examples off and unapproved; create a routine in the UI; tiers shown; save approves; close-match preview; the trigger in chat runs with no planner; cancelling an edit keeps the approval). The first full run had the existing voice e2e test time out waiting for its listening line (window focus); it passed alone and the next full run passed 11/11.
+  - `tests/unit/routines.test.ts` (12): exact, fuzzy and near-miss matching; disabled routines don't match; the schema refuses write steps and bad URLs; merging; tiers equal the planner's; the approval hash survives a rename but not a step edit, reorder or addition; the hash width is stable.
+  - `tests/integration/routines.test.ts` (11), through the real engine with fake Google, Messages, model and desktop:
+    - no planner call, plus one row and one doorbell per construct;
+    - the summary waits for both rows (one call, two `<agent_result>` blocks, one reply);
+    - the deadline's partial reply, no repeat across 14 h, and a follow-up with only the late answer;
+    - restart without duplicate rows, doorbells or partials;
+    - injected instructions create no tasks, steps, grants or opens, and their tags are neutralized;
+    - cancel cascades;
+    - an edited step needs re-approval;
+    - a routine changed behind Settings is refused;
+    - trigger clashes and write steps are refused;
+    - demo mode;
+    - a desktop-only routine stays silent after successful opens.
+  - `tests/unit/ipc-boundary.test.ts`: routines smuggled into `prefs:update`, an approval sent by the window, an unknown command and a bad id are all rejected.
+  - Mutation check: removing the approval check, child silence, the one-partial guard, the 3-word fuzzy rule, tag neutralization, the cancel cascade, the merge, the child→parent nudge, or approval dropping on edit each failed tests. The one-partial guard first got through, so the deadline test now idles 14 h.
+  - Found and fixed while testing: the approval hash was sometimes longer than the 26 hex digits the schema expected, and a preference that fails validation is silently ignored on read, so the saved approval vanished. The hash is now a fixed 28 digits, and the runtime validates routines before writing them.
+- **Not yet verified (needs you):**
+  - A live run of "update me on today" with real Sera and Seori: the two rows, one iMessage plus one email, and the single summary reply's wording and accuracy.
+  - The deadline with a real slow agent (try 5 minutes).
+  - The wake-up routine with your own playlist and pages, actually opening on this Mac.
+  - Saying a trigger by voice (push-to-talk and "Hey Somi, …"), and whether transcripts match your triggers closely enough.
+- **Limitations:**
+  - **Fuzzy matching is per character** (≤ 2 edits) on the whole message, so a trigger said inside a longer sentence doesn't run. That's deliberate, to avoid surprise runs.
+  - **Partial replies:** only one partial reply per run; later answers come together in the follow-up when everyone has finished.
+  - **Approval after "Ask before" changes:** a routine's approval covers its steps even under "Ask before: every agent task". Turning that on doesn't revoke saved routines.
+  - **The examples' playlist and URLs are placeholders.**
+- **Next steps:** your hand test of Parts 1–4 (PROGRESS "Not yet verified" lists and REGRESSION_CHECKLIST §2–2d). Stella only if that hand test passes.

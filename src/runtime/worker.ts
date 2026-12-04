@@ -201,6 +201,12 @@ port.on('message', async (event: { data: unknown }) => {
         engine.resolve(req.params.taskId, req.params.choice);
         result = null;
         break;
+      case 'routines.update':
+        result = engine.routines(req.params);
+        break;
+      case 'routines.run':
+        result = await engine.runRoutine(req.params.id);
+        break;
     }
     send({ type: 'response', id: msg.id, ok: true, result });
   } catch (err) {

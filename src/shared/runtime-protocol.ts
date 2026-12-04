@@ -8,6 +8,7 @@ import { GoogleOp, GoogleOpResult } from './muse';
 import { WakeSendRequest, WakeSendResult } from './messages';
 import { ModelRequest, ModelResult } from './model';
 import { PreferencesPatch, RuntimeSnapshot, TaskId } from './schemas';
+import { RoutineId, RoutineOp } from './routines';
 
 export const RuntimeRequest = z.discriminatedUnion('method', [
   z.object({ method: z.literal('snapshot'), params: z.object({}).strict() }),
@@ -15,6 +16,8 @@ export const RuntimeRequest = z.discriminatedUnion('method', [
   z.object({ method: z.literal('task.control'), params: z.object({ taskId: TaskId, action: z.enum(['pause', 'resume', 'cancel']) }).strict() }),
   z.object({ method: z.literal('prefs.update'), params: PreferencesPatch }),
   z.object({ method: z.literal('task.resolve'), params: z.object({ taskId: TaskId, choice: z.string().regex(/^[a-z_]{2,32}$/) }).strict() }),
+  z.object({ method: z.literal('routines.update'), params: RoutineOp }),
+  z.object({ method: z.literal('routines.run'), params: z.object({ id: RoutineId }).strict() }),
 ]);
 export type RuntimeRequest = z.infer<typeof RuntimeRequest>;
 

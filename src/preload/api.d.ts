@@ -1,5 +1,6 @@
 import type { IpcResult } from '../shared/ipc';
 import type { DisplayMode, PreferencesPatch } from '../shared/schemas';
+import type { RoutineOp } from '../shared/routines';
 
 /** The only surface the renderer has into the app (window.somi). */
 export interface SomiApi {
@@ -9,6 +10,10 @@ export interface SomiApi {
   sendChat(text: string): Promise<IpcResult>;
   controlTask(taskId: string, action: 'pause' | 'resume' | 'cancel'): Promise<IpcResult>;
   updatePreferences(patch: PreferencesPatch): Promise<IpcResult>;
+  /** Settings → Routines: save (approves exactly the shown steps), enable, delete, deadline. */
+  updateRoutines(op: RoutineOp): Promise<IpcResult>;
+  /** Runs a saved routine now (it still needs its approval). */
+  runRoutine(id: string): Promise<IpcResult>;
   setDisplayMode(mode: DisplayMode): Promise<IpcResult>;
   setShortcut(accelerator: string): Promise<IpcResult>;
   openChat(): Promise<IpcResult>;

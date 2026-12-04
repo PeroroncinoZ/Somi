@@ -562,6 +562,12 @@ async function main(): Promise<void> {
       },
       'window:open-chat': () => windows.showChat(),
       'task:resolve': (req) => runtime.request({ method: 'task.resolve', params: req }),
+      'routines:update': async (req) => {
+        const prefs = await runtime.request<Preferences>({ method: 'routines.update', params: req });
+        publish();
+        return prefs.routines;
+      },
+      'routines:run': (req) => runtime.request({ method: 'routines.run', params: req }),
       'model:import-key': async () => {
         // The key goes clipboard → main → Keychain-encrypted file; it never enters the renderer.
         if (!secrets.available) throw new Error('macOS secure storage is unavailable; Somi will not store the key.');

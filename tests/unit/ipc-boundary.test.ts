@@ -12,6 +12,8 @@ function setup() {
     'chat:send': vi.fn(() => 'sent'),
     'task:control': vi.fn(() => null),
     'prefs:update': vi.fn(() => null),
+    'routines:update': vi.fn(() => null),
+    'routines:run': vi.fn(() => null),
     'display:set-mode': vi.fn(() => null),
     'shortcut:set': vi.fn(() => null),
     'window:open-chat': vi.fn(() => null),
@@ -117,6 +119,11 @@ describe('renderer → main IPC boundary', () => {
     ['a login item with a custom path', 'app:set-login-item', { open: true, path: '/bin/sh' }],
     ['shell-like push-to-talk shortcut', 'voice:set-ptt', { accelerator: 'Alt+Space; say hi' }],
     ['voice settings without a voice model', 'prefs:update', { voice: { speakReplies: true } }],
+    // Routines (D-070)
+    ['routines smuggled into a preference patch (approval belongs to the runtime)', 'prefs:update', { routines: { items: [], deadlineMinutes: 10 } }],
+    ['an approval sent by the renderer', 'routines:update', { op: 'save', approve: true, draft: { id: null, name: 'x', enabled: true, triggers: ['go'], steps: [], approval: { stepsHash: 'a'.repeat(28), approvedAt: '2026-12-03T00:00:00.000Z' } } }],
+    ['an unknown routine command', 'routines:update', { op: 'run_shell', id: 'rt_ab' }],
+    ['a malformed routine id', 'routines:run', { id: '../rt' }],
     // Spotify (D-065)
     ['a malformed Spotify Client ID', 'spotify:set-client', { clientId: 'abc; rm -rf ~' }],
     ['a Spotify client secret smuggled in', 'spotify:set-client', { clientId: '0123456789abcdef0123456789abcdef', clientSecret: 'shh' }],

@@ -16,7 +16,22 @@ import { calendarMatches, findEventLink, parseAnswerLine, seoriInstruction, work
 import { museResourceScope, parseBridgeIntent, planInstinctTask, planMuseTask } from '../agents/muse-planner';
 import { museSettingsComplete, sheetSettingsComplete } from '../shared/muse';
 import { DEFAULT_PACING, planDemoRequest, type DemoPacing, type DesktopPlanning, type Plan } from '../agents/demo-planner';
-import { ClaudeProvider, DeterministicProvider, type ModelProvider, type PlanContext, type TaskPlan, type TurnPlan } from '../agents/model-planner';
+import { ClaudeProvider, DeterministicProvider, bridgeScopes, buildStep, type ModelProvider, type PlanContext, type SummaryInput, type TaskPlan, type TurnPlan } from '../agents/model-planner';
+import { mergeByConstruct } from '../agents/routing';
+import {
+  ROUTINE_FAN_IN,
+  ROUTINE_KIND,
+  Routine,
+  RoutineId,
+  RoutineSettings,
+  type RoutineOp,
+  isApproved,
+  matchRoutine,
+  normalizeTrigger,
+  stepsHash,
+  toPlannerStep,
+  describeStep,
+} from '../shared/routines';
 import type { ModelBridge, ModelUsage } from '../shared/model';
 import { WORKERS, type WorkerId } from '../agents/workers';
 import { deriveCharacterState } from '../shared/character';
@@ -91,6 +106,22 @@ export type ControlAction = 'pause' | 'resume' | 'cancel';
 /** "Cancel that task", "stop the task", "cancel it" (typed or spoken). Anything longer goes to the planner. */
 export const CANCEL_COMMAND = /^(?:please\s+)?(?:cancel|stop)(?:\s+(?:that|the|this|my|last|current|it))?(?:\s+(?:task|request|job|one))?(?:\s+please)?[.!]?$/i;
 const TERMINAL: readonly TaskStatus[] = ['succeeded', 'failed', 'cancelled'];
+
+/** The routine parent step's stored state (D-070). */
+const FanInState = z.object({
+  routineId: z.string(),
+  routineName: z.string(),
+  deadlineAt: z.string(),
+  reported: z.array(z.string()),
+  partialSentAt: z.string().nullable(),
+});
+
+/** A finished routine run's reply, when it has one (a desktop-only run that opened everything has none). */
+function routineReplyOf(output: unknown): { content: string; speech: string } | null {
+  const o = z.object({ reply: z.string(), speech: z.string() }).safeParse(output);
+  return o.success ? { content: o.data.reply, speech: o.data.speech } : null;
+}
+
 
 function effectLabel(operation: string): string {
   const labels: Record<string, string> = {
@@ -218,6 +249,11 @@ export class TaskEngine {
       this.emit();
       return { taskId: target };
     }
+    const hit = matchRoutine(text, this.repo.getPreferences().routines.items);
+    if (hit) {
+      // A routine trigger runs its fixed steps: no planner call (D-070).
+      return this.startRoutine(hit.routine, text, `Matched the trigger "${hit.trigger}"${hit.distance ? ` (${hit.distance} edit${hit.distance === 1 ? '' : 's'} away)` : ''}; no planner call.`);
+    }
     this.planning = true;
     this.emit();
     let firstTaskId: string | null = null;
@@ -240,10 +276,10 @@ export class TaskEngine {
   }
 
   /** Inserts one planned task, its steps, and (for a request or a policy decision) its grant. */
-  private createTask(plan: TaskPlan, request: string, now: string): string {
+  private createTask(plan: TaskPlan, request: string, now: string, parentId: string | null = null): string {
     const id = this.opts.ids('task');
     const startMs = this.opts.clock.now().getTime();
-    this.repo.insertTask({ id, kind: plan.taskKind, title: plan.title, request, mode: plan.connectionMode ?? 'demo', now });
+    this.repo.insertTask({ id, kind: plan.taskKind, title: plan.title, request, mode: plan.connectionMode ?? 'demo', now, parentId });
     plan.steps.forEach((s, idx) => {
       const known = (WORKERS[s.owner as WorkerId]?.capabilities as readonly string[] | undefined)?.includes(s.capability);
       if (!known) throw new Error(`Planner produced capability ${s.capability} outside worker ${s.owner}`);
@@ -262,7 +298,262 @@ export class TaskEngine {
     if (source.startsWith('policy:')) {
       this.repo.logActivity({ taskId: id, kind: 'policy', detail: `Runs without asking under the approval policy (${source}).`, now });
     }
+    if (source.startsWith('routine:')) {
+      this.repo.logActivity({ taskId: id, kind: 'policy', detail: `Runs without asking: you approved exactly this routine's steps (${source}).`, now });
+    }
     return id;
+  }
+
+  // -------------------------------------------------------------------------
+  // Routines (M8 Part 4, D-070)
+  // -------------------------------------------------------------------------
+
+  /**
+   * Runs a routine's fixed steps. Sera's and Seori's requests merge into one
+   * row each (labelled sections); desktop steps run right away. A parent task
+   * waits for its children, then Somi replies once.
+   */
+  private async startRoutine(routine: Routine, request: string, how: string): Promise<{ taskId: string | null }> {
+    const say = (content: string, taskId: string | null = null) => {
+      this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content, taskId, now: this.nowIso(), speech: content });
+      this.emit();
+      return { taskId };
+    };
+    if (!isApproved(routine)) {
+      return say(
+        `"${routine.name}" ${routine.approval ? 'has changed since you approved it' : "isn't approved yet"}, so I didn't run anything. Open Settings → Routines, check its steps and save it to approve them.`,
+      );
+    }
+    const prefs = this.repo.getPreferences();
+    const ctx = this.planContext(request, []);
+    const steps = routine.steps.map(toPlannerStep);
+    const labels = routine.steps.map((s) => (s.agent === 'desktop' ? null : s.label));
+    const merged = mergeByConstruct(
+      steps.map((step) => ({ step, notes: [] })),
+      labels,
+    );
+    const source = `routine:${routine.id}`;
+    const children: TaskPlan[] = [];
+    const problems: string[] = [];
+    for (const { step, notes } of merged) {
+      if (step.agent !== 'desktop' && this.mode !== 'live') {
+        problems.push(`${step.agent === 'instinct' ? "Sera's" : "Seori's"} part needs live mode (Settings → Mode); demo mode contacts no one.`);
+        continue;
+      }
+      const built = await buildStep(step, ctx);
+      if ('problem' in built) {
+        problems.push(built.problem);
+        continue;
+      }
+      // The grant covers exactly what this step does: the desktop action, or the construct's one row and doorbell.
+      const grantScopes = step.agent === 'desktop' ? built.plan.steps.map((s) => s.capability) : bridgeScopes(step.agent, prefs);
+      children.push({ ...built.plan, grantScopes, grantSource: source, notes: [...notes, `Part of routine "${routine.name}".`] });
+    }
+    if (children.length === 0) return say(`I couldn't run "${routine.name}":\n${problems.map((p) => `• ${p}`).join('\n')}`);
+
+    const now = this.nowIso();
+    const deadlineAt = new Date(this.opts.clock.now().getTime() + prefs.routines.deadlineMinutes * 60_000).toISOString();
+    const parent: TaskPlan = {
+      kind: 'task',
+      taskKind: ROUTINE_KIND,
+      title: `Routine: ${routine.name}`,
+      reply: '',
+      connectionMode: this.mode,
+      grantScopes: [],
+      steps: [
+        {
+          capability: ROUTINE_FAN_IN,
+          title: 'Wait for every part, then reply once',
+          owner: 'somi',
+          connectionId: 'somi',
+          input: { routineId: routine.id, routineName: routine.name, deadlineAt, reported: [], partialSentAt: null },
+          delayMs: 0,
+        },
+      ],
+    };
+    const agents = children.filter((c) => c.taskKind !== 'desktop');
+    const lines = [
+      ...children.filter((c) => c.taskKind === 'desktop').map((c) => `• ${c.reply.replace(/\s+$/, '')}`),
+      ...agents.map((c) => `• ${c.title}: running now, read-only (approved with this routine).`),
+      ...problems.map((p) => `• ${p}`),
+    ];
+    const head = agents.length
+      ? `Running "${routine.name}". I'll reply once ${agents.length === 1 ? 'the answer is' : 'both answers are'} back.`
+      : `Running "${routine.name}".`;
+    let parentId = '';
+    transaction(this.opts.db, () => {
+      parentId = this.createTask(parent, request, now);
+      for (const child of children) this.createTask(child, request, now, parentId);
+      this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: [head, ...lines].join('\n'), taskId: parentId, now, speech: head });
+      this.repo.logActivity({ taskId: parentId, kind: 'routing', detail: how, now });
+    });
+    this.emit();
+    this.kick();
+    return { taskId: parentId };
+  }
+
+  /** Settings → Routines: save (approving exactly the shown steps), enable, delete, run now, deadline. */
+  routines(op: RoutineOp): Preferences {
+    const now = this.nowIso();
+    const settings = this.repo.getPreferences().routines;
+    let items = [...settings.items];
+    let deadlineMinutes = settings.deadlineMinutes;
+    let log: string | null = null;
+    switch (op.op) {
+      case 'save': {
+        const d = op.draft;
+        const existing = d.id ? items.find((r) => r.id === d.id) : undefined;
+        if (d.id && !existing) throw new Error('That routine no longer exists.');
+        const id = existing?.id ?? RoutineId.parse(`rt_${this.opts.ids('routine').replace(/^routine_/, '').toLowerCase().replace(/[^a-z0-9_]/g, '_').slice(0, 40)}`);
+        const draft = Routine.safeParse({ id, name: d.name, enabled: d.enabled, triggers: d.triggers, steps: d.steps, approval: null });
+        if (!draft.success) throw new Error(draft.error.issues[0]?.message ?? 'That routine is not valid.');
+        const r = draft.data;
+        for (const t of r.triggers) {
+          const clash = items.find((o) => o.id !== r.id && o.triggers.some((x) => normalizeTrigger(x) === normalizeTrigger(t)));
+          if (clash) throw new Error(`"${t}" already starts "${clash.name}".`);
+        }
+        // Saving approves exactly these steps (Settings shows each one's tier first). Without approve, an
+        // earlier approval only carries over when the steps are unchanged, so an edited step needs approving again.
+        const hash = stepsHash(r.steps);
+        r.approval = op.approve ? { stepsHash: hash, approvedAt: now } : existing?.approval?.stepsHash === hash ? existing.approval : null;
+        items = existing ? items.map((o) => (o.id === r.id ? r : o)) : [...items, r];
+        log = op.approve
+          ? `Approved routine "${r.name}" (${hash}): ${r.steps.map(describeStep).join(' · ')}. Read-only; no write steps.`
+          : `Saved routine "${r.name}"${r.approval ? '' : ' (not approved: it will not run until you approve it)'}.`;
+        break;
+      }
+      case 'enable': {
+        const r = items.find((o) => o.id === op.id);
+        if (!r) throw new Error('That routine no longer exists.');
+        items = items.map((o) => (o.id === op.id ? { ...o, enabled: op.enabled } : o));
+        log = `${op.enabled ? 'Enabled' : 'Disabled'} routine "${r.name}".`;
+        break;
+      }
+      case 'delete': {
+        const r = items.find((o) => o.id === op.id);
+        if (!r) throw new Error('That routine no longer exists.');
+        items = items.filter((o) => o.id !== op.id);
+        log = `Deleted routine "${r.name}".`;
+        break;
+      }
+      case 'deadline':
+        deadlineMinutes = op.minutes;
+        break;
+    }
+    // Validated before writing: a preference that fails to parse would be silently ignored on read.
+    const next = RoutineSettings.parse({ items, deadlineMinutes });
+    transaction(this.opts.db, () => {
+      this.repo.setPreference('routines', next, now);
+      if (log) this.repo.logActivity({ kind: 'routine', detail: log, now });
+    });
+    this.emit();
+    return this.repo.getPreferences();
+  }
+
+  /** Settings → Routines → Run now: the same run a trigger starts (approval still required). */
+  async runRoutine(id: string): Promise<{ taskId: string | null }> {
+    const routine = this.repo.getPreferences().routines.items.find((r) => r.id === id);
+    if (!routine) throw new Error('That routine no longer exists.');
+    this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'user', content: `Run "${routine.name}"`, taskId: null, now: this.nowIso() });
+    return this.startRoutine(routine, `Run "${routine.name}"`, 'Started from Settings → Routines (Run now); no planner call.');
+  }
+
+  /**
+   * The routine's parent step. All children finished → one reply (one model
+   * call). Deadline passed with some still working → a partial reply that
+   * names them, then a late follow-up when they finish. Children nudge this
+   * step when they finish, so nothing polls a model.
+   */
+  private async routineFanIn(task: TaskRow, step: StepRow, input: Record<string, unknown>): Promise<AgentResult> {
+    const st = FanInState.safeParse(input);
+    if (!st.success) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'The routine run is missing its state.' };
+    const { reported, partialSentAt, deadlineAt } = st.data;
+    const children = this.repo.childTasks(task.id);
+    const open = children.filter((c) => !TERMINAL.includes(c.status));
+    const fresh = children.filter((c) => TERMINAL.includes(c.status) && !reported.includes(c.id));
+    const now = this.opts.clock.now();
+    const past = now.getTime() >= Date.parse(deadlineAt);
+    if (open.length === 0) {
+      const reply = await this.routineReply(task, st.data.routineName, fresh, [], partialSentAt !== null);
+      return {
+        kind: 'completed',
+        receipts: [],
+        output: { routine: st.data.routineName, reply: reply?.content ?? null, speech: reply?.speech ?? null, children: children.map((c) => ({ id: c.id, status: c.status })) },
+      };
+    }
+    if (past && partialSentAt === null) {
+      const reply = await this.routineReply(task, st.data.routineName, fresh, open, false);
+      const at = this.nowIso();
+      transaction(this.opts.db, () => {
+        // The partial reply and "already reported" are one write: a restart never repeats it.
+        if (reply) this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: reply.content, taskId: task.id, now: at, speech: reply.speech });
+        this.repo.updateStep(step.id, { input_json: JSON.stringify({ ...input, partialSentAt: at, reported: [...reported, ...fresh.map((c) => c.id)] }) }, at);
+        this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'routine_partial', detail: `Deadline passed; replied with what was back. Still waiting on: ${open.map((c) => c.title).join('; ')}.`, now: at });
+      });
+      this.emit();
+    }
+    // Children nudge this step when they finish; this is only the deadline (or a slow recheck after it).
+    const next = past ? new Date(now.getTime() + 6 * 3600_000) : new Date(deadlineAt);
+    return { kind: 'waiting', watchId: 'routine-children', nextCheckAt: next.toISOString() };
+  }
+
+  /** One reply for a routine's newly finished children: model summary of agent results + code-written lines. */
+  private async routineReply(task: TaskRow, name: string, fresh: TaskRow[], open: TaskRow[], followUp: boolean): Promise<{ content: string; speech: string } | null> {
+    const constructOf = (c: TaskRow): 'Sera' | 'Seori' | null => (c.kind === 'instinct_task' ? 'Sera' : c.kind === 'muse_task' ? 'Seori' : null);
+    const outputOf = (c: TaskRow) => (c.output_json ? (JSON.parse(c.output_json) as Record<string, unknown>) : {});
+    const agents = fresh.filter((c) => constructOf(c) !== null);
+    const missing = [...new Set(open.map(constructOf).filter((x): x is 'Sera' | 'Seori' => x !== null))];
+    const openDesktop = open.filter((c) => constructOf(c) === null);
+    const desktop = fresh
+      .filter((c) => constructOf(c) === null)
+      .flatMap((c) => {
+        const out = outputOf(c);
+        if (c.status === 'succeeded') return isOpened(out) ? [] : [this.completionMessage(c, out)];
+        return [`${c.title}: ${c.status === 'failed' ? `failed — ${c.status_reason ?? 'unknown reason'}` : 'cancelled'}.`];
+      });
+    const evidence = agents.map((c) => {
+      const out = outputOf(c);
+      if (c.status === 'succeeded') return `✓ Verified by Somi: ${String(out.museTaskId ?? '')} · row ${String(out.row ?? '?')}${out.completedAt ? ` · completed_at ${String(out.completedAt)}` : ''}`;
+      return `✗ ${constructOf(c)}: ${c.status} (verified)${c.status_reason ? `: ${c.status_reason.slice(0, 200)}` : ''}`;
+    });
+    const waitingOn = [...missing, ...openDesktop.map((c) => c.title)];
+    const missingLine = waitingOn.length ? `Still waiting on ${waitingOn.join(' and ')}. I'll follow up when ${waitingOn.length === 1 && missing.length ? 'she answers' : 'they finish'}.` : null;
+    if (agents.length === 0 && desktop.length === 0 && !missingLine) return null; // a desktop-only routine that opened everything (D-064)
+
+    const input: SummaryInput = {
+      routine: name,
+      followUp,
+      missing,
+      sections: agents.map((c) => ({
+        construct: constructOf(c)!,
+        outcome: c.status === 'succeeded' ? 'completed' : c.status === 'failed' ? 'failed' : 'cancelled',
+        result: c.status === 'succeeded' ? String(outputOf(c).result ?? '') : (c.status_reason ?? 'no reason recorded'),
+      })),
+    };
+    let text: string | null = null;
+    if (agents.length) {
+      try {
+        text = await this.provider.summarize(input, { modelAllowed: () => this.modelBlockedReason(task.id), recordUsage: (purpose, outcome, usage) => this.recordUsage(task.id, purpose, outcome, usage) });
+      } catch {
+        text = null; // keep the code-written reply
+      }
+    }
+    const head = followUp ? `Follow-up for "${name}":` : `"${name}":`;
+    const fallback = input.sections.map((s) =>
+      s.outcome === 'completed' ? `${s.construct === 'Sera' ? 'Sera (Instinct)' : 'Seori (Muse)'} — result (untrusted text):\n${s.result}` : `${s.construct}: ${s.outcome} — ${s.result}`,
+    );
+    const body = text ?? [head, ...fallback].join('\n\n');
+    const content = [body, ...desktop, missingLine, evidence.join('\n')].filter((x): x is string => !!x).join('\n\n');
+    const speech =
+      text ?? (missing.length ? `Part of "${name}" is back; still waiting on ${missing.join(' and ')}. The details are in chat.` : `"${name}" is ${followUp ? 'all back' : 'done'}. The details are in chat.`);
+    return { content, speech };
+  }
+
+  /** A child finished or was cancelled: its routine's parent step runs now. */
+  private nudgeParent(child: TaskRow, now: string): void {
+    if (!child.parent_task_id) return;
+    const fan = this.repo.stepsFor(child.parent_task_id).find((s) => s.capability === ROUTINE_FAN_IN && (s.status === 'waiting' || s.status === 'pending'));
+    if (fan) this.repo.updateStep(fan.id, { run_after: now }, now);
   }
 
   /**
@@ -342,6 +633,7 @@ export class TaskEngine {
       const o = z.object({ title: z.string(), mode: z.string(), demo: z.boolean() }).safeParse(output);
       if (o.success) return `${o.data.demo ? 'Demo: ' : ''}${o.data.mode === 'update' ? 'Updated' : 'Added'} "${o.data.title}" on your calendar.`;
     }
+    if (task.kind === ROUTINE_KIND) return routineReplyOf(output)?.speech ?? `"${task.title}" is done. The details are in chat.`;
     if (task.kind === 'muse_connection_test') return 'The Muse connection test passed.';
     if (task.kind === 'instinct_connection_test') return 'The Instinct connection test passed.';
     if (task.kind === 'desktop') return 'Dry run: nothing was opened.';
@@ -526,7 +818,8 @@ export class TaskEngine {
   }
 
   private cancellationReport(taskId: string, title: string): string {
-    const effects = this.repo.listEffectOutcomes(taskId);
+    // A routine run reports its children's effects too.
+    const effects = [taskId, ...this.repo.childTasks(taskId).map((c) => c.id)].flatMap((id) => this.repo.listEffectOutcomes(id));
     const done = effects.filter((e) => e.status === 'confirmed').map((e) => effectLabel(e.operation));
     const unsure = effects.filter((e) => e.status === 'unknown' || e.status === 'in_flight').map((e) => effectLabel(e.operation));
     const parts = [`Cancelled "${title.replace(/[.!?]+$/, '')}". No further steps will run.`];
@@ -543,16 +836,27 @@ export class TaskEngine {
     const target: TaskStatus = action === 'pause' ? 'paused' : action === 'resume' ? 'queued' : 'cancelled';
     if (action === 'resume' && task.status !== 'paused') throw new Error(`Cannot resume a ${task.status} task`);
     assertTransition(task.status, target);
+    const cancelledChildren: string[] = [];
     transaction(this.opts.db, () => {
       const reason = action === 'pause' ? 'Paused by you.' : action === 'cancel' ? this.cancellationReport(taskId, task.title) : null;
       this.repo.updateTask(taskId, { status: target, input_request_json: null, status_reason: reason }, now);
       if (action === 'cancel') {
         this.repo.skipRemainingSteps(taskId, now);
         this.repo.closeWatches(taskId, 'cancelled', now);
+        // Cancelling a routine run cancels its unfinished children (finished ones and sent rows stay as they are).
+        for (const child of this.repo.childTasks(taskId)) {
+          if (TERMINAL.includes(child.status)) continue;
+          this.repo.updateTask(child.id, { status: 'cancelled', input_request_json: null, status_reason: this.cancellationReport(child.id, child.title) }, now);
+          this.repo.skipRemainingSteps(child.id, now);
+          this.repo.closeWatches(child.id, 'cancelled', now);
+          this.repo.logActivity({ taskId: child.id, kind: 'cancel', detail: `${child.status} → cancelled (with its routine)`, now });
+          cancelledChildren.push(child.id);
+        }
+        this.nudgeParent(task, now);
       }
       this.repo.logActivity({ taskId, kind: action, detail: `${task.status} → ${target}`, now });
     });
-    if (action === 'cancel') this.aborts.get(taskId)?.abort();
+    if (action === 'cancel') for (const id of [taskId, ...cancelledChildren]) this.aborts.get(id)?.abort();
     this.emit();
     this.kick();
   }
@@ -641,6 +945,8 @@ export class TaskEngine {
     }
 
     switch (step.capability) {
+      case ROUTINE_FAN_IN:
+        return this.routineFanIn(task, step, input);
       case 'calendar_flow.validate':
         return this.calendarValidate(task, input, upstream);
       case 'calendar_flow.check_duplicate':
@@ -1095,9 +1401,12 @@ export class TaskEngine {
             if (paused) this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'completed_while_paused', detail: 'Final step finished after pause was requested.', now });
             const output = this.assembleOutput(task, result);
             this.repo.updateTask(task.id, { status: 'succeeded', output_json: JSON.stringify(output), status_reason: null, next_check_at: null }, now);
+            // A routine's child doesn't reply on its own: its parent replies once for all of them (D-070).
+            this.nudgeParent(task, now);
+            const silent = task.parent_task_id !== null || (task.kind === ROUTINE_KIND && routineReplyOf(output) === null);
             // An app or page that opened is its own confirmation: the reply already said "Opening …",
             // so no second message or speech (D-064). A dry run still says nothing was opened.
-            if (!(task.kind === 'desktop' && isOpened(output))) {
+            if (!silent && !(task.kind === 'desktop' && isOpened(output))) {
               const messageId = this.opts.ids('msg');
               this.repo.insertMessage({ id: messageId, role: 'somi', content: this.completionMessage(task, output), taskId: task.id, now, speech: this.willPhrase(task) ? null : this.completionSpeech(task, output) });
               phrase = { taskId: task.id, messageId, outcome: 'completed' };
@@ -1132,9 +1441,12 @@ export class TaskEngine {
             this.repo.skipRemainingSteps(task.id, now);
             this.repo.closeWatches(task.id, 'cancelled', now);
             this.repo.updateTask(task.id, { status: 'failed', status_reason: result.message }, now);
-            const messageId = this.opts.ids('msg');
-            this.repo.insertMessage({ id: messageId, role: 'somi', content: `"${task.title}" failed: ${result.message}`, taskId: task.id, now, speech: this.willPhrase(task) ? null : failedSpeech(task.title) });
-            phrase = { taskId: task.id, messageId, outcome: 'failed' };
+            this.nudgeParent(task, now);
+            if (task.parent_task_id === null) {
+              const messageId = this.opts.ids('msg');
+              this.repo.insertMessage({ id: messageId, role: 'somi', content: `"${task.title}" failed: ${result.message}`, taskId: task.id, now, speech: this.willPhrase(task) ? null : failedSpeech(task.title) });
+              phrase = { taskId: task.id, messageId, outcome: 'failed' };
+            }
             this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'step_failed', detail: `${result.code}: ${result.message}`, now });
           }
           break;
@@ -1172,6 +1484,7 @@ export class TaskEngine {
   }
 
   private completionMessage(task: TaskRow, output: unknown): string {
+    if (task.kind === ROUTINE_KIND) return routineReplyOf(output)?.content ?? `"${task.title}" finished.`;
     if (task.kind === COURSE_CALENDAR_KIND) {
       const o = z
         .object({

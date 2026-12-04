@@ -49,13 +49,13 @@ export function TasksView({ snapshot, focus }: { snapshot: RuntimeSnapshot | nul
   return (
     <div className="tasks" data-testid="tasks">
       {tasks.map((t) => (
-        <TaskCard key={t.id} task={t} now={now} focus={focus?.id === t.id ? focus.n : 0} />
+        <TaskCard key={t.id} task={t} now={now} focus={focus?.id === t.id ? focus.n : 0} parentTitle={t.parentId ? (tasks.find((p) => p.id === t.parentId)?.title ?? 'a routine') : null} />
       ))}
     </div>
   );
 }
 
-function TaskCard({ task, now, focus }: { task: TaskView; now: number; focus: number }) {
+function TaskCard({ task, now, focus, parentTitle }: { task: TaskView; now: number; focus: number; parentTitle: string | null }) {
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
     // Block body on purpose: scrollIntoView may return a Promise in newer Chromium.
@@ -84,6 +84,11 @@ function TaskCard({ task, now, focus }: { task: TaskView; now: number; focus: nu
         {task.connectionMode === 'demo' && <span className="badge badge-demo">DEMO</span>}
         {task.connectionMode === 'live' && <span className="badge badge-live">LIVE</span>}
       </header>
+      {parentTitle && (
+        <p className="muted" data-testid="task-parent">
+          Part of {parentTitle}: Somi replies once for the whole routine.
+        </p>
+      )}
       {task.inputRequest ? (
         <div className="input-request" data-testid="input-request" data-code={task.inputRequest.code}>
           <div className="input-head">{REQUEST_HEAD[task.inputRequest.code] ?? 'Somi needs you'}</div>

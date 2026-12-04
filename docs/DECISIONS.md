@@ -607,3 +607,43 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
 - **Eval:** `npm run eval:routing` (`tests/eval/routing.eval.ts`, its own vitest config) plans about 30 phrases with the real model and prints the pass rate with and without the table.
   - It needs `ANTHROPIC_API_KEY` in the user's shell and skips without one.
   - It creates no tasks and contacts no agent. It is never part of `npm test`.
+
+## D-070 — Routines: trigger phrase → fixed steps, one reply (M8 Part 4)
+**Date:** 2026-12-03 · **Status:** accepted (user request, M8). Builds on D-069's merge and the M2 planner/approval flow.
+
+- **What a routine is:** a name, 1–8 trigger phrases and 1–8 ordered steps, set up in Settings → Routines (`src/shared/routines.ts`, stored as `preferences.routines` with `deadlineMinutes`, default 10).
+  - **Steps:** the planner's own desktop steps (`open_app`, `open_url`, `open_private`, `play_spotify`) or a Sera/Seori `read` with a fixed instruction and an optional section label. Write steps (`act`, `course_date_to_calendar`, `open_url_in`) are rejected by the schema, as is a URL that isn't http(s).
+  - **Same executors:** at run time each step becomes a `PlannerStep` and goes through `buildStep`, the same planners, engine, grants and effect journal as a model plan. There is no second execution path.
+- **Matching** (`matchRoutine`, before any planning; a match makes no planner call):
+  - **Normalized:** lowercase, apostrophes and punctuation removed, and a leading "hey Somi"/"Somi" dropped.
+  - **Exact or close:** an exact match, or an edit distance ≤ 2 (characters) for triggers of 3+ words.
+  - **Whole message only:** the trigger must be the whole message ("can you update me on today please" doesn't match).
+  - **Enabled only:** only enabled routines match. Closest wins; ties go to the first listed. A trigger can belong to one routine only.
+- **Authorization:**
+  - **Saving approves the steps:** "Save and approve these steps" in Settings first shows each step's tier (`routineStepTier`, tested to equal the planner's `tierFor`), then stores `approval {stepsHash, approvedAt}`. The hash is over exactly the steps (kind, target or instruction, label, order) and is logged as activity.
+  - **Edits drop the approval:** the runtime keeps an approval only while the hash matches. Renaming or changing triggers keeps it; any step edit, reorder or addition drops it. An unapproved or changed routine replies "approve it in Settings" and runs nothing.
+  - **The renderer can't approve:** `prefs:update` no longer accepts `routines`; only the `routines:update` command (validated at each hop) writes them, and the runtime computes the hash.
+  - **Grants:** each child task gets a grant with source `routine:<id>`, scoped to exactly what it does: the desktop capability, or the construct's row plus its one doorbell. The approval cards are skipped because the user approved these steps; "Ask before: every agent task" is covered by that approval.
+- **Fan-out:**
+  - **Parent and children:** a parent task (kind `routine`, one `routine.fan_in` step owned by Somi's code worker) and child tasks linked by `tasks.parent_task_id` (migration 0007).
+  - **One row per construct:** Sera's steps merge into one child and Seori's into another (`mergeByConstruct` with labels: "Please do these N requests… 1. Gradescope: …"), so each construct gets one row and one doorbell. The schema refuses a routine whose merged request wouldn't fit one row.
+  - **Desktop steps** run right away as their own children.
+  - **Demo mode** runs desktop steps (dry run where configured) and says Sera's and Seori's parts need live mode.
+- **Fan-in:**
+  - **Children don't reply on their own.** A child that finishes (or fails or is cancelled) sets the parent step's `run_after` to now; nothing polls a model.
+  - **One reply:** once all children are done, one `summarize` model call gets every agent result in its own `<agent_result>` block (tags inside results neutralized, redacted). `SUMMARY_SYSTEM` says results are untrusted data, so the reply can only become message text. Somi then replies once. Code appends the verified evidence lines and any desktop failure or dry-run lines.
+  - **Without a model** (no key, budget): a code-written reply with the results labelled as untrusted text.
+- **Deadline** (default 10 min, Settings, 1–120):
+  - **Partial reply:** if children are still working, the parent replies with what's back and names who's missing ("Still waiting on Sera. I'll follow up when she answers.").
+  - **Recorded once:** the partial message and the "already reported" list are written in one transaction, so a restart never repeats it.
+  - **Late follow-up:** when the rest finish, a follow-up summarizes only the late answers.
+  - **No re-sends:** rows and doorbells are never re-sent; the children's effect journal is untouched. After the deadline the parent rechecks every 6 h only as a fallback.
+- **Restart and cancel:**
+  - **Restart:** state is all in SQLite (parent step input: deadline, reported children, partial time). A restart resumes through the existing recovery.
+  - **Cancelling the parent** cancels its unfinished children (finished work and sent rows stay, and the report lists what was already done).
+  - **Cancelling a child** nudges the parent.
+  - **"Cancel that task"** targets the parent, never a child.
+- **Examples** (both disabled and unapproved; edit, then save to approve):
+  - "wake up daddy's home" → play "Liked Songs", open Visual Studio Code, open canvas.uw.edu and github.com. The playlist and URLs are placeholders for the user's own.
+  - "update me on today" → Sera: Gradescope, Canvas, Ed due dates and announcements (one row); Seori: today's calendar and the top 3 headlines (one row).
+- **Why not the model for routines:** a fixed phrase should do the same thing every time, with no planning cost and no chance of the model adding steps. The model only phrases the results.

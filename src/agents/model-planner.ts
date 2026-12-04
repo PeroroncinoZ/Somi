@@ -68,11 +68,28 @@ export interface PhraseInput {
   result: string;
 }
 
+/** A routine's finished (or late) agent results for one summary reply (D-070). */
+export interface SummaryInput {
+  routine: string;
+  sections: { construct: 'Seori' | 'Sera'; outcome: 'completed' | 'failed' | 'cancelled'; result: string }[];
+  /** Constructs still working (named in the reply; their answers follow up later). */
+  missing: ('Seori' | 'Sera')[];
+  /** This is the follow-up after a partial reply. */
+  followUp: boolean;
+}
+
 export interface ModelProvider {
   readonly kind: 'deterministic' | 'claude';
   plan(ctx: PlanContext): Promise<TurnPlan>;
   /** A short reply in Somi's voice, or null to keep the deterministic message. */
   phrase(input: PhraseInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null>;
+  /** One reply summarizing a routine's results, or null to keep the code-written one. */
+  summarize(input: SummaryInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null>;
+}
+
+/** Agent results go to the model as data only: their own delimiter tags are neutralized, identifiers redacted. */
+export function asAgentResult(text: string, max = 4000): string {
+  return redactForModel(text).replace(/<\/?\s*agent_result\b[^>]*>/gi, '[tag]').slice(0, max);
 }
 
 function fromPlan(plan: Plan): TurnPlan {
@@ -85,6 +102,9 @@ export class DeterministicProvider implements ModelProvider {
     return fromPlan(await planDemoRequest(ctx.text, ctx.now, ctx.pacing ?? DEFAULT_PACING, ctx.desktop));
   }
   async phrase(): Promise<string | null> {
+    return null;
+  }
+  async summarize(): Promise<string | null> {
     return null;
   }
 }
@@ -134,6 +154,13 @@ const BRIDGE_SCOPES = {
   muse: ['muse.create_row', 'muse.send_email'],
   instinct: (imessage: boolean) => ['muse.create_row', ...(imessage ? ['bridge.send_imessage'] : [])],
 };
+
+/** What running one Sera/Seori task covers: its row, plus its one doorbell (email, or the automatic iMessage). */
+export function bridgeScopes(agent: 'muse' | 'instinct', prefs: Preferences): string[] {
+  if (agent === 'muse') return BRIDGE_SCOPES.muse;
+  const doorbell = effectiveDoorbell(prefs.instinct);
+  return BRIDGE_SCOPES.instinct(doorbell.doorbell === 'imessage' && doorbell.handle !== null);
+}
 
 /** A validated step → a task plan with its approval tier applied, or the reason it can't run. */
 export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ plan: TaskPlan; tier: Tier } | { problem: string }> {
@@ -231,9 +258,10 @@ export class ClaudeProvider implements ModelProvider {
   readonly kind = 'claude' as const;
   constructor(private readonly bridge: ModelBridge) {}
 
-  private async call(purpose: 'plan' | 'phrase', messages: { role: 'user' | 'assistant'; content: string }[], record: PlanContext['recordUsage']): Promise<ModelResult> {
+  private async call(purpose: 'plan' | 'phrase' | 'summarize', messages: { role: 'user' | 'assistant'; content: string }[], record: PlanContext['recordUsage']): Promise<ModelResult> {
     const res = await this.bridge.call({ purpose, messages });
-    record(purpose, res.ok ? 'ok' : res.code, res.ok ? res.usage : res.usage);
+    // Usage is kept as plan or phrase (a summary is a phrasing call).
+    record(purpose === 'plan' ? 'plan' : 'phrase', res.ok ? 'ok' : res.code, res.ok ? res.usage : res.usage);
     return res;
   }
 
@@ -307,10 +335,31 @@ export class ClaudeProvider implements ModelProvider {
       `Verified status (from Somi's code): ${input.outcome}`,
       '<agent_result>',
       // The agent can't close the delimiter early: its own tags are neutralized.
-      redactForModel(input.result).replace(/<\/?\s*agent_result\b[^>]*>/gi, '[tag]').slice(0, 4000),
+      asAgentResult(input.result),
       '</agent_result>',
     ].join('\n');
     const res = await this.call('phrase', [{ role: 'user', content }], ctx.recordUsage);
+    return res.ok && res.text ? res.text : null;
+  }
+
+  /** One call for the whole routine: every result in its own <agent_result> block. */
+  async summarize(input: SummaryInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null> {
+    if (ctx.modelAllowed() || input.sections.length === 0) return null;
+    const per = Math.floor(6000 / input.sections.length);
+    const content = [
+      `Routine: ${redactForModel(input.routine).slice(0, 100)}`,
+      input.followUp ? 'This is a follow-up: these answers arrived after your earlier partial reply.' : null,
+      `Still waiting on (from Somi's code): ${input.missing.length ? [...new Set(input.missing)].join(', ') : 'nobody'}`,
+      ...input.sections.flatMap((s, i) => [
+        `Result ${i + 1} from ${s.construct}. Verified status (from Somi's code): ${s.outcome}`,
+        '<agent_result>',
+        asAgentResult(s.result, per),
+        '</agent_result>',
+      ]),
+    ]
+      .filter((l): l is string => l !== null)
+      .join('\n');
+    const res = await this.call('summarize', [{ role: 'user', content }], ctx.recordUsage);
     return res.ok && res.text ? res.text : null;
   }
 }

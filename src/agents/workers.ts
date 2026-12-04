@@ -18,7 +18,7 @@ export const WORKERS = {
   /** Code-owned checks between agent steps (course date → calendar, D-046). No model, no network. */
   somi: {
     label: 'Somi (checks and approvals)',
-    capabilities: ['calendar_flow.validate', 'calendar_flow.check_duplicate', 'calendar_flow.approve', 'calendar_flow.verify_event'],
+    capabilities: ['calendar_flow.validate', 'calendar_flow.check_duplicate', 'calendar_flow.approve', 'calendar_flow.verify_event', 'routine.fan_in'],
   },
 } as const;
 export type WorkerId = keyof typeof WORKERS;

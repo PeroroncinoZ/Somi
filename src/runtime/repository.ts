@@ -35,6 +35,8 @@ export interface TaskRow {
   revision: number;
   created_at: string;
   updated_at: string;
+  /** Set on a routine's child tasks (D-070). */
+  parent_task_id: string | null;
 }
 
 export interface StepRow {
@@ -188,19 +190,24 @@ export class Repository {
 
   /** The approval policy a task ran under, if it ran without asking (grant source "policy:<tier>"). */
   policyFor(taskId: string): string | null {
-    const r = this.db.prepare(`SELECT source FROM grants WHERE task_id = ? AND source LIKE 'policy:%' ORDER BY created_at LIMIT 1`).get(taskId) as
+    const r = this.db.prepare(`SELECT source FROM grants WHERE task_id = ? AND (source LIKE 'policy:%' OR source LIKE 'routine:%') ORDER BY created_at LIMIT 1`).get(taskId) as
       | { source: string }
       | undefined;
     return r?.source ?? null;
   }
 
-  insertTask(t: { id: string; kind: string; title: string; request: string; mode: string; now: string }): void {
+  insertTask(t: { id: string; kind: string; title: string; request: string; mode: string; now: string; parentId?: string | null }): void {
     this.db
       .prepare(
-        `INSERT INTO tasks (id, conversation_id, kind, title, request, status, connection_mode, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
+        `INSERT INTO tasks (id, conversation_id, kind, title, request, status, connection_mode, created_at, updated_at, parent_task_id)
+         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
       )
-      .run(t.id, DEFAULT_CONVERSATION_ID, t.kind, t.title, t.request, t.mode, t.now, t.now);
+      .run(t.id, DEFAULT_CONVERSATION_ID, t.kind, t.title, t.request, t.mode, t.now, t.now, t.parentId ?? null);
+  }
+
+  /** A routine run's child tasks, in creation order. */
+  childTasks(parentId: string): TaskRow[] {
+    return this.db.prepare('SELECT * FROM tasks WHERE parent_task_id = ? ORDER BY created_at, rowid').all(parentId) as unknown as TaskRow[];
   }
 
   insertStep(s: {
@@ -341,7 +348,7 @@ export class Repository {
   /** The newest task that hasn't finished (what "cancel that task" means). */
   latestActiveTaskId(): string | null {
     const row = this.db
-      .prepare(`SELECT id FROM tasks WHERE status NOT IN ('succeeded', 'failed', 'cancelled') ORDER BY created_at DESC, rowid DESC LIMIT 1`)
+      .prepare(`SELECT id FROM tasks WHERE status NOT IN ('succeeded', 'failed', 'cancelled') AND parent_task_id IS NULL ORDER BY created_at DESC, rowid DESC LIMIT 1`)
       .get() as { id: string } | undefined;
     return row?.id ?? null;
   }
@@ -456,6 +463,7 @@ export class Repository {
       receipts,
       output: parseJson(t.output_json),
       policy: this.policyFor(t.id),
+      parentId: t.parent_task_id ?? null,
     };
   }
 }

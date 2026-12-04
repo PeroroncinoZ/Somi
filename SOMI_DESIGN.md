@@ -198,6 +198,15 @@ Default limits: one active write per account/resource, at most two concurrent re
 - **Limits and merging:** up to six steps per turn. Same-construct agent steps merge into one numbered request, so each construct gets one row and one doorbell. The strongest effect wins and approval can only go up.
 - **Eval:** `npm run eval:routing` runs about 30 phrases against the real model (opt-in, never in `npm test`).
 
+**Routines (M8, D-070):** a trigger phrase runs fixed steps with no planning call.
+- **Setting up:** Settings → Routines takes a name, trigger phrases and ordered steps. Steps are desktop actions (open an app, page or private window; play a Spotify playlist) or read-only Sera/Seori look-ups with fixed instructions. Write steps can't be added.
+- **Matching:** the whole message, normalized, matches a trigger exactly. Triggers of 3+ words also match within 2 typos.
+- **Approval:** saving shows each step's tier and approves exactly those steps (a hash of them). Editing a step drops the approval until the routine is saved again.
+- **Running:** a parent task with child tasks. Sera's steps share one row and Seori's share another, so each construct gets one doorbell. Desktop steps run right away.
+- **Replying:** when all children are done, one model call summarizes every result (each inside `<agent_result>`, as untrusted data) and Somi replies once.
+- **Deadline:** after 10 minutes (configurable), a partial reply names who's missing, and a follow-up comes when they answer. Rows are never re-sent.
+- **Restart and cancel:** a restart resumes the run. Cancelling the routine cancels its unfinished children.
+
 ### 7a. Approval policy (M2)
 
 Code assigns each planned step a tier from its capability and its declared effect. The model's effect can raise a tier, never lower it (D-042).

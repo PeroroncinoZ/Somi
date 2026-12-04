@@ -706,3 +706,11 @@ html[data-view='setup'] body { background: var(--ink); }
 .routing-table { width: 100%; border-collapse: collapse; margin: 6px 0 10px; font-size: 13px; }
 .routing-table th, .routing-table td { text-align: left; padding: 3px 6px; border-bottom: 1px solid var(--line); }
 .routing-table td:last-child { text-align: right; }
+/* Settings → Routines (D-070) */
+.routines > li { border: 1px solid var(--line); padding: 8px 10px; }
+.routine-steps { margin: 4px 0 6px; padding-left: 18px; }
+.routine-editor { border: 1px dashed var(--line); padding: 8px 10px; margin: 8px 0; }
+.routine-step { flex-wrap: wrap; align-items: center; margin-bottom: 6px; }
+.routine-step select { flex: 0 0 auto; }
+.routine-step .routine-label { flex: 0 0 120px; }
+.routine-editor textarea { width: 100%; background: var(--panel); color: var(--text); border: 1.5px solid var(--line); border-radius: 2px; padding: 6px 8px; font: inherit; box-sizing: border-box; }
