@@ -647,3 +647,19 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
   - "wake up daddy's home" → play "Liked Songs", open Visual Studio Code, open canvas.uw.edu and github.com. The playlist and URLs are placeholders for the user's own.
   - "update me on today" → Sera: Gradescope, Canvas, Ed due dates and announcements (one row); Seori: today's calendar and the top 3 headlines (one row).
 - **Why not the model for routines:** a fixed phrase should do the same thing every time, with no planning cost and no chance of the model adding steps. The model only phrases the results.
+
+## D-071 — An answer in the status column is read as the answer (live finding)
+**Date:** 2026-12-05 · **Status:** accepted (user bug report). Amends the row protocol's "Somi will not guess" rule (D-025/D-033) for non-test rows.
+
+- **Observed:** Sera (Instinct) wrote her answer into the row's status column. Somi's strict status check stopped the task with "unrecognized status", and the chat line said "Needs your OK" although nothing needed approving. The user runs "Ask before: never" and expects no stops for a finished read.
+- **Now** (`placeAnswer` in `src/adapters/muse-bridge.ts`):
+  - **Columns shifted by one** (the answer in status, a status word in result): read the right way round.
+  - **Free text in status:** read as the answer once the agent stamped `completed_at`, or once the text has stayed the same for 60 s. A note being updated as she works resets the wait.
+  - **Progress-like text** ("In progress…", "Checking…", anything ending in "…") keeps waiting.
+  - **The activity log says so:** "wrote her answer in the status column … Somi read it as her result".
+  - **Connection tests stay strict:** their code must still be in result, with status `completed`.
+  - **Unchanged rules:** the result is still untrusted text; course dates still go through the one-line parser.
+- **Rows already stopped** on "unrecognized status" finish on "Check again".
+- **The row's rule is clearer:** "the status column gets only one word … Your answer … goes in the result column, never in status".
+- **Label:** the chat's live line says "Needs your OK" only for approval requests. Questions and checks say "Needs you".
+- **Open issue (not changed here):** follow-up chat messages about a running task ("on sheets it shows sera already did the task?") were planned as new Sera lookups. That made two extra rows and iMessages. The planner isn't told which tasks are already running.

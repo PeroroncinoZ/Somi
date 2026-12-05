@@ -96,6 +96,8 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
   readonly mode = 'live' as const;
   readonly capabilities = ['muse.create_row', 'muse.send_email', 'bridge.send_imessage', 'muse.await_result'];
   readonly writeCapabilities = ['muse.create_row', 'muse.send_email', 'bridge.send_imessage'];
+  /** Free text first seen in a row's status column (task ID → row fingerprint and when). In memory: a restart only costs a wait. */
+  private readonly looseStatus = new Map<string, { fp: string; since: number }>();
 
   constructor(
     private readonly google: GoogleBridge,
@@ -287,9 +289,49 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
       });
     }
 
-    const state = classifyMuseStatus(row.status);
     const fp = fingerprint(row);
     const acknowledged = typeof job.input.ackFingerprint === 'string' && job.input.ackFingerprint === fp;
+    const completed = (result: string, note?: string): AgentResult => {
+      const completedAtMs = Date.parse(row.completedAt);
+      return {
+        kind: 'completed',
+        receipts: [],
+        output: {
+          agent: scope.agent,
+          museTaskId: scope.museTaskId,
+          kind: scope.kind,
+          status: 'completed',
+          result: result.slice(0, MAX_RESULT_LENGTH),
+          completedAt: row.completedAt.trim() || null,
+          completedAtValid: Number.isFinite(completedAtMs),
+          verifiedNonce: scope.kind === 'connection_test' ? (scope.nonce ?? null) : null,
+          row: found.row,
+          sheetUrl: sheetRowUrl(scope.spreadsheetId, created.data.gid, found.row),
+          observedAt: now.toISOString(),
+          ...(note ? { activityNote: note } : {}),
+        },
+      };
+    };
+
+    // Live finding (2026-12-05): Sera sometimes writes her answer into the status column.
+    const placed = placeAnswer(row, scope.kind === 'connection_test');
+    if (placed.kind === 'shifted') {
+      row.status = placed.status;
+      row.result = placed.result;
+    } else if (placed.kind === 'answer') {
+      const seen = this.looseStatus.get(scope.museTaskId);
+      const finished = Number.isFinite(Date.parse(row.completedAt));
+      // Finished if she stamped completed_at, or if the text stayed the same for a minute (not a progress note being updated).
+      if (finished || (seen?.fp === fp && now.getTime() - seen.since >= LOOSE_STATUS_STABLE_MS)) {
+        this.looseStatus.delete(scope.museTaskId);
+        return completed(placed.result, `${label} wrote her answer in the status column instead of "completed" + result; Somi read it as her result.`);
+      }
+      if (seen?.fp !== fp) this.looseStatus.set(scope.museTaskId, { fp, since: now.getTime() });
+      return { kind: 'waiting', watchId: scope.museTaskId, nextCheckAt: next() };
+    } else if (placed.kind === 'progress') {
+      return { kind: 'waiting', watchId: scope.museTaskId, nextCheckAt: next() };
+    }
+    const state = classifyMuseStatus(row.status);
 
     switch (state) {
       case 'waiting':
@@ -312,24 +354,7 @@ export class MuseBridgeAdapter implements CapabilityAdapter {
           if (acknowledged) return { kind: 'waiting', watchId: scope.museTaskId, nextCheckAt: next() };
           return needs('unverified_result', `${label} completed the test row, but the result does not contain the expected code ${scope.nonce}.`, { fingerprint: fp });
         }
-        const completedAtMs = Date.parse(row.completedAt);
-        return {
-          kind: 'completed',
-          receipts: [],
-          output: {
-            agent: scope.agent,
-            museTaskId: scope.museTaskId,
-            kind: scope.kind,
-            status: 'completed',
-            result: result.slice(0, MAX_RESULT_LENGTH),
-            completedAt: row.completedAt.trim() || null,
-            completedAtValid: Number.isFinite(completedAtMs),
-            verifiedNonce: scope.kind === 'connection_test' ? (scope.nonce ?? null) : null,
-            row: found.row,
-            sheetUrl: sheetRowUrl(scope.spreadsheetId, created.data.gid, found.row),
-            observedAt: now.toISOString(),
-          },
-        };
+        return completed(result, placed.kind === 'shifted' ? `${label} put the status in the result column and the answer in the status column; Somi read them the right way round.` : undefined);
       }
       case 'failed':
         return {
@@ -467,6 +492,29 @@ const NO_MESSAGES: MessagesBridge = {
   send: async () => ({ ok: false, code: 'demo_mode', message: 'Message sending is not available.' }),
 };
 
+/** How long free text in the status column must stay unchanged before it counts as the answer. */
+export const LOOSE_STATUS_STABLE_MS = 60_000;
+
+const PROGRESS_TEXT = /^\s*(?:in[\s_-]*progress|working|checking|looking|opening|reading|searching|started|starting|processing|loading|signing in|logging in|pending)\b|(?:\.\.\.|…)\s*$/i;
+
+/**
+ * Where a row's status and answer really are. Agents are told: status = one
+ * word, result = the answer. Observed: the answer in status (alone, or with
+ * the status word moved into result). Connection tests stay strict.
+ */
+export function placeAnswer(
+  row: Pick<MuseRow, 'status' | 'result'>,
+  strict: boolean,
+): { kind: 'normal' } | { kind: 'shifted'; status: string; result: string } | { kind: 'answer'; result: string } | { kind: 'progress' } {
+  if (classifyMuseStatus(row.status) !== 'unknown') return { kind: 'normal' };
+  const moved = row.result.trim() ? classifyMuseStatus(row.result) : 'unknown';
+  if (moved === 'completed' || moved === 'failed' || moved === 'needs_input') return { kind: 'shifted', status: row.result, result: row.status };
+  if (strict) return { kind: 'normal' };
+  if (PROGRESS_TEXT.test(row.status)) return { kind: 'progress' };
+  const extra = row.result.trim();
+  return { kind: 'answer', result: extra && extra !== row.status.trim() ? `${row.status.trim()}\n\n${extra}` : row.status.trim() };
+}
+
 function needs(code: string, reason: string, data?: Record<string, string>): AgentResult {
   return { kind: 'needs_input', code, reason, fields: [code], ...(data ? { data } : {}) };
 }
@@ -532,7 +580,8 @@ export function rowInstruction(scope: Pick<MuseScope, 'agent' | 'museTaskId' | '
     ...(scope.kind === 'connection_test'
       ? []
       : [`If the task needs information from a website, check the live site now; do not reuse results from earlier checks or conversations. In result, include the time you checked.`]),
-    `When finished, set status to completed (result = your answer), failed (result = why), or needs_input (result = your question), and set completed_at to the current date and time (ISO 8601).`,
+    // Observed live (2026-12-05): the answer went into the status column. Say which column gets what.
+    `When finished: the status column gets only one word, completed, failed or needs_input. Your answer (or why it failed, or your question) goes in the result column, never in status. Set completed_at to the current date and time (ISO 8601).`,
   ];
   return [`Somi task ${scope.museTaskId} for Instinct. Rules:`, ...rules.map((r, i) => `${i + 1}. ${r}`), `Task: ${task}`].join('\n');
 }

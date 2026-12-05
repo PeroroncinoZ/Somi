@@ -832,3 +832,17 @@ M7 is the last milestone in IMPLEMENTATION_PLAN.md. What's left is the unverifie
   - **Approval after "Ask before" changes:** a routine's approval covers its steps even under "Ask before: every agent task". Turning that on doesn't revoke saved routines.
   - **The examples' playlist and URLs are placeholders.**
 - **Next steps:** your hand test of Parts 1–4 (PROGRESS "Not yet verified" lists and REGRESSION_CHECKLIST §2–2d). Stella only if that hand test passes.
+
+### Fix — Sera's answer in the status column (2026-12-05, D-071)
+- **Bug (your report):** a read-only Sera lookup stopped with "Row 60 has an unrecognized status …" and "Needs your OK", although Sera had answered. She had written the answer into the status column.
+- **Now:**
+  - Somi reads that as her answer: at once if `completed_at` is set, otherwise after it stays the same for a minute. Progress notes keep waiting, and swapped status/result columns are read the right way round. Connection tests stay strict.
+  - The chat line says "Needs your OK" only for approvals.
+  - The row tells Sera which column gets what.
+  - Your two stopped tasks finish when you press "Check again" on the new build.
+- **Checks:**
+  - `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`. Not re-run: `npm run test:e2e` (only the chat label's text changed in the UI, and no e2e test asserts it).
+  - New tests: `tests/integration/instinct-misplaced-answer.test.ts` (6) covers completed_at set, no completed_at, changing notes, a progress note left for 5 minutes, shifted columns, and recheck of an already-stopped task. `tests/unit/chat-timeline.test.ts` covers the label.
+  - Mutation check: accepting free text at once, no progress guard, no shifted handling, non-strict connection tests, and an always-"OK" label each failed a test.
+- **Not yet verified (needs you):** the next real Sera lookup finishing on its own, and whether the clearer rule stops her writing into status.
+- **Open issue:** follow-up chat about a running task can start a duplicate Sera lookup (D-071).

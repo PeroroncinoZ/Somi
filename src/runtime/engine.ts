@@ -1391,6 +1391,8 @@ export class TaskEngine {
         case 'completed': {
           this.repo.updateStep(step.id, { status: 'succeeded', output_json: JSON.stringify(result.output), consecutive_failures: 0 }, now);
           this.repo.closeWatches(task.id, 'completed', now);
+          const note = z.object({ activityNote: z.string().max(300) }).safeParse(result.output);
+          if (note.success) this.repo.logActivity({ taskId: task.id, stepId: step.id, kind: 'result_read', detail: note.data.activityNote, now });
           const next = this.repo.stepsFor(task.id).find((s) => s.idx > step.idx && s.status === 'pending');
           if (next) {
             this.repo.updateStep(next.id, { run_after: new Date(this.opts.clock.now().getTime() + next.delay_ms).toISOString() }, now);

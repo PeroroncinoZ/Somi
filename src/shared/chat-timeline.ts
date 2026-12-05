@@ -30,12 +30,15 @@ function timeOf(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
+const APPROVAL_CODES = new Set(['approval', 'calendar_approval']);
+
 export function workingStatus(task: TaskView): { status: string; needsYou: boolean } {
   switch (task.status) {
     case 'queued':
       return { status: 'Getting started…', needsYou: false };
     case 'waiting_user':
-      return { status: 'Needs your OK', needsYou: true };
+      // "OK" only when it really is an approval; a question or a check just needs you.
+      return { status: task.inputRequest && APPROVAL_CODES.has(task.inputRequest.code) ? 'Needs your OK' : 'Needs you', needsYou: true };
     case 'paused':
       return { status: 'Paused', needsYou: false };
     case 'waiting_external':

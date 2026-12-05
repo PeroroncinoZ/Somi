@@ -24,12 +24,19 @@ const conversation = () => [
 
 describe('chat timeline', () => {
   it('while a task is open, its handoff and approval messages collapse into one live line that asks for you', () => {
-    const items = buildTimeline(conversation(), [task(T, 'waiting_user')], false);
+    const approval = { code: 'approval', message: 'Approve to add row SOMI-1', choices: [{ id: 'approve', label: 'Approve and send' }] };
+    const items = buildTimeline(conversation(), [task(T, 'waiting_user', { inputRequest: approval })], false);
     expect(items.map((i) => i.kind)).toEqual(['message', 'working']);
     const working = items[1];
     expect(working).toMatchObject({ kind: 'working', taskId: T, status: 'Needs your OK', needsYou: true });
     // No construct plumbing in the chat: the title loses its "Muse:" prefix.
     expect(working).toMatchObject({ detail: "Change the event 'Start CSE 311 Homework 7'" });
+  });
+
+  it('"Needs your OK" only for an approval; a question or a check says "Needs you"', () => {
+    const question = { code: 'instinct_question', message: 'Which section?', choices: [{ id: 'recheck', label: 'Check again' }] };
+    const item = buildTimeline(conversation(), [task(T, 'waiting_user', { inputRequest: question })], false)[1];
+    expect(item).toMatchObject({ kind: 'working', status: 'Needs you', needsYou: true });
   });
 
   it('the live line follows real task state, including the next check time', () => {
