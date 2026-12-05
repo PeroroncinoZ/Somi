@@ -7,7 +7,7 @@
  */
 import Anthropic from '@anthropic-ai/sdk';
 import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
-import { PHRASE_SYSTEM, PLAN_SYSTEM, SUMMARY_SYSTEM } from '../agents/persona';
+import { FOCUS_LINE_SYSTEM, PHRASE_SYSTEM, PLAN_SYSTEM, SUMMARY_SYSTEM } from '../agents/persona';
 import { CLAUDE_MODEL, ModelRequest, PlannerWire, redactForModel, type ModelErrorCode, type ModelResult, type ModelUsage } from '../shared/model';
 
 /** The part of the SDK client Somi uses (tests pass a fake). */
@@ -91,8 +91,8 @@ export class ClaudeService {
       }
       const res = await client.messages.create({
         model: CLAUDE_MODEL,
-        max_tokens: PHRASE_MAX_TOKENS,
-        system: parsed.data.purpose === 'summarize' ? SUMMARY_SYSTEM : PHRASE_SYSTEM,
+        max_tokens: parsed.data.purpose === 'focus_line' ? 400 : PHRASE_MAX_TOKENS,
+        system: parsed.data.purpose === 'summarize' ? SUMMARY_SYSTEM : parsed.data.purpose === 'focus_line' ? FOCUS_LINE_SYSTEM : PHRASE_SYSTEM,
         messages,
         output_config: { effort: 'low' },
       });
@@ -104,7 +104,8 @@ export class ClaudeService {
         .join('')
         .trim();
       if (!text) return fail('invalid_output', 'Claude returned an empty reply.', usage);
-      return { ok: true, output: null, text: text.slice(0, parsed.data.purpose === 'summarize' ? 3000 : 1200), usage };
+      const cap = parsed.data.purpose === 'summarize' ? 3000 : parsed.data.purpose === 'focus_line' ? 300 : 1200;
+      return { ok: true, output: null, text: text.slice(0, cap), usage };
     } catch (err) {
       return classifyError(err);
     }

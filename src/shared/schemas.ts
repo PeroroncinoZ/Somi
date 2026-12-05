@@ -15,6 +15,7 @@ import { DEFAULT_WAKE_SETTINGS, WakeShellStatus, WakeWordSettings } from './wake
 import { DEFAULT_ROUTING, RoutingSettings } from './routing';
 import { DEFAULT_ROUTINES, RoutineSettings } from './routines';
 import { SpotifyShellStatus } from './spotify';
+import { BlockView, FocusView } from './focus';
 
 // ---------------------------------------------------------------------------
 // Identifiers
@@ -297,6 +298,8 @@ export const RuntimeSnapshot = z.object({
   /** D-052: recent Sera heads-ups (newest first) and the watcher's status. */
   headsUps: z.array(HeadsUpView).optional(),
   headsUpWatch: HeadsUpWatchStatus.optional(),
+  /** M9 (D-074): focus rules, session, settings and today's totals per rule site (no URLs). */
+  focus: FocusView.optional(),
   /** M2: model use in the last 24 h and which planner is active (no prompt or reply text). */
   modelUsage: z
     .object({
@@ -356,8 +359,10 @@ export const ShellState = z.object({
       events: z.array(CalloutEvent).max(10),
       /** A Sera heads-up bubble (D-052), shown one at a time; untrusted text. */
       headsUp: HeadsUpView.optional(),
+      /** Somi's own focus-guard line (D-074): a nag, a scolding or the weekly summary. */
+      nag: z.object({ text: z.string().max(1500) }).optional(),
     })
-    .refine((c) => c.events.length > 0 || c.headsUp !== undefined, 'a callout shows task events or a heads-up')
+    .refine((c) => c.events.length > 0 || c.headsUp !== undefined || c.nag !== undefined, 'a callout shows task events, a heads-up or a nag')
     .nullable(),
   /** Companion layout: peeking from a screen edge (Compact, or tucked while you work). */
   companion: z.object({
@@ -373,6 +378,16 @@ export const ShellState = z.object({
   voice: VoiceShellStatus,
   /** "Hey Somi" (D-068): whether the wake-word microphone is open, and why not. */
   wake: WakeShellStatus,
+  /** Focus guard (M9, D-074): the blocking screen's content, polling and per-browser Automation state. */
+  focus: z.object({
+    block: BlockView.nullable(),
+    /** The last block-screen button's outcome ("That tab already moved on…"), or null. */
+    blockNote: z.string().max(300).nullable(),
+    polling: z.boolean(),
+    browsers: z.record(z.string(), z.enum(['unknown', 'ok', 'denied', 'error'])),
+    tickMs: z.number().int().nonnegative().nullable(),
+    note: z.string().max(400).nullable(),
+  }),
   /** The installed app (M7): packaging and login-item status. */
   app: z.object({
     packaged: z.boolean(),

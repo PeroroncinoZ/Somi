@@ -29,6 +29,8 @@ import { SafeStorageSecretStore } from './secret-store';
 import { makeTrustedUrlCheck, registerIpc } from './ipc';
 import { resolveDataDir } from './paths';
 import { RuntimeHost } from './runtime-host';
+import { FocusMonitor } from './focus/monitor';
+import { FocusDirective, FocusOpResult } from '../shared/focus';
 import { ShortcutManager } from './shortcut';
 import { TrayController } from './tray';
 import { TuckTracker } from './tuck';
@@ -327,6 +329,7 @@ async function main(): Promise<void> {
       const events = callouts.onSnapshot(s.tasks);
       callouts.onHeadsUps(s.headsUps ?? []);
       voice.onMessages(s.messages);
+      focusMonitor.setActive(focusAllowed && (s.focus?.active ?? false));
       // A real event brings a tucked Somi back out; otherwise re-check the tuck rule.
       if (events.length > 0 && tuck.release(Date.now())) windows.setTucked(false);
       else checkTuck();
@@ -334,6 +337,43 @@ async function main(): Promise<void> {
     },
     () => publish(),
   );
+
+  // Focus guard (M9, D-074): polls only while a rule or session is on; never in dry-run (e2e) or off macOS.
+  const focusAllowed = process.platform === 'darwin' && !config.desktop.dryRun;
+  let blockNote: string | null = null;
+  const focusMonitor = new FocusMonitor({
+    exec: runScript,
+    idleState: () => powerMonitor.getSystemIdleState(60),
+    ownPid: process.pid,
+    hidden: () => windows.displayMode === 'hidden',
+    observe: async (obs) => {
+      const res = FocusDirective.safeParse(await runtime.request({ method: 'focus.observe', params: obs }).catch(() => null));
+      return res.success ? res.data : null;
+    },
+    allow: async (req) => {
+      const res = FocusOpResult.safeParse(await runtime.request({ method: 'focus.allow', params: req }).catch(() => null));
+      return res.success ? res.data : { ok: false, error: 'Somi could not record that right now.' };
+    },
+    bubble: (text) => {
+      callouts.nag(text, text.includes('\n') ? 20_000 : 9000);
+      publish();
+    },
+    speak: (text) => voice.speakLine(text),
+    showBlock: (_view, bounds) => {
+      windows.showBlock(bounds);
+      publish();
+    },
+    hideBlock: () => {
+      blockNote = null;
+      windows.hideBlock();
+      publish();
+    },
+    blockFocused: () => windows.blockFocused,
+    onStatus: () => publish(),
+    now: () => Date.now(),
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (h) => clearTimeout(h as NodeJS.Timeout),
+  });
 
   // Somi tucks into the screen edge after a long stretch of continuous use.
   // Reads real OS idle time; never a model or decorative loop.
@@ -390,6 +430,7 @@ async function main(): Promise<void> {
       bubble: { side: windows.bubbleSide, composing: windows.composing },
       voice: (voice.setPttStatus(pttShortcut.state), voice.status()),
       wake: wake.update(),
+      focus: { block: focusMonitor.currentBlock, blockNote, ...focusMonitor.status },
       app: appStatus(),
     };
   }
@@ -523,7 +564,11 @@ async function main(): Promise<void> {
     return png ? new Response(new Uint8Array(png), { headers: { 'content-type': 'image/png' } }) : new Response(null, { status: 404 });
   });
   // The wake word pauses while the screen is locked or the Mac sleeps (D-068).
-  for (const ev of ['lock-screen', 'unlock-screen', 'suspend', 'resume'] as const) powerMonitor.on(ev as 'suspend', () => wake.setSystem(ev));
+  for (const ev of ['lock-screen', 'unlock-screen', 'suspend', 'resume'] as const)
+    powerMonitor.on(ev as 'suspend', () => {
+      wake.setSystem(ev);
+      focusMonitor.setSystem(ev);
+    });
   // A reloaded companion has lost its stream: open it again.
   app.on('web-contents-created', (_e, wc) => wc.on('did-finish-load', () => wc.id === companionId() && wake.windowReloaded()));
   // Everything is denied except audio-only capture for a session main armed (push-to-talk, a held mic button, or a wake-word recording),
@@ -760,6 +805,23 @@ async function main(): Promise<void> {
       },
       'app:export-diagnostics': () => exportDiagnostics(),
       'app:delete-all-data': () => deleteAllData(),
+      'focus:update': (req) => runtime.request({ method: 'focus.update', params: req }),
+      'focus:block': async (req) => {
+        let message: string;
+        if (req.action === 'type') {
+          windows.focusBlock();
+          return null;
+        }
+        if (req.action === 'close_tab') message = (await focusMonitor.closeTab()).message;
+        else {
+          const res = req.action === 'snooze' ? await focusMonitor.snooze() : await focusMonitor.school(req.reason);
+          message = res.ok ? res.message : res.error;
+          if (res.ok) callouts.nag(message);
+        }
+        blockNote = focusMonitor.currentBlock ? message : null;
+        publish();
+        return { message };
+      },
       'desktop:apps': async () => desktopAppsView(),
       'desktop:refresh-apps': async () => {
         await appCatalog.refresh();

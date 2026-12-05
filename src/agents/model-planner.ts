@@ -15,6 +15,7 @@ import { planInstinctTask, planMuseTask } from './muse-planner';
 import { COURSE_CALENDAR_KIND, planCourseCalendarLive } from './course-calendar';
 import { parseWorkflowInstruction } from '../shared/course-date';
 import { normalizeUrl, parseBrowserInstruction } from '../shared/desktop';
+import { commandToOp, describeRule, parseFocusInstruction, siteKey, type FocusCommand, type FocusOp } from '../shared/focus';
 import { MAX_INSTRUCTION_LENGTH, museSettingsComplete, sheetSettingsComplete } from '../shared/muse';
 import { PlannerOutput, redactForModel, type ModelBridge, type ModelErrorCode, type ModelResult, type ModelUsage, type PlannerStep } from '../shared/model';
 import type { Preferences } from '../shared/schemas';
@@ -60,6 +61,8 @@ export interface PlanContext {
   recordUsage: (purpose: 'plan' | 'phrase', outcome: string, usage: ModelUsage | undefined) => void;
   /** Sera/Seori requests already running, as code describes them (title and plain status), so the model doesn't plan them again (D-072). */
   running?: string[];
+  /** Focus guard (D-074): the refusal a focus op would get, checked before the reply promises anything. */
+  focus?: { precheck(op: FocusOp): string | null };
 }
 
 /** The note in front of the user's message listing what's already running (D-072). */
@@ -93,6 +96,8 @@ export interface ModelProvider {
   phrase(input: PhraseInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null>;
   /** One reply summarizing a routine's results, or null to keep the code-written one. */
   summarize(input: SummaryInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null>;
+  /** A fresh focus-guard scolding (D-074), or null to use a pre-written line. Code validates it. */
+  focusLine(input: FocusLineInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null>;
 }
 
 /** Agent results go to the model as data only: their own delimiter tags are neutralized, identifiers redacted. */
@@ -104,8 +109,18 @@ function fromPlan(plan: Plan): TurnPlan {
   return plan.kind === 'reply' ? { reply: plan.reply, tasks: [] } : { reply: plan.reply, tasks: [plan] };
 }
 
+/** Everything a fresh focus line may know (D-074): the site's name, minutes and a deadline title. Never a URL. */
+export interface FocusLineInput {
+  site: string;
+  minutes: number | null;
+  deadline: string | null;
+}
+
 export class DeterministicProvider implements ModelProvider {
   readonly kind = 'deterministic' as const;
+  async focusLine(): Promise<string | null> {
+    return null;
+  }
   async plan(ctx: PlanContext): Promise<TurnPlan> {
     return fromPlan(await planDemoRequest(ctx.text, ctx.now, ctx.pacing ?? DEFAULT_PACING, ctx.desktop));
   }
@@ -177,6 +192,29 @@ export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ 
   const tier = tierFor(step, ctx.prefs);
   const instruction = step.instruction.trim();
 
+  if (step.agent === 'desktop' && step.capability === 'focus_rule') {
+    // Parsed and checked by code; the model's words can't loosen a focus session (D-074).
+    const parsed = parseFocusInstruction(instruction);
+    if (!parsed.ok) return { problem: parsed.problem };
+    if (!ctx.focus) return { problem: "The focus guard isn't available right now, so I didn't change anything." };
+    const op = commandToOp(parsed.command);
+    const refused = ctx.focus.precheck(op);
+    if (refused) return { problem: refused };
+    const title = focusTitle(parsed.command);
+    return {
+      plan: {
+        kind: 'task',
+        taskKind: 'desktop',
+        title,
+        reply: '',
+        grantScopes: [],
+        grantSource: 'policy:auto',
+        steps: [{ capability: 'desktop.focus_rule', title, owner: 'desktop', connectionId: 'local', input: { op }, delayMs: 0 }],
+      },
+      tier: 'auto',
+    };
+  }
+
   if (step.agent === 'desktop') {
     let built: Plan;
     if (step.capability === 'open_url') {
@@ -243,6 +281,20 @@ export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ 
   return tier === 'ask' ? { plan, tier } : { plan: { ...plan, grantScopes: scopes, grantSource: policySource(tier, ctx.prefs) }, tier };
 }
 
+/** "Focus: youtube.com: 30 min a day" — what a focus_rule step does, in code's words. */
+export function focusTitle(c: FocusCommand): string {
+  switch (c.action) {
+    case 'add':
+      return `Focus: ${describeRule({ site: c.site, kind: c.kind, limitMin: c.limitMin, schedule: c.schedule })}`;
+    case 'remove':
+      return `Focus: stop limiting ${siteKey(c.site)}`;
+    case 'start_session':
+      return `Focus session: ${c.minutes} min${c.sites.length ? ` (${c.sites.map(siteKey).join(', ')})` : ''}`;
+    case 'end_session':
+      return 'Focus: end the session';
+  }
+}
+
 /** The grant source a policy decision records, so task history shows why it ran without asking. */
 function policySource(tier: Tier, prefs: Preferences): string {
   return prefs.askBefore === 'never' ? 'policy:never_ask' : `policy:${tier}`;
@@ -256,6 +308,7 @@ function policySource(tier: Tier, prefs: Preferences): string {
 export function statusLine(plan: TaskPlan, tier: Tier, readOnly: boolean): string | null {
   if (tier === 'ask') return `• ${plan.title}: waiting for your approval in Tasks.`;
   if (plan.taskKind === COURSE_CALENDAR_KIND) return `• ${plan.title}: running now. Sera looks it up first (read-only); Somi checks the answer before anything is added.`;
+  if (plan.steps[0]?.capability === 'desktop.focus_rule') return `• ${plan.title}.`;
   if (plan.taskKind === 'desktop') return null;
   return `• ${plan.title}: running now${readOnly ? ', read-only' : ''}, no approval needed.`;
 }
@@ -266,7 +319,7 @@ export class ClaudeProvider implements ModelProvider {
   readonly kind = 'claude' as const;
   constructor(private readonly bridge: ModelBridge) {}
 
-  private async call(purpose: 'plan' | 'phrase' | 'summarize', messages: { role: 'user' | 'assistant'; content: string }[], record: PlanContext['recordUsage']): Promise<ModelResult> {
+  private async call(purpose: 'plan' | 'phrase' | 'summarize' | 'focus_line', messages: { role: 'user' | 'assistant'; content: string }[], record: PlanContext['recordUsage']): Promise<ModelResult> {
     const res = await this.bridge.call({ purpose, messages });
     // Usage is kept as plan or phrase (a summary is a phrasing call).
     record(purpose === 'plan' ? 'plan' : 'phrase', res.ok ? 'ok' : res.code, res.ok ? res.usage : res.usage);
@@ -333,6 +386,17 @@ export class ClaudeProvider implements ModelProvider {
     // Approval state is written by code, not the model: only code knows the tier (live finding, D-044).
     const reply = lines.length ? `${routed.reply}\n\n${lines.join('\n')}` : routed.reply;
     return routed.notes.length ? { reply, tasks, notes: routed.notes } : { reply, tasks };
+  }
+
+  async focusLine(input: FocusLineInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null> {
+    if (ctx.modelAllowed()) return null;
+    const content = [
+      `Site: ${redactForModel(input.site).slice(0, 63)}`,
+      `Minutes on it today: ${input.minutes ?? 'not counted'}`,
+      `Nearest deadline: ${input.deadline ? redactForModel(input.deadline).slice(0, 60) : 'none known'}`,
+    ].join('\n');
+    const res = await this.call('focus_line', [{ role: 'user', content }], ctx.recordUsage);
+    return res.ok && res.text ? res.text : null;
   }
 
   async phrase(input: PhraseInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null> {

@@ -5,6 +5,7 @@ import { migration0004 } from './0004_calendar_workflows';
 import { migration0005 } from './0005_heads_ups';
 import { migration0006 } from './0006_message_speech';
 import { migration0007 } from './0007_task_parent';
+import { migration0008 } from './0008_focus';
 
 export interface Migration {
   version: number;
@@ -12,4 +13,4 @@ export interface Migration {
   sql: string;
 }
 
-export const migrations: readonly Migration[] = [migration0001, migration0002, migration0003, migration0004, migration0005, migration0006, migration0007];
+export const migrations: readonly Migration[] = [migration0001, migration0002, migration0003, migration0004, migration0005, migration0006, migration0007, migration0008];

@@ -12,6 +12,7 @@ import { join, resolve } from 'node:path';
 import { _electron as electron, type ElectronApplication, type Page } from 'playwright-core';
 import { afterAll, afterEach, describe, expect, it } from 'vitest';
 import { openDatabase } from '../../src/storage/database';
+import { DEFAULT_ROUTING_RULES } from '../../src/shared/routing';
 import type {} from '../../src/preload/api'; // window.somi typings
 
 const ROOT = resolve(__dirname, '../..');
@@ -339,7 +340,7 @@ describe('Somi desktop shell (built app)', () => {
 
     await chat.getByTestId('tab-settings').click();
     // Settings is grouped behind a bar (General is first); each group shows only its own sections.
-    expect(await chat.getByTestId('settings').getByRole('tab').allTextContents()).toEqual(['General', 'Connections', 'Sera & Seori', 'Voice', 'Automation', 'Desktop', 'Data & privacy']);
+    expect(await chat.getByTestId('settings').getByRole('tab').allTextContents()).toEqual(['General', 'Connections', 'Sera & Seori', 'Voice', 'Automation', 'Focus', 'Desktop', 'Data & privacy']);
     expect(await chat.getByTestId('settings-nav-general').getAttribute('aria-selected')).toBe('true');
     expect(await chat.getByTestId('google-status').count()).toBe(0);
     await chat.getByTestId('settings-nav-connections').click();
@@ -547,7 +548,7 @@ describe('Somi desktop shell (built app)', () => {
     const section = chat.getByTestId('routing-settings');
     await section.waitFor();
     const defaults = await section.getByTestId('routing-rule').count();
-    expect(defaults).toBe(35);
+    expect(defaults).toBe(DEFAULT_ROUTING_RULES.length);
     await chat.getByTestId('routing-try').fill("what's due on gradescope this week");
     await expect.poll(() => chat.getByTestId('routing-verdict').textContent()).toMatch(/Sera \(Instinct\).*gradescope, due/);
     await chat.getByTestId('routing-try').fill('when are office hours');
@@ -619,6 +620,36 @@ describe('Somi desktop shell (built app)', () => {
     await section.getByTestId('routine-step-text').first().fill('example.org');
     await section.getByTestId('routine-cancel-edit').click();
     await expect.poll(() => section.getByTestId('routine-status').nth(2).textContent()).toBe('on');
+    await quit(app);
+  });
+
+  it('focus (D-074): add a rule, start a session, and loosening is refused; no polling in a dry run', async () => {
+    const dataDir = newDataDir();
+    const { app, chat } = await launch(dataDir);
+    await waitFor(() => state(chat), (s) => s.snapshot !== null);
+    await chat.getByTestId('tab-settings').click();
+    await chat.getByTestId('settings-nav-focus').click();
+    const section = chat.getByTestId('focus-settings');
+    await section.waitFor();
+    await chat.getByTestId('focus-add-site').fill('https://www.YouTube.com/');
+    await chat.getByTestId('focus-add-kind').selectOption('daily_limit');
+    await chat.getByTestId('focus-add-limit').fill('30');
+    await chat.getByTestId('focus-add-save').click();
+    await expect.poll(() => section.getByTestId('focus-rule').allTextContents()).toEqual([expect.stringContaining('youtube.com: 30 min a day')]);
+    // A bad site is refused with a reason.
+    await chat.getByTestId('focus-add-site').fill('localhost:8080');
+    await chat.getByTestId('focus-add-save').click();
+    await expect.poll(() => chat.getByTestId('focus-message').textContent()).toMatch(/isn't a website I can watch/);
+
+    await chat.getByTestId('focus-session-sites').fill('reddit.com');
+    await chat.getByTestId('focus-session-start').click();
+    await expect.poll(() => chat.getByTestId('focus-session').textContent()).toMatch(/reddit\.com\. Rules can only get stricter/);
+    await section.getByRole('button', { name: /^Remove / }).click();
+    await expect.poll(() => chat.getByTestId('focus-message').textContent()).toMatch(/Your focus session runs until .*so I can't remove the rule for youtube\.com/);
+    expect(await section.getByTestId('focus-rule').count()).toBe(1);
+    // The monitor never runs in a dry run (tests), so no browser is touched.
+    const st = await state(chat);
+    expect((st.shell as unknown as { focus: { polling: boolean; block: unknown } }).focus).toMatchObject({ polling: false, block: null });
     await quit(app);
   });
 

@@ -37,7 +37,7 @@ export class CalloutController {
   private timer: unknown = null;
   notices: CalloutEvent[] = [];
   /** The banner currently shown (part of app state, so a late-loading window still renders it). */
-  current: { seq: number; events: CalloutEvent[]; headsUp?: HeadsUpView } | null = null;
+  current: { seq: number; events: CalloutEvent[]; headsUp?: HeadsUpView; nag?: { text: string } } | null = null;
   /** Sera heads-ups waiting for the bubble (D-052): shown one at a time, never stacked. */
   private headsUpQueue: HeadsUpView[] = [];
   private headsUpShown = new Set<string>();
@@ -99,6 +99,17 @@ export class CalloutController {
     this.armDismiss();
   }
 
+  /**
+   * Somi's focus-guard line (D-074): shown at once, replacing whatever bubble
+   * is up (a queued heads-up still follows). Hidden mode shows nothing.
+   */
+  nag(text: string, ms = 9000): void {
+    if (this.opts.displayMode() === 'hidden') return;
+    this.current = { seq: ++this.seq, events: [], nag: { text } };
+    this.surface.show({ events: [] });
+    this.armDismiss(ms);
+  }
+
   /** The user opened a task (callout click or chat notice). */
   open(taskId: string): void {
     this.notices = this.notices.filter((n) => n.taskId !== taskId);
@@ -141,13 +152,13 @@ export class CalloutController {
     }, this.opts.unseenDoneMs ?? UNSEEN_DONE_MS);
   }
 
-  private armDismiss(): void {
+  private armDismiss(ms?: number): void {
     if (this.timer !== null) (this.opts.clearTimer ?? clearTimeout)(this.timer as ReturnType<typeof setTimeout>);
     this.timer = (this.opts.setTimer ?? setTimeout)(() => {
       this.timer = null;
       this.current = null;
       this.surface.hide();
       this.pumpHeadsUps(); // the next queued heads-up, one at a time
-    }, this.opts.dismissAfterMs ?? 8000);
+    }, ms ?? this.opts.dismissAfterMs ?? 8000);
   }
 }

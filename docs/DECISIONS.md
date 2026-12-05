@@ -694,3 +694,59 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
   - The Agents tab's settings link opens Sera & Seori, and the shortcut warning opens General.
   - The bar is a WAI-ARIA tablist (arrow keys move between groups).
 - **Not changed:** no setting was added, removed or renamed. In-app text that says "Settings → Model", "Settings → Muse bridge" and so on still names the section heading, now one click deeper.
+
+## D-074 — Focus guard: site limits, nagging and a blocking screen (M9)
+**Date:** 2026-12-05 · **Status:** accepted (user-scoped milestone).
+
+- **Scope:** nag plus blocking screen only. No strict mode and no browser extension.
+- **Later option (not built): strict mode.** Somi would close the blocked tab itself after the blocking screen has been ignored for a while. It would reuse the Close tab script (re-read, then close only an unchanged URL). Left out because closing a tab without the user's click is a step up in Apple Events control, and the user scoped M9 to nag + screen.
+- **Where the code lives:**
+  - The runtime (`src/runtime/focus-guard.ts`, the only DB writer) owns rules, the session, usage, escalation and unlocks.
+  - Main (`src/main/focus/monitor.ts`) only observes and acts: frontmost app, active tab, idle state, bubble, speech, blocking window. It sends one observation per tick (`focus.observe`) and gets back a directive (`{bubble, speak, block}`). No model loop.
+- **How the site is known:**
+  - **Frontmost app:** `/usr/bin/lsappinfo front`, then `lsappinfo info -only bundleid -only pid`. No Accessibility permission. About 5 ms per pair.
+  - **The tab:** read with one fixed AppleScript per browser (`src/main/focus/browsers.ts`), run with execFile. No script text is built at run time. The only run-time value, the URL a Close tab must still match, is passed as argv.
+  - **Polling:** every 5 s, or every 1 s while the blocking screen is up. Only while an enabled rule or a session exists (`FocusView.active`). Never in a desktop dry run (the e2e tests) or off macOS.
+  - **Not counted:** idle over 60 s (`powerMonitor.getSystemIdleState(60)`), a locked screen, or sleep. A gap of more than 10 s between observations adds at most 10 s.
+- **Browsers:**
+  - **Chrome:** verified live on this Mac (2026-12-05). Reading the URL, private mode and window bounds works in both a normal and an incognito window. Close tab closes a matching tab and refuses one whose URL changed.
+  - **Brave:** same Chromium scripting dictionary (checked against Chrome's sdef), not run live.
+  - **Edge, Vivaldi and Arc:** not installed here. Community scripts document `URL of active tab of front window`. Mode and bounds are wrapped in `try`. Without bounds, the blocking screen covers the display under the pointer.
+  - **Firefox and Safari:** listed as "not supported".
+- **CPU (measured on this Mac):**
+  - One osascript read costs about 49 ms of CPU (10 runs: 0.35 s user + 0.14 s sys) and about 200 ms wall time.
+  - At 5 s ticks that's roughly 1% of one core, only while a supported browser is in front with a rule on. During a blocking screen (1 s ticks) it's about 5%.
+  - Judged not noticeable, so spawn-per-check stays. A long-running osascript/JXA process is the fallback if that changes.
+- **Rules and storage (migration 0008):**
+  - **Matching:** host = domain or ends in "." + domain, plus an optional path prefix matched at a segment boundary. Input is normalized: no scheme, "www." or trailing slash, lowercased.
+  - **Usage:** seconds per *rule site* per local day. Only sites with a rule are counted, which is narrower than "per domain" and more private. Kept 30 days.
+  - **Unlocks:** "5 more minutes" and "for school" are stored by day, with the reason. No time of day.
+  - **Never stored:** URLs, titles or visit times.
+  - **The local day:** computed from the wall clock in the preferences' time zone, so DST days work.
+  - **Schedules:** a range whose end is before its start runs past midnight and belongs to the day it starts.
+- **Focus sessions only tighten:**
+  - Code (`looseningReason`) refuses removing or turning off an enabled rule, raising a limit, and shortening a schedule (checked minute by minute). It also refuses allowing more snoozes and ending the session early.
+  - Adding rules, lowering limits, widening schedules and extending the session are allowed. Extending merges sites and keeps the later end.
+  - So `end_session` is always refused while a session runs; it only explains.
+  - Settings and the planner share one path (`FocusGuard.apply`). Delete all Somi data still removes everything.
+- **Escalation:**
+  - **Stages:** a bubble 5 min before a daily limit (once per site per day). At the limit, on an always-blocked site or during a schedule or session: a bubble, plus a spoken line at most once per 10 min. Still there 30 s later: the blocking screen.
+  - **Deviation:** leaving and coming back within 60 s continues the same episode, so flipping tabs doesn't buy a fresh 30 s each time. Re-entering later starts at stage 2 as specified.
+  - **"Nothing while Somi is Hidden":** read as no bubble, no speech and no blocking screen. Usage still counts.
+  - **Private windows:** count toward totals and are blocked, but create no "Blocked <site>" activity entry.
+- **Blocking screen:**
+  - **The window:** frameless, transparent and non-focusable, at the `screen-saver` level, with `setVisibleOnAllWorkspaces(true, {visibleOnFullScreen: true})`. It sits at the front window's AppleScript bounds; those coordinates match Electron's: a Chrome window on a display above the main one reported y = −1050.
+  - **Typing a reason:** makes it focusable until it loses focus. While it has focus, the monitor holds its state.
+  - **Close tab:** re-reads the URL and checks it against the blocked site in main. The script then closes the active tab only if its URL still equals argv, compared case-sensitively.
+  - **Unlocks:** "5 more minutes" is 2 per site per day by default (0–5 in Settings). "For school" takes a reason of at most 200 characters, unlocks for 15 minutes, and appears in the weekly summary.
+- **Lines:**
+  - **Pre-written:** 30 code-owned lines per stage with {site}, {minutes} and {deadline}. A line is used only when its slots have values, and never the same one twice in a row.
+  - **{deadline}:** the nearest upcoming course date Somi validated, or a heads-up whose time starts with a date. Title and day only.
+  - **"Write fresh lines with Claude"** (off by default): used for stage 2 and 3 only, through the existing broker with effort low (purpose `focus_line`). It sends only the site's first label (e.g. "youtube"), minutes and the deadline title. The reply must be one line of at most 160 characters with no links or markup; otherwise, after a 4 s timeout, or on an error, a pre-written line is used.
+  - **Speech:** goes through the existing ElevenLabs queue with its own toggle, "Speak scoldings aloud" (on by default).
+- **Weekly summary:** Sunday from 18:00 local, once, on the first check after that. It shows each site's total for the last 7 days, the change from the 7 before, and the "for school" reasons. It's a bubble and is also kept as a chat message, since a bubble disappears.
+- **Planner:**
+  - **Capability:** `desktop focus_rule` (tier AUTO). The instruction is parsed by code; unknown keys or values are refused.
+  - **Checked before the reply:** the reply's status line is written only after a dry run (`precheck`, a SAVEPOINT rolled back), so the reply never promises a change code will refuse. The step applies it, and the session lock is checked again there.
+  - **Routing:** the persona has a routing line, and the table gets `block <site>`, `limit <site>`, `focus session`, `focus mode` → desktop. A `focus_rule` step is never re-routed by the table, because focus requests name sites the table maps to agents ("no more instagram" would otherwise become a Seori lookup).
+- **Privacy:** activity entries say "Blocked <site>". Diagnostics carry rule counts, polling and per-browser permission state only: no domains, usage or reasons. The Apple Events usage string now names browsers (and Spotify, which it had missed).

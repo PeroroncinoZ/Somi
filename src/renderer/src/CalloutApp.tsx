@@ -6,7 +6,7 @@ import { CONSTRUCT_NAME } from './character/FaceCard';
 import { useReducedMotion } from './character/useReducedMotion';
 import { useAppState } from './useAppState';
 import { Portrait } from './Portrait';
-import { HeadsUpBubble } from './SpeechBubble';
+import { HeadsUpBubble, SpeechBubble } from './SpeechBubble';
 
 const HEADLINE: Record<CutinKind, string> = {
   done: 'Done',
@@ -40,6 +40,7 @@ export function CalloutApp() {
   const show = app?.shell.callout ?? null;
   const seq = show?.seq ?? 0;
 
+  if (show?.nag) return <FocusNag key={seq} text={show.nag.text} reduced={reduced} />;
   if (show?.headsUp) return <CalloutHeadsUp key={seq} item={show.headsUp} reduced={reduced} />;
   const events = show?.events ?? [];
   const first = events[0];
@@ -89,6 +90,17 @@ function CalloutHeadsUp({ item, reduced }: { item: HeadsUpView; reduced: boolean
   return (
     <div className={`callout-sb ${reduced ? 'still' : ''}`} data-testid="callout" data-kind="heads-up" data-heads-up={item.id}>
       <HeadsUpBubble item={item} compact onClose={() => void window.somi.dismissCallout(null)} />
+    </div>
+  );
+}
+
+/** Somi's focus-guard line (D-074): a nag, a scolding or the weekly summary. Never focusable. */
+function FocusNag({ text, reduced }: { text: string; reduced: boolean }) {
+  return (
+    <div className={`callout-sb ${reduced ? 'still' : ''}`} data-testid="callout" data-kind="focus">
+      <SpeechBubble speaker="somi" tail="none" onClose={() => void window.somi.dismissCallout(null)} testId="focus-nag">
+        <div className="sb-text compact focus-nag-text">{text}</div>
+      </SpeechBubble>
     </div>
   );
 }

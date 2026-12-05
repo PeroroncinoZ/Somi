@@ -342,6 +342,18 @@ export class VoiceService {
     void this.pump();
   }
 
+  /**
+   * A focus-guard line (D-074), spoken because "Speak scoldings aloud" is on
+   * (separate from Speak replies). Same queue, so it never talks over a reply.
+   */
+  speakLine(text: string): void {
+    const clean = sanitizeForSpeech(text);
+    if (!clean) return;
+    this.queue.push({ id: `focus_${this.deps.now().getTime()}`, text: clean });
+    if (this.queue.length > 3) this.queue.shift();
+    void this.pump();
+  }
+
   private async pump(): Promise<void> {
     if (this.speakingId || this.session) return;
     const next = this.queue.shift();

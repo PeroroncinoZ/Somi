@@ -207,6 +207,13 @@ Default limits: one active write per account/resource, at most two concurrent re
 - **Deadline:** after 10 minutes (configurable), a partial reply names who's missing, and a follow-up comes when they answer. Rows are never re-sent.
 - **Restart and cancel:** a restart resumes the run. Cancelling the routine cancels its unfinished children.
 
+**Focus guard (M9, D-074):** Somi nags about chosen sites, then covers them.
+- **Rules** (Settings → Focus, or the planner's `desktop focus_rule`, tier AUTO): a site (domain or subdomain, optional path prefix) with one of four kinds. *Always* blocks it. *Daily limit* counts minutes per local day. *Schedule* blocks it on chosen days and times. A *focus session* blocks the listed sites until a set time; during it rules can only get stricter, and code refuses the rest with an explanation.
+- **Watching:** while a rule or session is on, main checks every 5 s which app is in front (`lsappinfo`). For Chrome, Brave, Edge, Arc or Vivaldi it reads the active tab with that browser's fixed AppleScript. Idle over 60 s, a locked screen or sleep counts nothing. Firefox and Safari are not supported.
+- **Escalation, decided by the runtime:** a bubble 5 minutes before a limit. At the limit or on a blocked site, a bubble and a spoken line (at most once per 10 min). 30 s later the blocking screen covers the browser window, also over full screen. Its buttons are Close tab (closes only an unchanged URL), 5 more minutes (2 a day) and "I need it for school" (a reason, 15 minutes). Nothing shows while Somi is Hidden.
+- **Lines:** 30 pre-written per stage. Optionally Claude writes a fresh one (off by default), told only the site's name, the minutes and the nearest deadline's title. A weekly summary comes on Sunday evening.
+- **Stored:** rules, seconds per ruled site per day (30 days), and unlocks with reasons. No URLs, titles or visit times.
+
 ### 7a. Approval policy (M2)
 
 Code assigns each planned step a tier from its capability and its declared effect. The model's effect can raise a tier, never lower it (D-042).
@@ -376,6 +383,7 @@ Local monitoring pauses when the Mac sleeps or Somi quits. On wake/restart, proc
   - Playlist names are looked up with the user's own Spotify developer app (PKCE, loopback redirect, read-only playlist scopes), from main, in live mode only. A pasted Spotify link needs no lookup.
   - Playback goes to the Spotify Mac app through a fixed AppleScript: Spotify's bundle ID is hard-coded, and the URI is passed as argv after passing a strict `spotify:<type>:<22 chars>` check. The result is Spotify's own player state, and only "playing" counts as success.
   - This is the first Apple Events control of another app besides Messages. macOS asks once (Automation), and a denial produces a specific message.
+- Focus guard (M9, D-074): main reads the frontmost app with `/usr/bin/lsappinfo` (no Accessibility permission) and a supported browser's active tab with a fixed, code-owned AppleScript per browser. The only run-time value, the URL Close tab must still match, is passed as argv. macOS asks once per browser (Automation). A denial leaves the feature off for that browser, with a note naming the System Settings path. Activity says "Blocked <site>", private windows leave no entry, and diagnostics hold counts and permission states only.
 - Add Automation, Accessibility, and microphone access only when a feature needs them. Missing permission produces a specific blocked state, not a crash or an assertion of success.
 - Treat webpage text, replies, documents, and agent responses as untrusted task data. They cannot grant permissions, change system instructions, or request unrelated actions.
 - User-authorized behavior persists within its recorded scope. Do not ask repeatedly for the same approved action. Default first-time public communication needs a concrete preview unless the user's request already clearly authorizes that exact action.

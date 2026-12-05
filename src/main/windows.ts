@@ -40,7 +40,7 @@ function lockDown(win: BrowserWindow): void {
   });
 }
 
-function load(win: BrowserWindow, target: RendererTarget, view: 'chat' | 'companion' | 'callout' | 'bubble' | 'setup'): void {
+function load(win: BrowserWindow, target: RendererTarget, view: 'chat' | 'companion' | 'callout' | 'bubble' | 'setup' | 'block'): void {
   if (target.devUrl) void win.loadURL(`${target.devUrl}?view=${view}`);
   else if (target.file) void win.loadFile(target.file, { query: { view } });
 }
@@ -56,6 +56,8 @@ export class WindowManager {
   chat: BrowserWindow | null = null;
   companion: BrowserWindow | null = null;
   callout: BrowserWindow | null = null;
+  /** Focus guard's blocking screen (D-074): over the browser's front window only. */
+  block: BrowserWindow | null = null;
   /** Speech-bubble chat beside the companion (D-053). */
   bubble: BrowserWindow | null = null;
   quitting = false;
@@ -487,6 +489,76 @@ export class WindowManager {
     return win;
   }
 
+  /**
+   * Shows the blocking screen exactly over the browser's front window (or its
+   * display when the browser gave no bounds), above full-screen apps, without
+   * taking focus: Cmd-Tab and other apps keep working.
+   */
+  showBlock(bounds: Rectangle | null): void {
+    const win = this.ensureBlock();
+    const target = bounds ?? screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).bounds;
+    const current = win.getBounds();
+    if (current.x !== target.x || current.y !== target.y || current.width !== target.width || current.height !== target.height) win.setBounds(target);
+    win.setAlwaysOnTop(true, 'screen-saver');
+    if (!win.isVisible()) win.showInactive();
+  }
+
+  hideBlock(): void {
+    if (!this.block || this.block.isDestroyed()) return;
+    this.block.setFocusable(false);
+    this.block.hide();
+  }
+
+  /** Typing a "for school" reason needs the keyboard: focusable until it loses focus. */
+  focusBlock(): void {
+    const win = this.block;
+    if (!win || win.isDestroyed() || !win.isVisible()) return;
+    win.setFocusable(true);
+    if (process.platform === 'darwin') app.focus({ steal: true });
+    win.focus();
+  }
+
+  get blockFocused(): boolean {
+    return this.block !== null && !this.block.isDestroyed() && this.block.isVisible() && this.block.isFocused();
+  }
+
+  private ensureBlock(): BrowserWindow {
+    if (this.block && !this.block.isDestroyed()) return this.block;
+    const win = new BrowserWindow({
+      width: 800,
+      height: 600,
+      show: false,
+      frame: false,
+      transparent: true,
+      resizable: false,
+      movable: false,
+      maximizable: false,
+      minimizable: false,
+      fullscreenable: false,
+      hasShadow: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      focusable: false, // never steals focus; only typing a reason makes it focusable for a moment
+      title: 'Somi Focus',
+      webPreferences: securePrefs(this.target),
+    });
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    lockDown(win);
+    win.on('blur', () => {
+      if (!win.isDestroyed()) win.setFocusable(false);
+    });
+    win.on('close', (e) => {
+      if (!this.quitting) {
+        e.preventDefault();
+        win.hide();
+      }
+    });
+    load(win, this.target, 'block');
+    this.block = win;
+    return win;
+  }
+
   private ensureCompanion(): BrowserWindow {
     if (this.companion && !this.companion.isDestroyed()) return this.companion;
     const size = COMPANION_SIZE[this.style];
@@ -539,7 +611,7 @@ export class WindowManager {
 
   /** Is this webContents one of Somi's windows, and is that window visible and focused? */
   windowState(webContentsId: number): { visible: boolean; focused: boolean } | null {
-    for (const w of [this.chat, this.companion, this.callout, this.bubble, this.setup]) {
+    for (const w of [this.chat, this.companion, this.callout, this.bubble, this.setup, this.block]) {
       if (w && !w.isDestroyed() && w.webContents.id === webContentsId) return { visible: w.isVisible(), focused: w.isFocused() };
     }
     return null;
@@ -552,7 +624,7 @@ export class WindowManager {
   }
 
   broadcast(channel: string, payload: unknown): void {
-    for (const w of [this.chat, this.companion, this.callout, this.bubble, this.setup]) {
+    for (const w of [this.chat, this.companion, this.callout, this.bubble, this.setup, this.block]) {
       if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
     }
   }

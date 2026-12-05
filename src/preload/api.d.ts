@@ -1,6 +1,7 @@
 import type { IpcResult } from '../shared/ipc';
 import type { DisplayMode, PreferencesPatch } from '../shared/schemas';
 import type { RoutineOp } from '../shared/routines';
+import type { BlockAction, FocusOp } from '../shared/focus';
 
 /** The only surface the renderer has into the app (window.somi). */
 export interface SomiApi {
@@ -14,6 +15,10 @@ export interface SomiApi {
   updateRoutines(op: RoutineOp): Promise<IpcResult>;
   /** Runs a saved routine now (it still needs its approval). */
   runRoutine(id: string): Promise<IpcResult>;
+  /** Settings → Focus (D-074): the runtime refuses loosening during a focus session. */
+  updateFocus(op: FocusOp): Promise<IpcResult>;
+  /** The blocking screen's buttons. */
+  focusBlock(action: BlockAction): Promise<IpcResult>;
   setDisplayMode(mode: DisplayMode): Promise<IpcResult>;
   setShortcut(accelerator: string): Promise<IpcResult>;
   openChat(): Promise<IpcResult>;

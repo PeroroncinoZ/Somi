@@ -9,6 +9,7 @@ import { WakeSendRequest, WakeSendResult } from './messages';
 import { ModelRequest, ModelResult } from './model';
 import { PreferencesPatch, RuntimeSnapshot, TaskId } from './schemas';
 import { RoutineId, RoutineOp } from './routines';
+import { FocusAllow, FocusObservation, FocusOp } from './focus';
 
 export const RuntimeRequest = z.discriminatedUnion('method', [
   z.object({ method: z.literal('snapshot'), params: z.object({}).strict() }),
@@ -18,6 +19,10 @@ export const RuntimeRequest = z.discriminatedUnion('method', [
   z.object({ method: z.literal('task.resolve'), params: z.object({ taskId: TaskId, choice: z.string().regex(/^[a-z_]{2,32}$/) }).strict() }),
   z.object({ method: z.literal('routines.update'), params: RoutineOp }),
   z.object({ method: z.literal('routines.run'), params: z.object({ id: RoutineId }).strict() }),
+  /** Focus guard (D-074): what's on screen → a directive; Settings changes; the block screen's unlock buttons. */
+  z.object({ method: z.literal('focus.observe'), params: FocusObservation }),
+  z.object({ method: z.literal('focus.update'), params: FocusOp }),
+  z.object({ method: z.literal('focus.allow'), params: FocusAllow }),
 ]);
 export type RuntimeRequest = z.infer<typeof RuntimeRequest>;
 

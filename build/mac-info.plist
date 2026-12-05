@@ -10,6 +10,6 @@
   <key>NSMicrophoneUsageDescription</key>
   <string>Somi listens only while you hold the push-to-talk shortcut or the mic button, and sends that recording to ElevenLabs to turn it into text. Somi keeps no audio.</string>
   <key>NSAppleEventsUsageDescription</key>
-  <string>Somi asks Messages to send Sera's wake message, only if you chose the iMessage doorbell in Settings. Somi sends nothing else and reads no messages.</string>
+  <string>Somi asks Messages to send Sera's wake message (only with the iMessage doorbell), Spotify to play what you ask for, and your browser for the active tab's address while a Focus rule is on (and to close that tab when you press Close tab). Somi reads no messages and stores no addresses.</string>
 </dict>
 </plist>

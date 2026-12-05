@@ -46,6 +46,13 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
     description: 'Open a web page (or just the browser) in a normal window of a browser the user named. instruction = "url=<http(s) url or empty>; browser=<browser name>".',
     baseTier: 'auto',
   },
+  {
+    agent: 'desktop',
+    capability: 'focus_rule',
+    description:
+      'Block or limit websites in the user\'s browser, or start a focus session (Somi nags, then covers the site). instruction = "action=add|remove|start_session|end_session; site=<domain>; limit_min=<n>; schedule=<days hh:mm-hh:mm>; minutes=<n>". add: one site, plus limit_min for a daily limit or schedule (e.g. "mon-fri 09:00-17:00") for set hours, neither for always blocked. remove: one site. start_session: minutes, and site as a comma-separated list (empty → the sites the user already limits). Leave out fields that don\'t apply.',
+    baseTier: 'auto',
+  },
   { agent: 'muse', capability: 'connection_test', description: 'Check that Seori (Muse) answers through the task sheet. instruction = "".', baseTier: 'auto' },
   {
     agent: 'muse',

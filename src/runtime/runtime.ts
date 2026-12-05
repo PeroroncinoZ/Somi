@@ -116,6 +116,7 @@ export function createRuntime(opts: RuntimeOptions): Runtime {
     // Demo mode never gets a model bridge, so it can never construct or call a model client.
     model: mode === 'live' ? opts.model : undefined,
     pacing: opts.pacing,
+    random: opts.random,
     autoSchedule: opts.autoSchedule,
     randomBytes: opts.randomBytes,
     onChange: opts.onChange,

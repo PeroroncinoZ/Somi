@@ -9,6 +9,7 @@ import { AudioMime, MAX_AUDIO_BYTES, MAX_RECORDING_MS } from './voice';
 import { SpotifyClientId } from './spotify';
 import { WakeWordSettings } from './wake';
 import { RoutineId, RoutineOp } from './routines';
+import { BlockAction, FocusOp } from './focus';
 
 export const ChatSendRequest = z.object({ text: z.string().trim().min(1).max(4000) }).strict();
 export const TaskControlRequest = z
@@ -106,6 +107,10 @@ export const ipcRequestSchemas = {
   'app:export-diagnostics': EmptyRequest,
   /** Main asks for confirmation in a native dialog, then wipes the data folder and relaunches. */
   'app:delete-all-data': EmptyRequest,
+  /** Settings → Focus (D-074): rules, sessions and options; the runtime applies the focus-session lock. */
+  'focus:update': FocusOp,
+  /** The blocking screen's buttons: Close tab (re-checked in main), 5 more minutes, typing and sending a "for school" reason. */
+  'focus:block': BlockAction,
 } as const;
 
 export type IpcChannel = keyof typeof ipcRequestSchemas;

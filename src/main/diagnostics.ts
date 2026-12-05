@@ -71,6 +71,16 @@ export function buildDiagnostics(input: DiagnosticsInput): Record<string, unknow
       shortcut: { registered: shell.shortcut.registered },
       adapters: (snapshot?.connections ?? []).map((c) => ({ id: c.id, mode: c.mode })),
       headsUpWatch: snapshot?.headsUpWatch ? { state: snapshot.headsUpWatch.state, lastCheckAt: snapshot.headsUpWatch.lastCheckAt } : null,
+      // Focus guard (D-074): counts and states only; no domains, usage or "for school" reasons.
+      focus: {
+        polling: shell.focus.polling,
+        blocking: shell.focus.block !== null,
+        browsers: Object.fromEntries(Object.entries(shell.focus.browsers).map(([id, st]) => [id.replace(/[^A-Za-z0-9.]/g, ''), word(st, ['unknown', 'ok', 'denied', 'error'])])),
+        tickMs: shell.focus.tickMs,
+        rules: snapshot?.focus?.rules.length ?? 0,
+        rulesOn: snapshot?.focus?.rules.filter((r) => r.enabled).length ?? 0,
+        sessionActive: Boolean(snapshot?.focus?.session),
+      },
     },
     settings: p
       ? {

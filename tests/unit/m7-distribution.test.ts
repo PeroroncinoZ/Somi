@@ -26,6 +26,8 @@ const SECRETS = {
   transcript: 'SEEDED-TRANSCRIPT when is my midterm',
   result: 'SEEDED-AGENT-RESULT the code is 482913',
   title: 'SEEDED-TITLE Email Professor Smith',
+  site: 'seededfocussite.com',
+  reason: 'SEEDED-REASON reading for lab',
 };
 
 function shell(over: Partial<ShellState> = {}): ShellState {
@@ -51,6 +53,14 @@ function shell(over: Partial<ShellState> = {}): ShellState {
       ptt: { accelerator: 'Alt+Space', registered: true, error: null }, usage: { month: '2026-12', ttsChars: 10, sttSeconds: 3 },
     },
     wake: { state: 'listening', reason: null, micOpen: true, cpu: { detector: 1.2, window: 3.4 } },
+    focus: {
+      block: { site: { domain: SECRETS.site, path: null }, label: SECRETS.site, line: `Off ${SECRETS.site}`, reason: 'limit', snoozesLeft: 1 },
+      blockNote: `${SECRETS.reason} on ${SECRETS.site}`,
+      polling: true,
+      browsers: { 'com.google.Chrome': 'ok' },
+      tickMs: 40,
+      note: `Automation denied for ${SECRETS.site}`,
+    },
     app: { packaged: true, version: '0.1.0', launchAtLogin: false, loginItemSupported: true, loginItemNote: null, artInstalled: false },
     ...over,
   };
@@ -84,6 +94,13 @@ function snapshot(): RuntimeSnapshot {
     connections: [{ id: 'muse-bridge', label: 'Muse', mode: 'live', reason: `sheet ${SECRETS.sheet}`, capabilities: [] }],
     characterState: 'idle',
     headsUpWatch: { state: 'error', message: `Tab missing in ${SECRETS.sheet}`, lastCheckAt: now, nextCheckAt: null },
+    focus: {
+      rules: [{ id: 'fr_seeded1', site: { domain: SECRETS.site, path: null }, kind: 'daily_limit', enabled: true, limitMin: 30, schedule: null }],
+      session: { sites: [{ domain: SECRETS.site, path: null }], startedAt: now, endsAt: now },
+      settings: { speakAloud: true, freshLines: false, snoozesPerDay: 2 },
+      today: [{ site: SECRETS.site, seconds: 600 }],
+      active: true,
+    },
   } as RuntimeSnapshot;
 }
 

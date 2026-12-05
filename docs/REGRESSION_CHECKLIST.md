@@ -50,7 +50,7 @@ Run this on the installed `/Applications/Somi.app` after a rebuild, before relyi
 - [ ] Run `ANTHROPIC_API_KEY=… npm run eval:routing` in your own terminal and record the pass rate in PROGRESS.
 
 ## 1b. Settings bar (D-073)
-- [ ] Settings shows the bar: General, Connections, Sera & Seori, Voice, Automation, Desktop, Data & privacy. Each group shows only its own settings, and the bar stays at the top while you scroll.
+- [ ] Settings shows the bar: General, Connections, Sera & Seori, Voice, Automation, Focus, Desktop, Data & privacy. Each group shows only its own settings, and the bar stays at the top while you scroll.
 - [ ] Pick Automation, switch to Chat and back: still Automation. Agents → the settings link opens Sera & Seori.
 
 ## 2d. Routines (D-070)
@@ -97,6 +97,23 @@ Run this on the installed `/Applications/Somi.app` after a rebuild, before relyi
 - [ ] A name matching two of your playlists: Somi asks which one, and nothing plays.
 - [ ] Paste a Spotify playlist link after "play": it plays, even in demo mode.
 - [ ] Deny Automation (System Settings → Privacy & Security → Automation): Somi says where to allow it, and doesn't claim it's playing.
+
+## 8c. Focus guard (D-074)
+Use a harmless site (example.com) and Chrome. Remove the rules afterwards.
+- [ ] Settings → Focus: add example.com, "Daily limit", 1 minute. The rule shows "example.com: 1 min a day"; polling says on.
+- [ ] Open example.com in Chrome. The first time, macOS asks whether Somi may control Chrome; allow it. Settings → Focus shows Chrome as allowed.
+- [ ] After about a minute: a bubble, and a spoken line if "Speak scoldings aloud" is on.
+- [ ] About 30 s later the blocking screen covers the Chrome window (on the display Chrome is on). Switch to another app: it goes away. Come back: it returns within about a second.
+- [ ] "5 more minutes": the screen goes, and returns after 5 minutes. After two, the button says none are left.
+- [ ] "I need it for school": type a reason, Unlock. The site is usable for 15 minutes.
+- [ ] Close tab closes the example.com tab and nothing else. Switch to another tab first and press it: it says the tab moved on.
+- [ ] Repeat in a full-screen Chrome window (green button): the screen shows over it.
+- [ ] Repeat in an incognito window: it works, and Activity has no "Blocked example.com" entry. In a normal window Activity says "Blocked example.com".
+- [ ] Hide Somi: no bubble, voice or screen while hidden.
+- [ ] Deny Automation for Chrome (System Settings → Privacy & Security → Automation): Settings → Focus says where to allow it; nothing else breaks.
+- [ ] Start a 30-minute focus session with example.com. Try to remove the rule, raise the limit or end the session, in Settings and by asking Somi: each is refused with the end time. Adding a rule works.
+- [ ] Say "block youtube.com on weekdays 9:00-17:00" to Somi: the rule appears with that schedule.
+- [ ] Export diagnostics: no domains or reasons. Delete all Somi data removes the rules.
 
 ## 9. Launch at login
 - [ ] Settings → Setup and data → "Open Somi when I log in". Log out and back in, and Somi opens. If macOS asks, approve it in System Settings → General → Login Items.

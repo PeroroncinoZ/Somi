@@ -57,6 +57,8 @@ function setup() {
     'app:set-login-item': vi.fn(() => null),
     'app:export-diagnostics': vi.fn(() => null),
     'app:delete-all-data': vi.fn(() => null),
+    'focus:update': vi.fn(() => null),
+    'focus:block': vi.fn(() => null),
   } satisfies IpcHandlers;
   const dispatch = createIpcDispatcher(handlers, makeTrustedUrlCheck(RENDERER, null));
   return { handlers, dispatch };
@@ -124,6 +126,14 @@ describe('renderer → main IPC boundary', () => {
     ['an approval sent by the renderer', 'routines:update', { op: 'save', approve: true, draft: { id: null, name: 'x', enabled: true, triggers: ['go'], steps: [], approval: { stepsHash: 'a'.repeat(28), approvedAt: '2026-12-03T00:00:00.000Z' } } }],
     ['an unknown routine command', 'routines:update', { op: 'run_shell', id: 'rt_ab' }],
     ['a malformed routine id', 'routines:run', { id: '../rt' }],
+    // Focus guard (D-074)
+    ['a focus rule with an unknown kind', 'focus:update', { op: 'add', site: 'youtube.com', kind: 'forever' }],
+    ['a focus session longer than 12 hours', 'focus:update', { op: 'start_session', sites: ['youtube.com'], minutes: 100_000 }],
+    ['a script smuggled into a focus op', 'focus:update', { op: 'end_session', script: 'tell application "Finder"' }],
+    ['a renderer-chosen URL to close', 'focus:block', { action: 'close_tab', url: 'https://youtube.com/' }],
+    ['a "for school" reason over 200 characters', 'focus:block', { action: 'school', reason: 'x'.repeat(201) }],
+    ['an empty "for school" reason', 'focus:block', { action: 'school', reason: '   ' }],
+    ['a renderer-chosen snooze length', 'focus:block', { action: 'snooze', minutes: 60 }],
     // Spotify (D-065)
     ['a malformed Spotify Client ID', 'spotify:set-client', { clientId: 'abc; rm -rf ~' }],
     ['a Spotify client secret smuggled in', 'spotify:set-client', { clientId: '0123456789abcdef0123456789abcdef', clientSecret: 'shh' }],

@@ -54,6 +54,8 @@ import { digest, idempotencyKey, type IdGenerator } from './ids';
 import { checkGrant } from './permissions';
 import { Repository, type StepRow, type TaskRow } from './repository';
 import { assertTransition } from './state-machine';
+import { FocusGuard } from './focus-guard';
+import { FocusOp } from '../shared/focus';
 
 /** A desktop step's stored input → the request main validates again. */
 function desktopRequestFor(capability: string, input: Record<string, unknown>): unknown {
@@ -98,6 +100,8 @@ export interface EngineOptions {
   pacing?: DemoPacing;
   /** When false, nothing runs until runDueWork() is called (tests). */
   autoSchedule?: boolean;
+  /** Focus guard line picking (tests pass a fixed source); Math.random otherwise. */
+  random?: () => number;
   maxAttempts?: number;
   onChange?: () => void;
 }
@@ -178,6 +182,8 @@ export class TaskEngine {
   private pumpAgain = false;
 
   private readonly provider: ModelProvider;
+  /** Site limits, nagging and the blocking screen (M9, D-074). */
+  readonly focus: FocusGuard;
 
   constructor(private readonly opts: EngineOptions) {
     // Demo mode never constructs a model client: only live mode with a bridge uses Claude.
@@ -185,6 +191,19 @@ export class TaskEngine {
     this.repo = new Repository(opts.db);
     this.registry = new AdapterRegistry(opts.adapters);
     this.repo.ensureConversation(this.nowIso());
+    this.focus = new FocusGuard({
+      db: opts.db,
+      clock: opts.clock,
+      mode: this.mode,
+      newId: () => this.opts.ids('focus').replace(/^focus_/, ''),
+      random: opts.random,
+      timeZone: () => this.repo.getPreferences().timeZone,
+      logActivity: (detail) => this.repo.logActivity({ taskId: null, kind: 'focus_block', detail, now: this.nowIso() }),
+      say: (content) => this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content, taskId: null, now: this.nowIso(), speech: null }),
+      freshLine: (input) =>
+        this.provider.focusLine(input, { modelAllowed: () => this.modelBlockedReason(null), recordUsage: (purpose, outcome, usage) => this.recordUsage(null, purpose, outcome, usage) }),
+      onChange: () => this.opts.onChange?.(),
+    });
   }
 
   get mode(): 'demo' | 'live' {
@@ -662,6 +681,7 @@ export class TaskEngine {
       desktop: this.desktopPlanning(),
       modelAllowed: () => this.modelBlockedReason(null),
       recordUsage: (purpose, outcome, usage) => this.recordUsage(null, purpose, outcome, usage),
+      focus: this.focus,
     };
   }
 
@@ -956,6 +976,7 @@ export class TaskEngine {
       connections: typeof this.opts.connections === 'function' ? this.opts.connections(this.mode, this.repo.getPreferences()) : this.opts.connections,
       characterState: deriveCharacterState(tasks, this.planning),
       modelUsage: { provider: this.provider.kind, ...this.modelUsage() },
+      focus: this.focus.view(),
       ...(this.opts.extraSnapshot?.() ?? {}),
     };
   }
@@ -1102,6 +1123,13 @@ export class TaskEngine {
         break;
       case 'bridge.manual_wake':
         return this.manualWake(input, upstream);
+      case 'desktop.focus_rule': {
+        // Applied by code through the same path as Settings; the session lock is checked again here (D-074).
+        const op = FocusOp.safeParse(input.op);
+        if (!op.success) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'Rejected focus rule.' };
+        const res = this.focus.apply(op.data);
+        return res.ok ? { kind: 'completed', output: { detail: res.message, dryRun: false }, receipts: [] } : { kind: 'failed', code: 'focus_refused', retryable: false, message: res.error };
+      }
       case 'desktop.open_url':
       case 'desktop.open_app':
       case 'desktop.open_private':

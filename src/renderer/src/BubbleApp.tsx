@@ -20,6 +20,7 @@ export function BubbleApp() {
   const composing = bubbleMode && (app?.shell.bubble.composing ?? false);
   const side = app?.shell.bubble.side ?? 'left';
   const headsUp = bubbleMode ? (app?.shell.callout?.headsUp ?? null) : null;
+  const nag = bubbleMode ? (app?.shell.callout?.nag ?? null) : null;
   const now = useNow(1000); // display clock: lets a reply bubble expire
 
   const [text, setText] = useState('');
@@ -32,7 +33,7 @@ export function BubbleApp() {
   const timeline = buildTimeline(snap?.messages ?? [], snap?.tasks ?? [], thinking);
   const items = bubbleMode ? pickBubbles(timeline, { now, composing, dismissed }) : [];
   const tail: Tail = side === 'left' ? 'down-right' : 'down-left';
-  const any = items.length > 0 || headsUp !== null || composing;
+  const any = items.length > 0 || headsUp !== null || nag !== null || composing;
 
   // Report the height the bubbles need; 0 lets main hide the window.
   const rootRef = useRef<HTMLDivElement>(null);
@@ -89,6 +90,11 @@ export function BubbleApp() {
     <div ref={rootRef} className="bubbles-root">
       {any && (
         <div className="bubbles" data-testid="bubbles" data-side={side}>
+          {nag && (
+            <SpeechBubble speaker="somi" tail={items.length === 0 ? tail : 'none'} onClose={() => void window.somi.dismissCallout(null)} testId="focus-nag">
+              <div className="sb-text reply focus-nag-text">{nag.text}</div>
+            </SpeechBubble>
+          )}
           {headsUp && <HeadsUpBubble item={headsUp} compact onClose={() => void window.somi.dismissCallout(null)} testId="bubble-heads-up" />}
           {items.map((item, i) => (
             <SomiBubble key={item.key} item={item} tail={i === items.length - 1 ? tail : 'none'} onDismiss={() => dismiss(item.key)} />

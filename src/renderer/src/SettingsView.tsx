@@ -4,6 +4,7 @@ import { ApprovalsSection, CalendarSection, GoogleSection, HeadsUpSection, Insti
 import { DataSection } from './SettingsData';
 import { DesktopSection } from './SettingsDesktop';
 import { RoutingSection } from './SettingsRouting';
+import { FocusSection } from './SettingsFocus';
 import { RoutinesSection } from './SettingsRoutines';
 import { SpotifySection } from './SettingsSpotify';
 import { VoiceSection, voiceConnectionReason } from './SettingsVoice';
@@ -23,6 +24,7 @@ export const SETTINGS_GROUPS = [
   { id: 'agents', label: 'Sera & Seori', hint: 'The task sheet, how Sera is woken, the calendar Seori uses, and heads-ups.' },
   { id: 'voice', label: 'Voice', hint: 'Push-to-talk, spoken replies and "Hey Somi".' },
   { id: 'automation', label: 'Automation', hint: 'When Somi asks first, who handles what, and routines.' },
+  { id: 'focus', label: 'Focus', hint: 'Site limits, schedules and focus sessions: Somi nags, then covers the site.' },
   { id: 'desktop', label: 'Desktop', hint: 'Apps, browser and Spotify.' },
   { id: 'data', label: 'Data & privacy', hint: 'Setup checklist, launch at login, diagnostics, deleting data, and what leaves this Mac.' },
 ] as const;
@@ -98,6 +100,7 @@ export function SettingsView({ state, group = 'general', onGroup }: { state: App
             <RoutinesSection state={state} />
           </>
         )}
+        {current === 'focus' && <FocusSection state={state} />}
         {current === 'desktop' && (
           <>
             <DesktopSection state={state} />

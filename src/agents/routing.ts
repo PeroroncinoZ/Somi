@@ -49,6 +49,8 @@ const looksLikeUrl = (s: string) => /^\s*(?:https?:\/\/|www\.)|^\S+\.[a-z]{2,}(?
 export function routeStep(step: PlannerStep, userText: string, table: readonly RoutingRule[]): RoutedStep {
   // Only a valid step is routed: an unknown capability stays as it is, and the planner refuses it.
   if (!findCapability(step)) return { step, notes: [] };
+  // A focus rule names websites the table maps to agents ("block instagram", "limit canvas"); it stays a local rule (D-074).
+  if (step.agent === 'desktop' && step.capability === 'focus_rule') return { step, notes: [] };
   const fromStep = step.agent === 'desktop' ? null : singleConstruct(step.instruction, table);
   const hit = fromStep ?? singleConstruct(userText, table);
   if (!hit || hit.construct === step.agent) return { step, notes: [] };

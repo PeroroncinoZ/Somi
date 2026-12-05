@@ -15,6 +15,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | M6 — Voice (ElevenLabs, push-to-talk) | complete; **live voice test passed 2026-12-02** after two live fixes (D-058, D-059); some manual checks still pending (listed in its section) |
 | Desktop powers: any installed app, private windows (user request, D-060) | complete; **live check passed 2026-12-03** (TextEdit, Chrome incognito with example.com) |
 | M7 — Personal distribution readiness | complete; **installed to /Applications on this Mac 2026-12-03** (signed, not notarized); manual checks in docs/REGRESSION_CHECKLIST.md still pending |
+| M9 — Focus guard: site limits, nagging, blocking screen (user-scoped) | implemented 2026-12-05; Chrome scripts verified from the shell (normal + incognito); in-app checks pending (REGRESSION_CHECKLIST §8c) |
 
 ## M0 — Repository, contracts, and fixtures (complete)
 
@@ -862,3 +863,49 @@ M7 is the last milestone in IMPLEMENTATION_PLAN.md. What's left is the unverifie
 - **What works:** Settings opens on a sticky bar of seven groups (General, Connections, Sera & Seori, Voice, Automation, Desktop, Data & privacy), and only the chosen group shows. Approvals now sit with Routing and Routines under Automation. The chosen group is remembered across tab switches, and the Agents tab's settings link opens Sera & Seori.
 - **Checks:** `npm run typecheck`, `npm run lint`, `npm test` (567), `npm run build`, `npm run test:e2e` (11, updated to pick each group; asserts the seven groups, General first, sections hidden outside their group, and the group remembered). I looked at an e2e screenshot of the Sera & Seori group: the bar wraps to two rows at the default window width.
 - **Not yet verified (needs you):** how it feels in the installed app at your window size.
+
+## M9 — Focus guard: site limits, nagging and a blocking screen (2026-12-05, D-074)
+
+### What works
+- **Rules:** Settings → Focus (a new group in the bar) adds, toggles, edits and removes rules. Kinds: always, daily limit, schedule (days + times, past-midnight ranges), and a focus session. Sites are normalized ("https://www.YouTube.com/" → youtube.com) and can carry a path prefix. Stored in SQLite (migration 0008).
+- **Asking Somi:** "block youtube.com", "30 minutes of reddit a day", "focus session for an hour on instagram" are planned as `desktop focus_rule` (AUTO). The reply's wording is written only after a dry run of the change, so it never promises something code refuses.
+- **Focus sessions only tighten:** removing or turning off a rule, raising a limit, shortening a schedule, more snoozes and ending early are refused by code with the session's end time. The same check runs for Settings and for the planner.
+- **Watching:** polls every 5 s only while a rule or session is on. It uses `lsappinfo` for the frontmost app and a fixed AppleScript for the tab (Chrome, Brave, Edge, Arc, Vivaldi). Idle, locked and asleep time isn't counted.
+- **Escalation:** warn bubble 5 min before a limit, then a scold bubble plus a spoken line (at most every 10 min). 30 s later comes the blocking screen: a screen-saver-level window over the browser window, on all spaces including full screen. It has Close tab, 5 more minutes (2/day, configurable 0–5) and "I need it for school" (reason ≤ 200 chars, 15 min). It hides on an app or tab change and doesn't show while Somi is Hidden.
+- **Lines:** 30 per stage with {site}/{minutes}/{deadline}, never the same twice in a row. Optional Claude lines (off by default) get the site's first label, minutes and deadline title only, with a 160-char/no-link check and a fallback. There's a weekly summary on Sunday from 18:00 (bubble + chat message).
+- **Privacy:** activity says "Blocked <site>", private windows add none, diagnostics carry counts and permission states only, and Delete all removes rules and usage.
+
+### How to try it
+Install the new build (`release/Somi-0.1.0-arm64.dmg`, or `npm run dev`). Open Settings → Focus, add example.com with a 1-minute daily limit, and browse example.com in Chrome. Then follow REGRESSION_CHECKLIST §8c.
+
+### Checks actually executed (macOS 26.6, arm64)
+- `npm run typecheck`, `npm run lint`: clean.
+- `npm test`: 675 passed (49 files). New: `tests/unit/focus.test.ts` (63), `tests/unit/focus-monitor.test.ts` (14), `tests/integration/focus-guard.test.ts` (24), plus focus cases in `ipc-boundary` and `m7-distribution` (diagnostics leak nothing).
+  - **What they cover:** site matching and normalization; DST-day local dates; schedules past midnight; the minute-grid "only tighter" check; instruction parsing; escalation timing (warn once, 30 s to block, re-entry within 60 s keeps the episode, re-entry later starts at stage 2); speech at most every 10 min; Hidden; idle; private (no activity); snooze cap; school reason; 30-day pruning; weekly summary once; fresh-line validation and fallback; and the planner precheck refusing a loosening during a session.
+  - **Monitor (with a fake Mac):** no URL read for non-browsers; Automation denial with a 60 s retry; Close tab re-reads and refuses a changed tab; scripts are fixed with argv only.
+- **Mutation check:** 17 hand mutations of the guard, matching, lock and monitor; each one failed at least one test.
+- `npm run test:e2e`: run once during development (warned first): 10 of 12 passed. Two failures were fixed: a hard-coded routing-rule count (35 → table length) and a drag-timing flake that passed on rerun. The targeted rerun passed 3/3. **The full e2e suite was not re-run after those fixes.** The new e2e test adds a rule, refuses a bad site, starts a session, refuses removal, and checks polling stays off in the dry run.
+- `npm run package`: signed build, Info.plist checks OK. The Apple Events usage text now names browsers.
+- **Live, from the shell, against Chrome on this Mac:**
+  - The read script returns URL, mode and bounds. A window on a display above the main one reported y = −1050, matching Electron's coordinates.
+  - The close script returns "changed" for a different URL and closes the tab for the same URL.
+  - In an incognito window the URL is readable, mode = incognito, and Close works.
+  - CPU: about 49 ms per osascript read and about 5 ms per lsappinfo pair, so about 1% of a core at 5 s ticks.
+- **Incident:** during these checks Chrome restarted once (about 23:58). An in-app run with a throwaway profile was underway at the time, and the cause is unclear (no crash report). Two example.com tabs that `open -a` had added to your window were closed by me. After that I stopped scripting your Chrome; the in-app checks below are left for you.
+
+### Not yet verified (needs you; REGRESSION_CHECKLIST §8c)
+- In the app: the bubbles, the spoken line, the blocking screen's placement over the Chrome window, and Close tab / 5 more minutes / school from the screen.
+- A full-screen Chrome window (Chrome has no scripting for full screen, so this needs a hand test).
+- Multiple displays in the app.
+- The first-use Automation prompt and the denial message.
+- Brave (same dictionary as Chrome, not run), Edge, Arc and Vivaldi (not installed).
+- Fresh Claude lines and the weekly summary with real data.
+
+### Limitations
+- Firefox and Safari aren't supported. Other browsers pass unseen.
+- Only sites with a rule are counted; there's no "top sites" view.
+- Snoozes and school unlocks are kept in memory, so a restart during one ends it early (the day's count is stored).
+- No strict mode (Somi closing the tab itself); recorded as a later option in D-074.
+
+### Next action
+Install the build and run REGRESSION_CHECKLIST §8c with example.com in Chrome; record the results here.

@@ -69,7 +69,8 @@ const Turn = z.object({ role: z.enum(['user', 'assistant']), content: z.string()
 export const ModelRequest = z
   .object({
     /** plan: a user turn → PlannerOutput. phrase: one finished agent result → a short reply. summarize: a routine's results → one reply (D-070). */
-    purpose: z.enum(['plan', 'phrase', 'summarize']),
+    /** focus_line (D-074): one short scolding from the site name, minutes and a deadline title. */
+    purpose: z.enum(['plan', 'phrase', 'summarize', 'focus_line']),
     messages: z.array(Turn).min(1).max(40),
   })
   .strict();

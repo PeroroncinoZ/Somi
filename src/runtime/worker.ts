@@ -207,6 +207,15 @@ port.on('message', async (event: { data: unknown }) => {
       case 'routines.run':
         result = await engine.runRoutine(req.params.id);
         break;
+      case 'focus.observe':
+        result = await engine.focus.observe(req.params);
+        break;
+      case 'focus.update':
+        result = engine.focus.apply(req.params);
+        break;
+      case 'focus.allow':
+        result = engine.focus.allow(req.params);
+        break;
     }
     send({ type: 'response', id: msg.id, ok: true, result });
   } catch (err) {
