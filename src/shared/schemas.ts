@@ -13,6 +13,7 @@ import { Accelerator } from './accelerator';
 import { DEFAULT_VOICE_SETTINGS, VoiceSettings, VoiceShellStatus } from './voice';
 import { DEFAULT_WAKE_SETTINGS, WakeShellStatus, WakeWordSettings } from './wake';
 import { DEFAULT_ROUTING, RoutingSettings } from './routing';
+import { DEFAULT_LANGUAGE_SETTINGS, LanguageSettings } from './language';
 import { DEFAULT_ROUTINES, RoutineSettings } from './routines';
 import { SpotifyShellStatus } from './spotify';
 import { BlockView, FocusView } from './focus';
@@ -199,6 +200,8 @@ export const Preferences = z.object({
   preferredBrowser: z.string().trim().min(1).max(200).nullable(),
   /** First-run setup checklist (M7). */
   setup: SetupSettings,
+  /** Sticky reply language (M10, D-076): detected from voice or typed text, or locked. */
+  language: LanguageSettings,
 });
 export type Preferences = z.infer<typeof Preferences>;
 
@@ -224,6 +227,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   routines: DEFAULT_ROUTINES,
   preferredBrowser: null,
   setup: DEFAULT_SETUP,
+  language: DEFAULT_LANGUAGE_SETTINGS,
 };
 
 /** Routines are not patchable here: saving one goes through the runtime, which records its approval (D-070). */

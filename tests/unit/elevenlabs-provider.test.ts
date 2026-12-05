@@ -37,10 +37,10 @@ const signal = () => new AbortController().signal;
 
 describe('ElevenLabs provider (fake fetch)', () => {
   it('transcribes with Scribe v3: multipart, xi-api-key header, logging off, text from the response', async () => {
-    const f = fakeFetch([{ json: { text: 'hello somi', language_code: 'en', words: [] } }]);
+    const f = fakeFetch([{ json: { text: 'hello somi', language_code: 'spa', language_probability: 0.93, words: [] } }]);
     const p = new ElevenLabsProvider(KEY, f.fetchImpl);
     const res = await p.transcribe({ audio: new Uint8Array([1, 2, 3]), mime: 'audio/webm;codecs=opus' }, signal());
-    expect(res).toEqual({ ok: true, value: { text: 'hello somi' } });
+    expect(res).toEqual({ ok: true, value: { text: 'hello somi', language: 'spa', probability: 0.93 } });
     const c = f.calls[0]!;
     // Never zero-retention mode: it is enterprise-only and refused for other accounts (D-058).
     expect(c.url).toBe('https://api.elevenlabs.io/v1/speech-to-text');
@@ -49,6 +49,7 @@ describe('ElevenLabs provider (fake fetch)', () => {
     const form = c.body as FormData;
     expect(form.get('model_id')).toBe('scribe_v3');
     expect(form.get('tag_audio_events')).toBe('false');
+    expect(form.get('language_code')).toBeNull(); // never forced: Scribe detects it (D-076)
     expect((form.get('file') as File).type).toBe('audio/webm');
   });
 

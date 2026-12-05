@@ -5,6 +5,7 @@
  */
 import { effectiveDoorbell } from '../shared/messages';
 import { moneyCardLine } from '../shared/money';
+import { fromTyped, fromVoice, languageName, replyLanguage, type LanguageSettings } from '../shared/language';
 import { createHash, randomBytes as cryptoRandomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { Db } from '../storage/database';
@@ -17,7 +18,7 @@ import { calendarMatches, findEventLink, parseAnswerLine, seoriInstruction, work
 import { museResourceScope, parseBridgeIntent, planInstinctTask, planMuseTask } from '../agents/muse-planner';
 import { museSettingsComplete, sheetSettingsComplete } from '../shared/muse';
 import { DEFAULT_PACING, planDemoRequest, type DemoPacing, type DesktopPlanning, type Plan } from '../agents/demo-planner';
-import { ClaudeProvider, DeterministicProvider, bridgeScopes, buildStep, type ModelProvider, type PlanContext, type SummaryInput, type TaskPlan, type TurnPlan } from '../agents/model-planner';
+import { ClaudeProvider, DeterministicProvider, bridgeScopes, buildStep, type ModelProvider, type PlanContext, type ReplyLanguage, type SummaryInput, type TaskPlan, type TurnPlan } from '../agents/model-planner';
 import { mergeByConstruct } from '../agents/routing';
 import { asksAgain, sameRequest } from '../agents/duplicates';
 import {
@@ -136,6 +137,12 @@ function plainStatus(t: TaskRow): string {
   }
 }
 
+/** What Speech to Text detected for a spoken message (D-076). */
+export interface VoiceLanguage {
+  language: string | null;
+  probability: number | null;
+}
+
 /** The routine parent step's stored state (D-070). */
 const FanInState = z.object({
   routineId: z.string(),
@@ -203,7 +210,7 @@ export class TaskEngine {
       logActivity: (detail) => this.repo.logActivity({ taskId: null, kind: 'focus_block', detail, now: this.nowIso() }),
       say: (content) => this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content, taskId: null, now: this.nowIso(), speech: null }),
       freshLine: (input) =>
-        this.provider.focusLine(input, { modelAllowed: () => this.modelBlockedReason(null), recordUsage: (purpose, outcome, usage) => this.recordUsage(null, purpose, outcome, usage) }),
+        this.provider.focusLine(input, { replyLanguage: this.replyLang(), modelAllowed: () => this.modelBlockedReason(null), recordUsage: (purpose, outcome, usage) => this.recordUsage(null, purpose, outcome, usage) }),
       onChange: () => this.opts.onChange?.(),
     });
   }
@@ -281,10 +288,15 @@ export class TaskEngine {
   // Commands
   // -------------------------------------------------------------------------
 
-  async handleChat(text: string): Promise<{ taskId: string | null }> {
+  async handleChat(text: string, opts: { voice?: VoiceLanguage } = {}): Promise<{ taskId: string | null }> {
     const now = this.nowIso();
     const history = this.repo.listMessages(40).map((m) => ({ role: m.role, content: m.content }));
     this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'user', content: text, taskId: null, now });
+    // Spoken: Speech to Text's detected language decides, before any reply is written (D-076).
+    if (opts.voice) {
+      const v = opts.voice;
+      this.setLanguage((l) => fromVoice(l, v.language, v.probability), `detected from your voice (${Math.round((v.probability ?? 0) * 100)}% sure)`);
+    }
     if (CANCEL_COMMAND.test(text.trim())) {
       // "Cancel that task", typed or spoken: the same cancellation as the button, reporting what really happened.
       const target = this.repo.latestActiveTaskId();
@@ -302,7 +314,12 @@ export class TaskEngine {
     this.emit();
     let firstTaskId: string | null = null;
     try {
-      const planned = await this.planTurn(text, history);
+      const planned = await this.planTurn(text, history, opts.voice !== undefined);
+      // Typed: the planner's user_language, only when clear and different. A voice turn was decided above.
+      if (!opts.voice && planned.userLanguage) {
+        const said = planned.userLanguage;
+        this.setLanguage((l) => fromTyped(l, said), 'detected from your message');
+      }
       const { turn, already } = this.withoutDuplicates(planned, text);
       transaction(this.opts.db, () => {
         for (const plan of turn.tasks) {
@@ -589,7 +606,7 @@ export class TaskEngine {
     let text: string | null = null;
     if (agents.length) {
       try {
-        text = await this.provider.summarize(input, { modelAllowed: () => this.modelBlockedReason(task.id), recordUsage: (purpose, outcome, usage) => this.recordUsage(task.id, purpose, outcome, usage) });
+        text = await this.provider.summarize(input, { replyLanguage: this.replyLang(), modelAllowed: () => this.modelBlockedReason(task.id), recordUsage: (purpose, outcome, usage) => this.recordUsage(task.id, purpose, outcome, usage) });
       } catch {
         text = null; // keep the code-written reply
       }
@@ -618,11 +635,11 @@ export class TaskEngine {
    * isn't available (no key, demo, budget), the deterministic planner answers,
    * so fixed commands like "Ask Sera to …" keep working.
    */
-  private async planTurn(text: string, history: PlanContext['history']): Promise<TurnPlan> {
+  private async planTurn(text: string, history: PlanContext['history'], voiceTurn = false): Promise<TurnPlan> {
     const parsed = parseBridgeIntent(text);
     const fixedOnly = parsed !== null && parsed.intent.kind !== 'general';
     if (this.provider.kind === 'claude' && !fixedOnly) {
-      const turn = await this.provider.plan(this.planContext(text, history));
+      const turn = await this.provider.plan(this.planContext(text, history, voiceTurn));
       if (!turn.unavailable) return turn;
       const fallback = fromPlan(await this.plan(text));
       // Over budget and not a command the deterministic planner knows: explain the pause.
@@ -677,8 +694,25 @@ export class TaskEngine {
       .map((t) => `${t.title} (${plainStatus(t)})`);
   }
 
-  private planContext(text: string, history: PlanContext['history']): PlanContext {
+  /** The reply language for a model call (D-076). fixed: locked, or a voice turn (Speech to Text decided). */
+  private replyLang(voiceTurn = false): ReplyLanguage {
+    const l = this.repo.getPreferences().language;
+    return { code: replyLanguage(l), fixed: l.lock !== null || voiceTurn };
+  }
+
+  /** Applies a language decision; a change is saved and noted in the activity log. */
+  private setLanguage(decide: (l: LanguageSettings) => LanguageSettings, why: string): void {
+    const before = this.repo.getPreferences().language;
+    const after = decide(before);
+    if (after.current === before.current && after.lock === before.lock) return;
+    const now = this.nowIso();
+    this.repo.setPreference('language', after, now);
+    this.repo.logActivity({ kind: 'language', detail: `Replying in ${languageName(after.current)} now (${why}).`, now });
+  }
+
+  private planContext(text: string, history: PlanContext['history'], voiceTurn = false): PlanContext {
     return {
+      replyLanguage: this.replyLang(voiceTurn),
       text,
       history,
       running: this.runningForPlanner(),
@@ -763,7 +797,7 @@ export class TaskEngine {
     const result = job.outcome === 'completed' ? String(output.result ?? '') : (task.status_reason ?? 'unknown reason');
     const text = await this.provider.phrase(
       { title: task.title, construct: task.kind === 'instinct_task' ? 'Sera' : 'Seori', outcome: job.outcome, result },
-      { modelAllowed: () => this.modelBlockedReason(task.id), recordUsage: (purpose, outcome, usage) => this.recordUsage(task.id, purpose, outcome, usage) },
+      { replyLanguage: this.replyLang(), modelAllowed: () => this.modelBlockedReason(task.id), recordUsage: (purpose, outcome, usage) => this.recordUsage(task.id, purpose, outcome, usage) },
     );
     if (!text) {
       // Keep the deterministic message; speak a code-written line, not the agent's text.

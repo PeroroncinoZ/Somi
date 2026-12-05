@@ -2,6 +2,7 @@
  * Electron main process: windows, menu bar, global shortcut, validated IPC,
  * desktop executors, and the task-runtime host. Holds no task state itself.
  */
+import { replyLanguage } from '../shared/language';
 import { app, clipboard, dialog, globalShortcut, ipcMain, powerMonitor, protocol, safeStorage, screen, session, shell, systemPreferences, webContents } from 'electron';
 import { execFile } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -228,6 +229,7 @@ async function main(): Promise<void> {
     getKey: readVoiceKey,
     secureStorageAvailable: () => secrets.available,
     settings: () => snapshot?.preferences.voice ?? DEFAULT_VOICE_SETTINGS,
+    replyLanguage: () => (snapshot ? replyLanguage(snapshot.preferences.language) : 'en'),
     createProvider: (key) => new ElevenLabsProvider(key, globalThis.fetch as unknown as FetchLike),
     fixture: new FixtureSpeechProvider(),
     mic: {
@@ -582,7 +584,11 @@ async function main(): Promise<void> {
     ipcMain,
     {
       'state:get': () => appState(),
-      'chat:send': (req) => runtime.request({ method: 'chat.send', params: { text: req.text } }),
+      'chat:send': (req) => {
+        // A message that is exactly the transcript just made carries Scribe's detected language (D-076).
+        const v = voice.takeVoiceLanguage(req.text);
+        return runtime.request({ method: 'chat.send', params: v ? { text: req.text, voice: v } : { text: req.text } });
+      },
       'task:control': (req) => runtime.request({ method: 'task.control', params: req }),
       'prefs:update': async (req) => {
         const prefs = await runtime.request<Preferences>({ method: 'prefs.update', params: req });

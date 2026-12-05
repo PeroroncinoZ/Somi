@@ -191,6 +191,17 @@ Test performed and observed result:
   - The user confirmed voice works: repeated push-to-talk transcription (Scribe v3 accepts Chromium's WebM/Opus recordings) and spoken replies with a voice from their account on `eleven_v4_turbo`.
   - Local counters: 1,851 characters, 53.1 s.
   - Not exercised live: the denial path, a bad key, quota or rate limits.
+- **Language (M10, D-076), docs re-read 2026-12-05:**
+  - Speech to text: https://elevenlabs.io/docs/api-reference/speech-to-text/convert
+    - The response has `language_code` (string, "The detected language code (e.g. 'eng' for English)") and `language_probability` (0–1).
+    - The page's example shows `"language_code": "en"`, so the format is unclear. Somi accepts both ISO 639-1 and 639-3.
+    - The request's `language_code` is optional and "Defaults to null, in this case the language is predicted automatically". Somi never sends it.
+    - **Not yet seen live:** which format a real response uses.
+  - Models: https://elevenlabs.io/docs/overview/models
+    - `eleven_multilingual_v2`: 29 languages. `eleven_flash_v2_5`: those plus hu, no, vi.
+    - `eleven_v3`: "70+ languages, including" a list. `eleven_v4`/`eleven_v4_turbo`: "90+ languages", with no list.
+    - Somi's table (`TTS_LANGUAGES` in `src/shared/voice.ts`) counts v4 Turbo as the v3 list plus Flash v2.5's.
+  - Text to speech: the body accepts `language_code` (ISO 639-1), "not supported for multilingual_v2 models" and ignored when unsupported. Somi doesn't send it; it picks a model that speaks the language.
 Status: **verified-live** (push-to-talk speech to text; text to speech with an account voice). Connection state: demo (fixture), unconfigured (no key) or live (key stored).
 
 ## Spotify (D-065)

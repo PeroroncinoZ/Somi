@@ -188,7 +188,7 @@ port.on('message', async (event: { data: unknown }) => {
         result = engine.snapshot();
         break;
       case 'chat.send':
-        result = await engine.handleChat(req.params.text);
+        result = await engine.handleChat(req.params.text, req.params.voice ? { voice: req.params.voice } : {});
         break;
       case 'task.control':
         engine.control(req.params.taskId, req.params.action);

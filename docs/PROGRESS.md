@@ -17,6 +17,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | M7 — Personal distribution readiness | complete; **installed to /Applications on this Mac 2026-12-03** (signed, not notarized); manual checks in docs/REGRESSION_CHECKLIST.md still pending |
 | M9 — Focus guard: site limits, nagging, blocking screen (user-scoped) | implemented 2026-12-05; Chrome scripts verified from the shell (normal + incognito); in-app checks pending (REGRESSION_CHECKLIST §8c) |
 | M10 Part B — Bank viewing for Sera, money actions always ask (user-scoped) | implemented 2026-12-05; live check pending (you) |
+| M10 Part A — Sticky reply language (user-scoped) | implemented 2026-12-05; live voice check pending (you) |
 
 ## M0 — Repository, contracts, and fixtures (complete)
 
@@ -949,3 +950,38 @@ Install the build and run REGRESSION_CHECKLIST §8c with example.com in Chrome; 
 - Detection is by words. A money action phrased without any money word ("handle my rent on the landlord portal") isn't caught, unless the user's own message used one.
 - Over-asking: any Sera/Seori change that mentions money asks even under "never", e.g. a calendar event called "Pay rent".
 - Routing words only apply if you haven't saved custom routing rules (otherwise use Reset to defaults).
+
+## M10 Part A — Sticky reply language (2026-12-05, D-076)
+
+### What works
+- **Following you:** Somi replies, in text and speech, in the language you last spoke or typed clearly, and keeps it. "ok", names, links and emoji don't change it.
+  - **Spoken:** switches when ElevenLabs is at least 80% sure.
+  - **Typed:** switches when the model reads a clear, different language.
+  - **Lock:** "Always reply in" overrides both.
+- **Settings → Voice → Reply language:** shows "Replying in: … (auto)", Reset to English, and Always reply in. The language survives a restart.
+- **Stays English:** Sera's and Seori's rows (each ends "Reply in English."), status lines, cards, routing words and routine triggers.
+- **Uses it too:** result phrasing, routine summaries and Claude-written focus lines.
+- **Speech:** uses a speech model that speaks the language. If none does, the reply is shown as text, and Somi says so once per language.
+
+### How to try it
+Install the new build, then follow REGRESSION_CHECKLIST §2a: a Spanish request by push-to-talk, then "ok", then a full English sentence.
+
+### Checks actually executed (macOS 26.6, arm64)
+- `npm run typecheck`, `npm run lint`: clean. `npm test`: 754 passed (53 files). `npm run build`: OK. `npm run package`: signed, Info.plist checks OK.
+- New tests:
+  - `tests/unit/reply-language.test.ts` (11): voice at 0.9 switches and at 0.6 stays; "unclear" and junk stay; fr-CA → fr; the lock wins; ISO 639-3 codes are normalized; prompts carry the fixed sentence and no language value; phrase, summary and focus-line requests carry the tag; rows say "Reply in English."; speech model choice; transcript matching (edited = typed, used once); text-only once per language; the preview stays on your model.
+  - `tests/integration/reply-language.test.ts` (6), through the engine with a fake model: typed "ok" and a URL stay; French switches and the next turn is tagged French; the lock is sent as fixed; Spanish voice 0.9 → Spanish, then "ok" at 0.55 stays, then English at 0.97 switches back; voice 0.6 stays English even when the model says Spanish; the language survives a restart; Sera's row stays English during a Spanish chat.
+  - Provider test: Scribe's `language_code`/`language_probability` are read, and no `language_code` is sent.
+- **Mutation check:** 17 hand mutations; 16 failed a test. The survivor removes the explicit "unclear" check, which is equivalent: "unclear" already fails the language-code check.
+- **Not run:** `npm run test:e2e` (it opens demo windows; the only UI change is the Reply language field).
+- **Not run by me:** the live voice check (your rule: no live tests by me; it also needs your voice).
+
+### Not yet verified (needs you)
+- Live: a Spanish request by voice, then "ok" (stays Spanish), then a full English sentence (switches back).
+- Which code format Scribe actually returns ("es" or "spa"); both are handled.
+- How your cloned voice sounds speaking Spanish on Eleven v4 Turbo.
+
+### Limitations
+- Detection for typed text is the model's call; a short mixed message may be read as "unclear" and not switch.
+- Code-written lines stay English, even in a Spanish chat.
+- A reply already queued for speech when the language changes is voiced with the new language's model.

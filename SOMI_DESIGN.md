@@ -429,6 +429,13 @@ Implemented in M6 (D-055, D-056, D-057). Speech goes through a `SpeechProvider` 
   - Stop or Esc aborts the request and stops playback at once. Listening also cuts speech off.
 - **Privacy:** Somi writes no audio to disk and puts none in logs. ElevenLabs may keep request audio and transcripts in the account's history, because zero retention is enterprise-only (D-058). Transcripts are kept exactly like typed chat. Settings shows an estimate of this month's usage (characters spoken, seconds transcribed), counted on this Mac.
 - **Unavailable voice never blocks chat.** Missing permission, key, credits or network each show a plain reason near the mic, and typing keeps working. Microphone permission is requested on first use only. If it's denied, Somi explains how to re-enable it in System Settings.
+- **Reply language (M10, D-076).** Somi replies, in text and speech, in the language the user last spoke or typed, and keeps it until they clearly switch.
+  - **Spoken:** Scribe's detected `language_code` and `language_probability` (never forced). Switch at ≥ 0.8 and a different language. Main matches the transcript to the chat message sent with exactly that text; an edited transcript counts as typed.
+  - **Typed:** the planner returns `user_language` (BCP-47 or "unclear"; unclear for under 3 words, names, URLs, emoji, mixed text). Code switches only on a clear, different value.
+  - **Settings → Voice:** "Replying in: <language> (auto)", Reset to English, and an "Always reply in" lock.
+  - **How the model gets it:** stored in preferences and sent as `<reply_language>xx</reply_language>` with the user turn and in the phrasing, summary and focus-line requests. Voice turns and the lock add `fixed="true"`. The system prompts hold only fixed sentences, never a language value.
+  - **Stays English:** sheet rows (each ends "Reply in English."), step instructions, code-written status lines and cards, the routing table and routine triggers.
+  - **Speech:** uses the user's speech model if it speaks the language, else Flash v2.5, Multilingual v2, then v4 Turbo. If none does, the text is shown only, and Somi says so once per language.
 - **Later features:** full-duplex conversation.
 
 ## 13. Memory

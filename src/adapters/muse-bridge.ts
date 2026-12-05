@@ -575,6 +575,8 @@ export function rowInstruction(scope: Pick<MuseScope, 'agent' | 'museTaskId' | '
   if (scope.readOnly) lines.push(READ_ONLY_CLAUSE);
   // Bank requests (D-075): the sheet is shared, so no numbers or codes go in it.
   if (scope.agent === 'instinct' && scope.kind !== 'connection_test' && mentionsBanking(scope.instruction)) lines.push(NO_NUMBERS_CLAUSE);
+  // Rows stay English whatever language Somi replies in (D-076); Somi reads and rephrases the answer itself.
+  if (scope.kind !== 'connection_test') lines.push(REPLY_IN_ENGLISH);
   const task = lines.join('\n');
   if (scope.agent !== 'instinct') return task;
   const rules = [
@@ -592,6 +594,9 @@ export function rowInstruction(scope: Pick<MuseScope, 'agent' | 'museTaskId' | '
   ];
   return [`Somi task ${scope.museTaskId} for Instinct. Rules:`, ...rules.map((r, i) => `${i + 1}. ${r}`), `Task: ${task}`].join('\n');
 }
+
+/** Appended to every Sera/Seori request row (D-076). */
+export const REPLY_IN_ENGLISH = 'Reply in English.';
 
 /** Appended to Sera's rows about a bank, card, balance or statement (D-075). */
 export const NO_NUMBERS_CLAUSE =

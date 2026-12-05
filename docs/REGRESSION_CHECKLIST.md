@@ -28,6 +28,15 @@ Run this on the installed `/Applications/Somi.app` after a rebuild, before relyi
 - [ ] Speak replies on: the reply is spoken in the chosen voice, and Esc stops it.
 - [ ] With the ElevenLabs key removed, typing still works and Voice says "unconfigured".
 
+## 2a. Reply language (D-076)
+- [ ] Settings → Voice shows "Replying in: English (auto)".
+- [ ] Hold push-to-talk and ask something in Spanish ("¿Qué tareas tengo esta semana?"). Somi answers in Spanish, spoken too, and Settings says "Replying in: Spanish (auto)".
+- [ ] Say "ok" in English: it stays Spanish. Say a full English sentence: it switches back to English.
+- [ ] Type a full French sentence: the reply is French. Type "ok" or paste a link: still French.
+- [ ] Any Sera/Seori row from these turns is in English and ends "Reply in English."
+- [ ] Reset to English works. Set "Always reply in: German", then type in Spanish: the reply is German and the setting doesn't change.
+- [ ] Quit and reopen Somi: the reply language is kept.
+
 ## 2b. "Hey Somi" (D-068)
 - [ ] Settings → Voice: "Listen for 'Hey Somi'" is off on a fresh install. Turning it on shows the explanation first. "Not now" leaves it off.
 - [ ] On: macOS asks for the microphone if it never has. The blue "Hey Somi" badge shows on Somi, ● shows in the menu bar, and Settings says "Listening…".

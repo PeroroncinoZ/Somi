@@ -36,6 +36,8 @@ export const PlannerWire = z
         })
         .strict(),
     ),
+    /** The language of the user's new message (D-076): a BCP-47 code, or "unclear". */
+    user_language: z.string(),
   })
   .strict();
 
@@ -56,6 +58,8 @@ export const PlannerOutput = z
   .object({
     reply: z.string().trim().min(1).max(2000),
     steps: z.array(PlannerStep).max(MAX_STEPS_PER_TURN),
+    /** Optional here so a reply without it still counts; code treats a missing value as "unclear". */
+    user_language: z.string().max(35).optional(),
   })
   .strict();
 export type PlannerOutput = z.infer<typeof PlannerOutput>;

@@ -73,8 +73,8 @@ describe('approval tiers (code decides; the model can only raise)', () => {
 
   it('read-only rows carry the fixed clause for both agents', () => {
     expect(rowInstruction({ agent: 'instinct', museTaskId: 'SOMI-20261202-ABCDEFGH', instruction: 'list due dates', readOnly: true })).toContain(`Task: list due dates\n${READ_ONLY_CLAUSE}`);
-    expect(rowInstruction({ agent: 'muse', museTaskId: 'SOMI-20261202-ABCDEFGH', instruction: 'summarize', readOnly: true })).toBe(`summarize\n${READ_ONLY_CLAUSE}`);
-    expect(rowInstruction({ agent: 'muse', museTaskId: 'SOMI-20261202-ABCDEFGH', instruction: 'summarize' })).toBe('summarize');
+    expect(rowInstruction({ agent: 'muse', museTaskId: 'SOMI-20261202-ABCDEFGH', instruction: 'summarize', readOnly: true })).toBe(`summarize\n${READ_ONLY_CLAUSE}\nReply in English.`);
+    expect(rowInstruction({ agent: 'muse', museTaskId: 'SOMI-20261202-ABCDEFGH', instruction: 'summarize' })).toBe('summarize\nReply in English.');
   });
 });
 

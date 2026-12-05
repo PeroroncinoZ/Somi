@@ -13,7 +13,16 @@ import { FocusAllow, FocusObservation, FocusOp } from './focus';
 
 export const RuntimeRequest = z.discriminatedUnion('method', [
   z.object({ method: z.literal('snapshot'), params: z.object({}).strict() }),
-  z.object({ method: z.literal('chat.send'), params: z.object({ text: z.string().min(1).max(4000) }).strict() }),
+  z.object({
+    method: z.literal('chat.send'),
+    params: z
+      .object({
+        text: z.string().min(1).max(4000),
+        /** Set by main when the text is the transcript it just made (D-076): Speech to Text's language and confidence. */
+        voice: z.object({ language: z.string().max(35).nullable(), probability: z.number().min(0).max(1).nullable() }).strict().optional(),
+      })
+      .strict(),
+  }),
   z.object({ method: z.literal('task.control'), params: z.object({ taskId: TaskId, action: z.enum(['pause', 'resume', 'cancel']) }).strict() }),
   z.object({ method: z.literal('prefs.update'), params: PreferencesPatch }),
   z.object({ method: z.literal('task.resolve'), params: z.object({ taskId: TaskId, choice: z.string().regex(/^[a-z_]{2,32}$/) }).strict() }),

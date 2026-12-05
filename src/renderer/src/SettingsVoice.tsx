@@ -7,6 +7,7 @@ import type { AppState } from '../../shared/schemas';
 import { TTS_MODEL_LABELS, TTS_MODELS, type TtsModel, type VoiceInfo, type VoiceResult } from '../../shared/voice';
 import { DEFAULT_WAKE_SETTINGS, WakeSensitivity, type WakeWordSettings } from '../../shared/wake';
 import { prettyAccelerator } from './voice';
+import { DEFAULT_LANGUAGE_SETTINGS, languageName, LOCKABLE_LANGUAGES, replyLanguage } from '../../shared/language';
 
 function unwrap<T>(res: { ok: true; value: unknown } | { ok: false; error: string }): VoiceResult<T> {
   return res.ok ? (res.value as VoiceResult<T>) : { ok: false, code: 'bad_request', message: res.error };
@@ -164,6 +165,8 @@ export function VoiceSection({ state }: { state: AppState }) {
 
       <WakeWordField state={state} />
 
+      <ReplyLanguageField state={state} />
+
       <div className="muted" data-testid="voice-usage">
         This month (estimate, counted on this Mac): {voice.usage.ttsChars.toLocaleString('en-US')} characters spoken · {Math.round(voice.usage.sttSeconds)} s transcribed. Your
         ElevenLabs dashboard has the exact figures.
@@ -274,4 +277,41 @@ export function voiceConnectionReason(state: AppState): string {
   if (v.mode === 'demo') return 'Demo mode: a fixture transcript and a tone. No microphone, no network.';
   if (v.mode === 'unconfigured') return 'Add an ElevenLabs API key in Settings → Voice. Typing works without it.';
   return 'ElevenLabs Scribe v3 (speech to text) and text to speech, called from the main process with your key. Push-to-talk, or "Hey Somi" if you turn it on (detected on this Mac).';
+}
+
+/**
+ * Reply language (D-076): Somi follows the language you last spoke or typed,
+ * unless "Always reply in" is set. Rows to Sera and Seori stay English.
+ */
+function ReplyLanguageField({ state }: { state: AppState }) {
+  const lang = state.snapshot?.preferences.language ?? DEFAULT_LANGUAGE_SETTINGS;
+  const current = replyLanguage(lang);
+  const save = (next: typeof lang) => void window.somi.updatePreferences({ language: next });
+  const lockable = LOCKABLE_LANGUAGES.includes(lang.lock ?? 'en') ? LOCKABLE_LANGUAGES : [...LOCKABLE_LANGUAGES, lang.lock!];
+  return (
+    <div className="field" data-testid="reply-language">
+      <h3>Reply language</h3>
+      <p data-testid="reply-language-current">
+        Replying in: <strong>{languageName(current)}</strong> ({lang.lock ? 'always' : 'auto'})
+      </p>
+      <p className="muted">
+        Somi answers, in text and speech, in the language you last spoke or typed clearly, and keeps it until you clearly switch. Short replies like &quot;ok&quot;, names and
+        links don&apos;t change it. Requests to Sera and Seori, status lines and routine triggers stay in English.
+      </p>
+      <div className="row">
+        <button onClick={() => save({ ...lang, current: 'en' })} disabled={lang.current === 'en'} data-testid="reply-language-reset">
+          Reset to English
+        </button>
+        <label htmlFor="reply-language-lock">Always reply in</label>
+        <select id="reply-language-lock" value={lang.lock ?? ''} onChange={(e) => save({ ...lang, lock: e.target.value === '' ? null : e.target.value })} data-testid="reply-language-lock">
+          <option value="">Off (follow me)</option>
+          {lockable.map((c) => (
+            <option key={c} value={c}>
+              {languageName(c)}
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
 }

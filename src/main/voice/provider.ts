@@ -11,6 +11,12 @@ export interface TranscribeInput {
   audio: Uint8Array;
   mime: AudioMime;
 }
+/** A transcript plus the language Scribe detected (D-076; never forced: no language_code is sent). */
+export interface Transcript {
+  text: string;
+  language: string | null;
+  probability: number | null;
+}
 export interface SpeakInput {
   text: string;
   voiceId: string;
@@ -19,7 +25,7 @@ export interface SpeakInput {
 
 export interface SpeechProvider {
   readonly kind: 'elevenlabs' | 'fixture';
-  transcribe(input: TranscribeInput, signal: AbortSignal): Promise<VoiceResult<{ text: string }>>;
+  transcribe(input: TranscribeInput, signal: AbortSignal): Promise<VoiceResult<Transcript>>;
   speak(input: SpeakInput, signal: AbortSignal): Promise<VoiceResult<{ audio: Uint8Array; mime: 'audio/mpeg' }>>;
   listVoices(signal: AbortSignal): Promise<VoiceResult<VoiceInfo[]>>;
 }
@@ -75,7 +81,8 @@ function classifyThrown(err: unknown, signal: AbortSignal): { ok: false; code: V
   return fail('network', 'Could not reach ElevenLabs. Check your internet connection.');
 }
 
-const SttResponse = z.object({ text: z.string() });
+/** Verified 2026-12-05 (docs/INTEGRATIONS.md): language_code (docs show both "eng" and "en") and language_probability (0–1). */
+const SttResponse = z.object({ text: z.string(), language_code: z.string().max(35).nullable().optional(), language_probability: z.number().min(0).max(1).nullable().optional() });
 const VoicesResponse = z.object({
   voices: z.array(z.object({ voice_id: z.string(), name: z.string(), category: z.string().nullable().optional() })),
   has_more: z.boolean().optional(),
@@ -95,7 +102,7 @@ export class ElevenLabsProvider implements SpeechProvider {
     return this.fetchImpl(`${ELEVENLABS_BASE}${path}`, { method: init.method, headers: { 'xi-api-key': this.apiKey, ...init.headers }, body: init.body, signal: combined });
   }
 
-  async transcribe(input: TranscribeInput, signal: AbortSignal): Promise<VoiceResult<{ text: string }>> {
+  async transcribe(input: TranscribeInput, signal: AbortSignal): Promise<VoiceResult<Transcript>> {
     const form = new FormData();
     form.append('model_id', STT_MODEL);
     form.append('tag_audio_events', 'false');
@@ -108,7 +115,7 @@ export class ElevenLabsProvider implements SpeechProvider {
       if (!res.ok) return classifyHttpError(res.status, await res.json().catch(() => null));
       const body = SttResponse.safeParse(await res.json());
       if (!body.success) return fail('server', 'ElevenLabs returned a transcript Somi could not read.');
-      return { ok: true, value: { text: body.data.text } };
+      return { ok: true, value: { text: body.data.text, language: body.data.language_code ?? null, probability: body.data.language_probability ?? null } };
     } catch (err) {
       return classifyThrown(err, signal);
     }
@@ -160,6 +167,8 @@ export class FixtureSpeechProvider implements SpeechProvider {
   readonly kind = 'fixture' as const;
   readonly spoken: SpeakInput[] = [];
   transcripts: string[] = [];
+  /** Tests: the language each fixture transcript reports (default English, 0.99). */
+  languages: { language: string | null; probability: number | null }[] = [];
   /** Tests: make the next call of a kind fail. */
   failNext: Partial<Record<'transcribe' | 'speak' | 'listVoices', { code: VoiceErrorCode; message: string }>> = {};
   /** Tests: hold speak() until released, to exercise Stop mid-request. */
@@ -177,12 +186,13 @@ export class FixtureSpeechProvider implements SpeechProvider {
     return fail(f.code, f.message);
   }
 
-  transcribe(input: TranscribeInput, signal: AbortSignal): Promise<VoiceResult<{ text: string }>> {
+  transcribe(input: TranscribeInput, signal: AbortSignal): Promise<VoiceResult<Transcript>> {
     if (signal.aborted) return Promise.resolve(fail('cancelled', 'Stopped.'));
     const f = this.takeFailure('transcribe');
     if (f) return Promise.resolve(f);
     if (input.audio.byteLength === 0) return Promise.resolve(fail('empty', 'No audio was recorded.'));
-    return Promise.resolve({ ok: true, value: { text: this.transcripts.shift() ?? FIXTURE_TRANSCRIPT } });
+    const lang = this.languages.shift() ?? { language: 'en', probability: 0.99 };
+    return Promise.resolve({ ok: true, value: { text: this.transcripts.shift() ?? FIXTURE_TRANSCRIPT, ...lang } });
   }
 
   async speak(input: SpeakInput, signal: AbortSignal): Promise<VoiceResult<{ audio: Uint8Array; mime: 'audio/mpeg' }>> {

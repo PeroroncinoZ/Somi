@@ -18,6 +18,7 @@ import {
   normalizeTranscript,
   PREVIEW_TEXT,
   sanitizeForSpeech,
+  ttsModelFor,
   usageMonth,
   type AudioMime,
   type VoiceErrorCode,
@@ -28,7 +29,8 @@ import {
   type VoiceShellStatus,
 } from '../../shared/voice';
 import type { MessageView } from '../../shared/schemas';
-import type { SpeechProvider } from './provider';
+import { languageName } from '../../shared/language';
+import type { SpeechProvider, Transcript } from './provider';
 
 export type MicStatus = VoiceShellStatus['mic'];
 
@@ -70,7 +72,12 @@ export interface VoiceDeps {
   onChange(): void;
   /** Esc works everywhere only while listening or speaking (registered then, released after). */
   setEscapeActive?(active: boolean): void;
+  /** The language replies are in now (D-076); default English. */
+  replyLanguage?(): string;
 }
+
+/** A transcript is matched to the chat message it becomes for this long (D-076). */
+const TRANSCRIPT_MATCH_MS = 10 * 60_000;
 
 export type CaptureSource = 'hotkey' | 'button' | 'wake';
 export interface CaptureContext {
@@ -104,6 +111,10 @@ export class VoiceService {
   private speechAbort: AbortController | null = null;
   private speakingId: string | null = null;
   private queue: { id: string; text: string }[] = [];
+  /** The last transcript and the language Scribe detected, until the chat message with that text is sent (D-076). */
+  private lastTranscript: { text: string; language: string | null; probability: number | null; at: number } | null = null;
+  /** Reply languages no speech model speaks, already explained once. */
+  private unspeakable = new Set<string>();
   private baseline: Set<string> | null = null;
   private readonly spoken = new Set<string>();
   private provider: { key: string; provider: SpeechProvider } | null = null;
@@ -297,7 +308,7 @@ export class VoiceService {
     s.transcribing = true;
     this.setPhase('transcribing', null);
     const abort = new AbortController();
-    let res: VoiceResult<{ text: string }>;
+    let res: VoiceResult<Transcript>;
     try {
       res = await provider.value.transcribe({ audio: req.audio, mime: req.mime }, abort.signal);
     } finally {
@@ -316,7 +327,20 @@ export class VoiceService {
       return fail('empty', "Somi didn't catch any words.");
     }
     this.setPhase('idle', null);
+    this.lastTranscript = { text, language: res.value.language, probability: res.value.probability, at: this.deps.now().getTime() };
     return { ok: true, value: { text } };
+  }
+
+  /**
+   * The detected language for a chat message, if its text is exactly the
+   * transcript just made (sent as is, by the mic, hotkey or "Hey Somi").
+   * An edited transcript counts as typed. Used once.
+   */
+  takeVoiceLanguage(text: string): { language: string | null; probability: number | null } | null {
+    const t = this.lastTranscript;
+    if (!t || t.text !== text.trim() || this.deps.now().getTime() - t.at > TRANSCRIPT_MATCH_MS) return null;
+    this.lastTranscript = null;
+    return { language: t.language, probability: t.probability };
   }
 
   // ---------------------------------------------------------------- speech
@@ -362,8 +386,19 @@ export class VoiceService {
   }
 
   /** Speaks one text. Returns the outcome (tests and the Settings preview use it). */
-  async speak(id: string, text: string): Promise<VoiceResult<null>> {
+  async speak(id: string, text: string, language = this.deps.replyLanguage?.() ?? 'en'): Promise<VoiceResult<null>> {
     const settings = this.deps.settings();
+    // A reply language the chosen model doesn't speak uses one that does; none → text only, said once per language (D-076).
+    const model = ttsModelFor(language, settings.ttsModel);
+    if (!model) {
+      if (!this.unspeakable.has(language)) {
+        this.unspeakable.add(language);
+        const name = languageName(language);
+        this.setPhase('idle', `ElevenLabs can't speak ${name} with Somi's speech models, so replies in ${name} are shown as text only.`);
+      }
+      void this.pump();
+      return fail('bad_request', 'No speech model speaks this language.');
+    }
     const provider = this.providerOrError();
     if (!provider.ok) {
       this.setPhase('idle', provider.message);
@@ -378,7 +413,7 @@ export class VoiceService {
     this.speechAbort = abort;
     this.speakingId = id;
     this.setPhase('speaking', null);
-    const res = await provider.value.speak({ text, voiceId: settings.voiceId ?? 'FIXTUREvoice0001', model: settings.ttsModel }, abort.signal);
+    const res = await provider.value.speak({ text, voiceId: settings.voiceId ?? 'FIXTUREvoice0001', model }, abort.signal);
     if (this.speechAbort !== abort) return fail('cancelled', 'Stopped.'); // Stop (or a newer reply) took over
     if (provider.value.kind === 'elevenlabs' && res.ok) this.addUsage({ ttsChars: text.length });
     if (!res.ok) {
@@ -443,7 +478,7 @@ export class VoiceService {
 
   /** Settings → Preview: a fixed, code-written sentence with the chosen voice and model. */
   preview(): Promise<VoiceResult<null>> {
-    return this.speak(`preview_${this.deps.now().getTime()}`, PREVIEW_TEXT);
+    return this.speak(`preview_${this.deps.now().getTime()}`, PREVIEW_TEXT, 'en');
   }
 
   /** The key changed: drop the cached client. */

@@ -775,3 +775,37 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
 - **Routines:** a money step can't be saved (form and runtime). A routine saved earlier with one still loads (the check isn't in the stored schema), and that step is refused at run time.
 - **No numbers in the sheet:** Sera's rows about a bank, card, balance, statement, payments, deposits, charges, transfers or spending get: "Never write account numbers, routing numbers, card numbers, passwords or one-time codes in the sheet. Give amounts, dates and merchant names only." The word list is broader than the spec's (bank, card, balance, statement), because "show my payments this month" names none of those; the sentence does no harm elsewhere.
 - **Known over-asking:** the change-step check is literal. A Seori calendar event titled "Pay rent" also asks, even under "never".
+
+## D-076 — Sticky reply language
+**Date:** 2026-12-05 · **Status:** accepted (user-scoped, M10 Part A).
+
+- **What it does:** Somi replies, in text and speech, in the language the user last spoke or typed, and keeps it until the user clearly uses another.
+  - **State:** `preferences.language = { current, lock }`. `current` is a primary language subtag, default "en". `lock` is "Always reply in".
+  - **Settings → Voice:** shows "Replying in: <language> (auto | always)", with Reset to English and the lock.
+- **Voice:**
+  - Scribe's response fields `language_code` and `language_probability` were checked in the docs on 2026-12-05. The docs show both "eng" and "en", so both are normalized.
+  - Somi never sends a language to Speech to Text.
+  - It switches only at confidence ≥ 0.8 and a different language.
+  - Main remembers the last transcript and attaches its language to the chat message only when the text is exactly that transcript, so an edited transcript counts as typed.
+  - The decision is made before planning, so the first reply is already in the new language.
+- **Typed:**
+  - `user_language` was added to PlannerWire (required on the wire, optional in the re-validation): a BCP-47 code, or "unclear" for under 3 words, names, URLs, emoji or mixed text.
+  - Code switches only on a clear, different value. On voice turns the model's value is ignored, because Speech to Text decides.
+- **How the model gets the language:**
+  - As `<reply_language>xx</reply_language>` with the user turn: just before the message, after Somi's "already running" note.
+  - It's also the first line of the phrasing, routine-summary and focus-line requests.
+- **Prompt wording:**
+  - Every system prompt (PLAN, PHRASE, SUMMARY, FOCUS_LINE) holds the fixed sentence "Write the reply in the language given in <reply_language>." and no language value.
+  - **Deviation:** PLAN_SYSTEM adds one more fixed sentence: "If <reply_language> is not marked fixed and user_language is clear and different from it, write the reply in user_language instead." Without it, the turn where the user switches by typing would be answered in the old language, because detection and the reply come from the same call. The tag says `fixed="true"` for the lock and for voice turns, so neither can be flipped by the model.
+- **Stays English:**
+  - Every Sera/Seori request row ends "Reply in English." (connection tests excepted).
+  - PLAN_SYSTEM tells the model to write step instructions in English.
+  - Code-written status lines, cards, routing keywords and routine triggers are untouched.
+- **Speech:**
+  - **Model choice:** a code-owned table of languages per speech model, from the models page on 2026-12-05. Multilingual v2 has 29 languages, and Flash v2.5 has those plus hu, no and vi. For v4 Turbo, documented only as "90+", Somi counts the listed v3 languages plus Flash's.
+  - **Order:** the user's model if it speaks the reply language, else Flash v2.5, then Multilingual v2 (clones are trained on both, D-059), then v4 Turbo.
+  - **No model speaks it:** the reply is shown as text only, and the voice status says so once per language.
+  - TTS's `language_code` isn't sent (Multilingual v2 doesn't support it). The Settings preview always uses the user's own model.
+- **Known limits:**
+  - Code-written English lines are spoken with the reply-language model; multilingual models also speak English.
+  - Speech uses the language at the time it is spoken, so a reply queued just before a switch may be voiced with the new language's model.

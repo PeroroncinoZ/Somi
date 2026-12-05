@@ -72,7 +72,7 @@ describe('a follow-up about a running request (D-072)', () => {
     s.model.plans.push(FakeModel.plan({ reply: 'Sera is still on it.', steps: [] }));
     await s.rt.engine.handleChat('any update?');
     const last = s.model.requests.filter((r) => r.purpose === 'plan').at(-1)!.messages.at(-1)!.content;
-    expect(last).toMatch(/^\[Somi's note — already running, don't plan these again:\n• Sera: Look up the date and time of the MATH 208 final exam.* \(waiting for the result\)\]\n\nany update\?$/);
+    expect(last).toMatch(/^\[Somi's note — already running, don't plan these again:\n• Sera: Look up the date and time of the MATH 208 final exam.* \(waiting for the result\)\]\n\n<reply_language>en<\/reply_language>\nany update\?$/);
     expect(last).not.toContain('SOMI-'); // no task IDs
   });
 

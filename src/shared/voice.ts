@@ -22,6 +22,37 @@ export const TTS_MODEL_LABELS: Record<TtsModel, string> = {
   eleven_flash_v2_5: 'Eleven Flash v2.5: low latency, cheaper; clones are trained on it',
   eleven_multilingual_v2: 'Eleven Multilingual v2: slower; clones are trained on it',
 };
+/**
+ * Languages each speech model speaks (ElevenLabs models page, read
+ * 2026-12-05; D-076). Multilingual v2: 29. Flash v2.5: those plus hu, no, vi.
+ * Eleven v4 is documented as "90+ languages" without a list, so Somi counts
+ * only the languages listed for Eleven v3 plus Flash v2.5's, a subset it can
+ * stand behind.
+ */
+const MULTILINGUAL_V2_LANGS = ['en', 'ja', 'zh', 'de', 'hi', 'fr', 'ko', 'pt', 'it', 'es', 'id', 'nl', 'tr', 'fil', 'pl', 'sv', 'bg', 'ro', 'ar', 'cs', 'el', 'fi', 'hr', 'ms', 'sk', 'da', 'ta', 'uk', 'ru'];
+const FLASH_V2_5_LANGS = [...MULTILINGUAL_V2_LANGS, 'hu', 'no', 'vi'];
+const V3_LISTED_LANGS = [
+  'af', 'ar', 'hy', 'as', 'ast', 'az', 'be', 'bn', 'bs', 'bg', 'my', 'yue', 'ca', 'ceb', 'ny', 'hr', 'cs', 'da', 'nl', 'en', 'et', 'fil', 'fi', 'fr', 'gl', 'ka', 'de', 'el', 'gu', 'ha', 'he', 'hi',
+  'hu', 'is', 'id', 'ga', 'it', 'ja', 'jv', 'kn', 'kk', 'ky', 'ko', 'lv', 'ln', 'lt', 'lb', 'mk', 'ms', 'ml', 'mt', 'zh', 'mi', 'mr', 'mn', 'ne', 'no', 'oc', 'or', 'ps', 'fa', 'pl', 'pt', 'pa',
+  'ro', 'ru', 'sr', 'sd', 'sk', 'sl', 'so', 'es', 'sw', 'sv', 'tg', 'ta', 'te', 'th', 'tr', 'uk', 'ur', 'uz', 'vi', 'cy', 'yo',
+];
+export const TTS_LANGUAGES: Record<TtsModel, ReadonlySet<string>> = {
+  eleven_multilingual_v2: new Set(MULTILINGUAL_V2_LANGS),
+  eleven_flash_v2_5: new Set(FLASH_V2_5_LANGS),
+  eleven_v4_turbo: new Set([...V3_LISTED_LANGS, ...FLASH_V2_5_LANGS]),
+};
+
+/**
+ * The speech model for a reply language: the user's own model when it speaks
+ * it, else Flash v2.5, Multilingual v2 (clones are trained on both, D-059),
+ * then v4 Turbo. Null: no model speaks it, so Somi shows the text only.
+ */
+export function ttsModelFor(language: string, preferred: TtsModel): TtsModel | null {
+  if (TTS_LANGUAGES[preferred].has(language)) return preferred;
+  const order: TtsModel[] = ['eleven_flash_v2_5', 'eleven_multilingual_v2', 'eleven_v4_turbo'];
+  return order.find((m) => TTS_LANGUAGES[m].has(language)) ?? null;
+}
+
 /** Code-written text for the Settings preview (never chat content). */
 export const PREVIEW_TEXT = "Hi, I'm Somi. This is how I'll sound when I answer you.";
 export const TTS_OUTPUT_FORMAT = 'mp3_44100_128';

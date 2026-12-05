@@ -12,6 +12,7 @@ import { effectiveDoorbell } from '../shared/messages';
 import { DEFAULT_PACING, planBrowserWindow, planDemoRequest, planOpenAppNamed, planOpenUrl, planPlayNamed, type DemoPacing, type DesktopPlanning, type Plan } from './demo-planner';
 import { findCapability, moneyGuard, tierFor, type Tier } from './capabilities';
 import type { MoneyDetails } from '../shared/money';
+import { replyLanguageTag } from '../shared/language';
 import { planInstinctTask, planMuseTask } from './muse-planner';
 import { COURSE_CALENDAR_KIND, planCourseCalendarLive } from './course-calendar';
 import { parseWorkflowInstruction } from '../shared/course-date';
@@ -26,6 +27,8 @@ export type TaskPlan = Extract<Plan, { kind: 'task' }>;
 export interface TurnPlan {
   reply: string;
   tasks: TaskPlan[];
+  /** The planner's reading of the user's message language (D-076): a BCP-47 code or "unclear". */
+  userLanguage?: string;
   /** Set when the model couldn't be used at all (no key, demo, budget): the engine falls back to fixed commands. */
   unavailable?: 'not_configured' | 'demo_mode' | 'budget';
   /** Turn-level routing notes for the activity log (D-069), e.g. a rejected "which agent?" reply. */
@@ -39,6 +42,7 @@ export interface RoutedTurn {
   notes: string[];
   /** The model's own steps before the table (the routing eval compares both). */
   raw: PlannerStep[];
+  userLanguage?: string;
 }
 
 /** Sent after a reply that asked the user to pick a construct (D-069). */
@@ -64,7 +68,22 @@ export interface PlanContext {
   running?: string[];
   /** Focus guard (D-074): the refusal a focus op would get, checked before the reply promises anything. */
   focus?: { precheck(op: FocusOp): string | null };
+  /** Reply language (D-076), sent as a tag with the user turn. fixed: locked, or a voice turn. Default English. */
+  replyLanguage?: ReplyLanguage;
 }
+
+export interface ReplyLanguage {
+  code: string;
+  fixed: boolean;
+}
+
+/** The tag line for a model request (D-076). */
+function languageLine(lang: ReplyLanguage | undefined): string {
+  return replyLanguageTag(lang?.code ?? 'en', lang?.fixed ?? false);
+}
+
+/** Context for the phrasing calls (phrase, summarize, focus line). */
+export type PhraseContext = Pick<PlanContext, 'modelAllowed' | 'recordUsage' | 'replyLanguage'>;
 
 /** The note in front of the user's message listing what's already running (D-072). */
 export function runningNote(running: readonly string[] | undefined, text: string): string {
@@ -94,11 +113,11 @@ export interface ModelProvider {
   readonly kind: 'deterministic' | 'claude';
   plan(ctx: PlanContext): Promise<TurnPlan>;
   /** A short reply in Somi's voice, or null to keep the deterministic message. */
-  phrase(input: PhraseInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null>;
+  phrase(input: PhraseInput, ctx: PhraseContext): Promise<string | null>;
   /** One reply summarizing a routine's results, or null to keep the code-written one. */
-  summarize(input: SummaryInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null>;
+  summarize(input: SummaryInput, ctx: PhraseContext): Promise<string | null>;
   /** A fresh focus-guard scolding (D-074), or null to use a pre-written line. Code validates it. */
-  focusLine(input: FocusLineInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null>;
+  focusLine(input: FocusLineInput, ctx: PhraseContext): Promise<string | null>;
 }
 
 /** Agent results go to the model as data only: their own delimiter tags are neutralized, identifiers redacted. */
@@ -364,7 +383,8 @@ export class ClaudeProvider implements ModelProvider {
   async planSteps(ctx: PlanContext): Promise<RoutedTurn | { turn: TurnPlan }> {
     const blocked = ctx.modelAllowed();
     if (blocked) return { turn: { reply: blocked, tasks: [], unavailable: 'budget' } };
-    const messages = toModelTurns(ctx.history, runningNote(ctx.running, ctx.text));
+    // The reply language goes with the user turn, never in the system prompt (D-076).
+    const messages = toModelTurns(ctx.history, runningNote(ctx.running, `${languageLine(ctx.replyLanguage)}\n${ctx.text}`));
     const first = await this.planOnce(messages, ctx);
     if ('turn' in first) return first;
     let output = first.output;
@@ -378,7 +398,7 @@ export class ClaudeProvider implements ModelProvider {
         output = { reply: "I'll have Seori look into that.", steps: [fallbackMuseRead(ctx.text)] };
       }
     }
-    return { reply: output.reply, steps: routePlan(output.steps, ctx.text, ctx.prefs.routing.rules), notes, raw: output.steps };
+    return { reply: output.reply, steps: routePlan(output.steps, ctx.text, ctx.prefs.routing.rules), notes, raw: output.steps, ...(output.user_language ? { userLanguage: output.user_language } : {}) };
   }
 
   async plan(ctx: PlanContext): Promise<TurnPlan> {
@@ -397,12 +417,14 @@ export class ClaudeProvider implements ModelProvider {
     }
     // Approval state is written by code, not the model: only code knows the tier (live finding, D-044).
     const reply = lines.length ? `${routed.reply}\n\n${lines.join('\n')}` : routed.reply;
-    return routed.notes.length ? { reply, tasks, notes: routed.notes } : { reply, tasks };
+    const lang = routed.userLanguage ? { userLanguage: routed.userLanguage } : {};
+    return routed.notes.length ? { reply, tasks, notes: routed.notes, ...lang } : { reply, tasks, ...lang };
   }
 
-  async focusLine(input: FocusLineInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null> {
+  async focusLine(input: FocusLineInput, ctx: PhraseContext): Promise<string | null> {
     if (ctx.modelAllowed()) return null;
     const content = [
+      languageLine(ctx.replyLanguage),
       `Site: ${redactForModel(input.site).slice(0, 63)}`,
       `Minutes on it today: ${input.minutes ?? 'not counted'}`,
       `Nearest deadline: ${input.deadline ? redactForModel(input.deadline).slice(0, 60) : 'none known'}`,
@@ -411,9 +433,10 @@ export class ClaudeProvider implements ModelProvider {
     return res.ok && res.text ? res.text : null;
   }
 
-  async phrase(input: PhraseInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null> {
+  async phrase(input: PhraseInput, ctx: PhraseContext): Promise<string | null> {
     if (ctx.modelAllowed()) return null;
     const content = [
+      languageLine(ctx.replyLanguage),
       `Task: ${redactForModel(input.title).slice(0, 300)}`,
       `Construct: ${input.construct}`,
       `Verified status (from Somi's code): ${input.outcome}`,
@@ -427,10 +450,11 @@ export class ClaudeProvider implements ModelProvider {
   }
 
   /** One call for the whole routine: every result in its own <agent_result> block. */
-  async summarize(input: SummaryInput, ctx: Pick<PlanContext, 'modelAllowed' | 'recordUsage'>): Promise<string | null> {
+  async summarize(input: SummaryInput, ctx: PhraseContext): Promise<string | null> {
     if (ctx.modelAllowed() || input.sections.length === 0) return null;
     const per = Math.floor(6000 / input.sections.length);
     const content = [
+      languageLine(ctx.replyLanguage),
       `Routine: ${redactForModel(input.routine).slice(0, 100)}`,
       input.followUp ? 'This is a follow-up: these answers arrived after your earlier partial reply.' : null,
       `Still waiting on (from Somi's code): ${input.missing.length ? [...new Set(input.missing)].join(', ') : 'nobody'}`,
