@@ -18,6 +18,7 @@ import { museSettingsComplete, sheetSettingsComplete } from '../shared/muse';
 import { DEFAULT_PACING, planDemoRequest, type DemoPacing, type DesktopPlanning, type Plan } from '../agents/demo-planner';
 import { ClaudeProvider, DeterministicProvider, bridgeScopes, buildStep, type ModelProvider, type PlanContext, type SummaryInput, type TaskPlan, type TurnPlan } from '../agents/model-planner';
 import { mergeByConstruct } from '../agents/routing';
+import { asksAgain, sameRequest } from '../agents/duplicates';
 import {
   ROUTINE_FAN_IN,
   ROUTINE_KIND,
@@ -106,6 +107,28 @@ export type ControlAction = 'pause' | 'resume' | 'cancel';
 /** "Cancel that task", "stop the task", "cancel it" (typed or spoken). Anything longer goes to the planner. */
 export const CANCEL_COMMAND = /^(?:please\s+)?(?:cancel|stop)(?:\s+(?:that|the|this|my|last|current|it))?(?:\s+(?:task|request|job|one))?(?:\s+please)?[.!]?$/i;
 const TERMINAL: readonly TaskStatus[] = ['succeeded', 'failed', 'cancelled'];
+
+/** A Sera/Seori task's instruction, from its stored scope. */
+function scopeInstruction(input: unknown): string | null {
+  const s = z.object({ scope: z.object({ instruction: z.string() }) }).safeParse(input);
+  return s.success ? s.data.scope.instruction : null;
+}
+
+const constructName = (t: TaskRow) => (t.kind === 'instinct_task' ? 'Sera' : 'Seori');
+
+/** A task's state in plain words, as chat says it. */
+function plainStatus(t: TaskRow): string {
+  switch (t.status) {
+    case 'waiting_external':
+      return 'waiting for the result';
+    case 'waiting_user':
+      return 'waiting for you in Tasks';
+    case 'paused':
+      return 'paused';
+    default:
+      return 'running';
+  }
+}
 
 /** The routine parent step's stored state (D-070). */
 const FanInState = z.object({
@@ -258,11 +281,16 @@ export class TaskEngine {
     this.emit();
     let firstTaskId: string | null = null;
     try {
-      const turn = await this.planTurn(text, history);
+      const planned = await this.planTurn(text, history);
+      const { turn, already } = this.withoutDuplicates(planned, text);
       transaction(this.opts.db, () => {
         for (const plan of turn.tasks) {
           const id = this.createTask(plan, text, now);
           firstTaskId ??= id;
+        }
+        for (const t of already) {
+          firstTaskId ??= t.id;
+          this.repo.logActivity({ taskId: t.id, kind: 'duplicate', detail: 'A follow-up asked for the same request again; Somi did not send a second one.', now });
         }
         this.repo.insertMessage({ id: this.opts.ids('msg'), role: 'somi', content: turn.reply, taskId: firstTaskId, now, speech: turn.reply });
         for (const detail of turn.notes ?? []) this.repo.logActivity({ taskId: firstTaskId, kind: 'routing', detail, now });
@@ -576,10 +604,56 @@ export class TaskEngine {
     return fromPlan(await this.plan(text));
   }
 
+  /**
+   * Drops planned Sera/Seori requests that repeat one still open for the same
+   * construct (D-072): no second row or doorbell. "Check again" still sends one.
+   */
+  private withoutDuplicates(turn: TurnPlan, userText: string): { turn: TurnPlan; already: TaskRow[] } {
+    if (turn.tasks.length === 0 || asksAgain(userText)) return { turn, already: [] };
+    const open = this.repo.openAgentTasks();
+    if (open.length === 0) return { turn, already: [] };
+    const tasks: TaskPlan[] = [];
+    const dropped: TaskPlan[] = [];
+    const already: TaskRow[] = [];
+    for (const plan of turn.tasks) {
+      const instruction = scopeInstruction(plan.steps[0]?.input);
+      const match = instruction ? open.find((t) => t.kind === plan.taskKind && sameRequest(instruction, scopeInstruction(this.firstStepInput(t.id)) ?? '')) : undefined;
+      if (match) {
+        dropped.push(plan);
+        if (!already.includes(match)) already.push(match);
+      } else tasks.push(plan);
+    }
+    if (already.length === 0) return { turn, already: [] };
+    const lines = already.map(
+      (t) => `${constructName(t)} is already working on that ("${t.title.replace(/^(?:Sera|Muse|Seori):\s*/, '')}", ${plainStatus(t)}). I didn't send her a second request.`,
+    );
+    // Everything was a repeat: the model's "I'll ask again" would be false, so code writes the reply.
+    if (tasks.length === 0) return { turn: { ...turn, tasks, reply: `${lines.join('\n')} Say "check again" if you want a new lookup.` }, already };
+    const kept = turn.reply
+      .split('\n')
+      .filter((l) => !dropped.some((p) => l.startsWith(`• ${p.title}:`)))
+      .join('\n');
+    return { turn: { ...turn, tasks, reply: `${kept}\n${lines.join('\n')}` }, already };
+  }
+
+  private firstStepInput(taskId: string): unknown {
+    const first = this.repo.stepsFor(taskId)[0];
+    return first ? (JSON.parse(first.input_json) as unknown) : null;
+  }
+
+  /** What's already running, for the planner's note (titles and plain status only). */
+  private runningForPlanner(): string[] {
+    return this.repo
+      .openAgentTasks()
+      .slice(0, 5)
+      .map((t) => `${t.title} (${plainStatus(t)})`);
+  }
+
   private planContext(text: string, history: PlanContext['history']): PlanContext {
     return {
       text,
       history,
+      running: this.runningForPlanner(),
       prefs: this.repo.getPreferences(),
       now: this.opts.clock.now(),
       randomBytes: this.opts.randomBytes ?? cryptoRandomBytes,

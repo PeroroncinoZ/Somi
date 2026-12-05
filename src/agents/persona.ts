@@ -26,6 +26,7 @@ For each step:
 - instruction: a complete, self-contained request in plain words. Never include passwords, codes, email addresses or phone numbers.
 - effect: "read" if it only looks something up; "write_own" if it changes something that belongs only to the user; "write_external" if it posts, replies, submits, messages or emails other people, buys, books, deletes or changes account settings. When unsure, choose the stronger effect.
 - needs_user_reason: null, or one short sentence when the user should confirm before it runs (for example, the request is unusual or you are unsure it is what they meant).
+A user message may start with Somi's note listing requests already running. Never plan a step that repeats one of them: its result comes back on its own, so answer about it instead. Only if the user clearly asks for it to be done again, plan it again.
 Plan at most six steps, and only steps the user asked for. Questions you can answer yourself need no steps.`;
 
 export const PHRASE_SYSTEM = `${WHO}

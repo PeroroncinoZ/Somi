@@ -205,6 +205,16 @@ export class Repository {
       .run(t.id, DEFAULT_CONVERSATION_ID, t.kind, t.title, t.request, t.mode, t.now, t.now, t.parentId ?? null);
   }
 
+  /** Sera/Seori requests still open (not part of a routine), newest first. */
+  openAgentTasks(): TaskRow[] {
+    return this.db
+      .prepare(
+        `SELECT * FROM tasks WHERE status NOT IN ('succeeded', 'failed', 'cancelled') AND kind IN ('muse_task', 'instinct_task') AND parent_task_id IS NULL
+         ORDER BY created_at DESC, rowid DESC`,
+      )
+      .all() as unknown as TaskRow[];
+  }
+
   /** A routine run's child tasks, in creation order. */
   childTasks(parentId: string): TaskRow[] {
     return this.db.prepare('SELECT * FROM tasks WHERE parent_task_id = ? ORDER BY created_at, rowid').all(parentId) as unknown as TaskRow[];

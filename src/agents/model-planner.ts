@@ -58,6 +58,14 @@ export interface PlanContext {
   /** null when a model call may be made; otherwise the reason it may not (budget). */
   modelAllowed: () => string | null;
   recordUsage: (purpose: 'plan' | 'phrase', outcome: string, usage: ModelUsage | undefined) => void;
+  /** Sera/Seori requests already running, as code describes them (title and plain status), so the model doesn't plan them again (D-072). */
+  running?: string[];
+}
+
+/** The note in front of the user's message listing what's already running (D-072). */
+export function runningNote(running: readonly string[] | undefined, text: string): string {
+  if (!running?.length) return text;
+  return `[Somi's note — already running, don't plan these again:\n${running.map((r) => `• ${r}`).join('\n')}]\n\n${text}`;
 }
 
 export interface PhraseInput {
@@ -291,7 +299,7 @@ export class ClaudeProvider implements ModelProvider {
   async planSteps(ctx: PlanContext): Promise<RoutedTurn | { turn: TurnPlan }> {
     const blocked = ctx.modelAllowed();
     if (blocked) return { turn: { reply: blocked, tasks: [], unavailable: 'budget' } };
-    const messages = toModelTurns(ctx.history, ctx.text);
+    const messages = toModelTurns(ctx.history, runningNote(ctx.running, ctx.text));
     const first = await this.planOnce(messages, ctx);
     if ('turn' in first) return first;
     let output = first.output;

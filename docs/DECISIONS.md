@@ -662,4 +662,17 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
 - **Rows already stopped** on "unrecognized status" finish on "Check again".
 - **The row's rule is clearer:** "the status column gets only one word … Your answer … goes in the result column, never in status".
 - **Label:** the chat's live line says "Needs your OK" only for approval requests. Questions and checks say "Needs you".
-- **Open issue (not changed here):** follow-up chat messages about a running task ("on sheets it shows sera already did the task?") were planned as new Sera lookups. That made two extra rows and iMessages. The planner isn't told which tasks are already running.
+- **Follow-up duplicates:** follow-up chat messages about a running task were planned as new Sera lookups (two extra rows and iMessages). Fixed in D-072.
+
+## D-072 — A follow-up never re-sends a request that's still running (live finding)
+**Date:** 2026-12-05 · **Status:** accepted (user request).
+
+- **Observed:** while a MATH 208 lookup was open, "on sheets it shows sera already did the task?" and "it does not to be verified" were each planned by the model as "I'll have Sera look it up again". That made rows 60 and 61, each with its own iMessage. The planner wasn't told what was running, and no code checked for repeats.
+- **Code guard** (`withoutDuplicates` in the engine, `sameRequest` in `src/agents/duplicates.ts`):
+  - **What counts as a repeat:** before tasks are created, a planned Sera/Seori request that matches an open, non-routine task for the **same construct** is dropped. "Matches" means the same numbers (course numbers, midterm 1 vs 2, HW7) and at least 60% of the meaningful words in common.
+  - **No new effects:** no task, row or doorbell is created.
+  - **Reply:** code writes it ("Sera is already working on that (…, waiting for the result). I didn't send her a second request. Say "check again" if you want a new lookup."). The existing task's activity notes the follow-up.
+  - **Mixed turns:** other steps in the same turn still go out, and only the dropped step's status line is replaced.
+- **Asking again still works:** "again", "recheck", "redo", "rerun", "one more time" or "fresh look" in the user's message lets the repeat through. A finished request can always be asked again.
+- **The planner is told:** the user's message is prefixed with a code-written note listing up to 5 open Sera/Seori tasks (title and plain status; no IDs; redacted like all turns). The plan prompt says not to plan them again.
+- **Not covered:** routine children (they have their own parent), course date → calendar workflows, and desktop actions.

@@ -845,4 +845,15 @@ M7 is the last milestone in IMPLEMENTATION_PLAN.md. What's left is the unverifie
   - New tests: `tests/integration/instinct-misplaced-answer.test.ts` (6) covers completed_at set, no completed_at, changing notes, a progress note left for 5 minutes, shifted columns, and recheck of an already-stopped task. `tests/unit/chat-timeline.test.ts` covers the label.
   - Mutation check: accepting free text at once, no progress guard, no shifted handling, non-strict connection tests, and an always-"OK" label each failed a test.
 - **Not yet verified (needs you):** the next real Sera lookup finishing on its own, and whether the clearer rule stops her writing into status.
-- **Open issue:** follow-up chat about a running task can start a duplicate Sera lookup (D-071).
+- **Follow-up duplicates:** fixed in D-072 (below).
+
+### Fix — follow-ups no longer re-send a running request (2026-12-05, D-072)
+- **Bug:** your follow-up messages about the open MATH 208 lookup were each planned as the same lookup again, which added two rows and two iMessages.
+- **Now:**
+  - A planned Sera/Seori request that repeats one still open for the same construct isn't sent. Somi says she's already on it, and "check again" sends a new one.
+  - The planner is told what's running (titles and status only), so its reply fits.
+- **Checks:**
+  - `npm run typecheck`, `npm run lint`, `npm test`, `npm run build`.
+  - New: `tests/unit/duplicates.test.ts` (the live MATH 208 wording, different numbers, "again" wording) and `tests/integration/duplicate-requests.test.ts` (5): the live follow-ups send nothing, the planner gets the note, the other construct isn't a repeat, "check again" sends, and different or finished requests go out.
+  - Mutation check: no guard, ignoring "again", no number check, no planner note, and ignoring the construct each failed a test.
+- **Not yet verified (needs you):** live follow-up chat with the real model.
