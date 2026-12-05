@@ -82,7 +82,7 @@ export function ApprovalsSection({ state }: { state: AppState }) {
             onChange={(e) => {
               if (e.target.checked) {
                 const ok = window.confirm(
-                  'Run every task without asking?\n\nSomi will post, reply, submit, send messages and email, and add or change calendar events through Sera and Seori with no approval card. Use Cancel on a task to stop it. Somi still asks when an answer fails its checks, when a send can’t be confirmed, and for Duo.',
+                  'Run every task without asking?\n\nSomi will post, reply, submit, send messages and email, and add or change calendar events through Sera and Seori with no approval card. Use Cancel on a task to stop it. Somi still asks for money actions (payments, transfers, purchases), when an answer fails its checks, when a send can’t be confirmed, and for Duo.',
                 );
                 if (!ok) return;
                 void window.somi.updatePreferences({ askBefore: 'never' });
@@ -97,7 +97,7 @@ export function ApprovalsSection({ state }: { state: AppState }) {
         {prefs?.askBefore === 'never' ? (
           <div className="alert warn" data-testid="never-ask-on">
             On: Somi runs every task, including posts, messages, emails and calendar changes, without an approval card. Cancel stops a running task. Somi still asks
-            when an agent's answer fails its checks, when a send can't be confirmed (it never resends on its own), and for Duo.
+            for money actions (payments, transfers, purchases), when an agent's answer fails its checks, when a send can't be confirmed (it never resends on its own), and for Duo.
           </div>
         ) : (
           <>

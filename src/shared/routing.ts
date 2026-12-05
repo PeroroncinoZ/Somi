@@ -29,7 +29,7 @@ export const RoutingRules = z.array(RoutingRule).max(200);
 const rules = (construct: RouteConstruct, phrases: string[]): RoutingRule[] => phrases.map((phrase) => ({ phrase, construct }));
 
 export const DEFAULT_ROUTING_RULES: RoutingRule[] = [
-  ...rules('instinct', ['canvas', 'gradescope', 'ed', 'edstem', 'uw', 'myuw', 'course', 'assignment', 'quiz', 'exam', 'midterm', 'homework', 'due', 'grade', 'discussion', 'announcement']),
+  ...rules('instinct', ['canvas', 'gradescope', 'ed', 'edstem', 'uw', 'myuw', 'course', 'assignment', 'quiz', 'exam', 'midterm', 'homework', 'due', 'grade', 'discussion', 'announcement', 'bank', 'banking', 'balance', 'statement', 'transactions', 'checking account', 'savings', 'credit card', 'charges', 'deposit', 'spending']),
   ...rules('muse', ['calendar', 'event', 'reminder', 'schedule', 'email', 'gmail', 'facebook', 'instagram', 'search', 'news', 'weather', 'book', 'booking', 'flight', 'restaurant']),
   ...rules('desktop', ['open <app>', 'incognito', 'private', 'play <playlist>', 'block <site>', 'limit <site>', 'focus session', 'focus mode']),
 ];

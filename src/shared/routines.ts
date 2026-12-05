@@ -12,6 +12,7 @@
 import { z } from "zod";
 import { normalizeUrl } from "./desktop";
 import { MAX_INSTRUCTION_LENGTH } from "./muse";
+import { isMoneyCommand } from "./money";
 
 export const ROUTINE_KIND = "routine";
 export const ROUTINE_FAN_IN = "routine.fan_in";
@@ -128,6 +129,18 @@ export const Routine = z
     }
   });
 export type Routine = z.infer<typeof Routine>;
+
+/**
+ * Money actions always ask, so a routine can't hold one (D-075). Checked when
+ * saving (and when running), not in the stored schema, so a routine saved
+ * before this rule still loads and is refused only at run time.
+ */
+export function routineMoneyProblem(steps: readonly RoutineStep[]): string | null {
+  const i = steps.findIndex((s) => s.agent !== "desktop" && isMoneyCommand(s.instruction));
+  return i < 0
+    ? null
+    : `Step ${i + 1} moves or spends money. Money actions always ask, so they can't be in a routine.`;
+}
 
 /** What the Settings form sends: everything but the approval, which only the runtime writes. */
 export const RoutineDraft = z

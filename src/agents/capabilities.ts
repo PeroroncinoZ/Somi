@@ -7,6 +7,7 @@
 import type { PlannerAgent, PlannerStep, StepEffect } from '../shared/model';
 import type { Preferences } from '../shared/schemas';
 import { calendarMatches, parseWorkflowInstruction } from '../shared/course-date';
+import { isMoneyCommand, mentionsMoney, moneyDetails, type MoneyDetails } from '../shared/money';
 
 export type Tier = 'auto' | 'auto_notify' | 'ask';
 
@@ -66,7 +67,7 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
   {
     agent: 'instinct',
     capability: 'read',
-    description: 'Ask Sera (Instinct) to look something up on Ed, Canvas, Gradescope or another site that needs the user\'s UW sign-in, changing nothing. instruction = a self-contained request.',
+    description: 'Ask Sera (Instinct) to look something up on Ed, Canvas, Gradescope, other UW sign-in sites, or the user\'s bank account, changing nothing. instruction = a self-contained request.',
     baseTier: 'auto',
     readOnly: true,
   },
@@ -82,7 +83,7 @@ export const CAPABILITIES: readonly CapabilitySpec[] = [
   {
     agent: 'instinct',
     capability: 'act',
-    description: 'Ask Sera (Instinct) to post, reply, submit or change anything on Ed, Canvas, Gradescope or another site that needs the user\'s UW sign-in. instruction = a self-contained request.',
+    description: 'Ask Sera (Instinct) to post, reply, submit or change anything on Ed, Canvas, Gradescope, other UW sign-in sites, or the user\'s bank account. instruction = a self-contained request.',
     baseTier: 'ask',
   },
 ];
@@ -106,11 +107,46 @@ function tierForEffect(effect: StepEffect, spec: CapabilitySpec, step: PlannerSt
   return 'ask';
 }
 
+export interface MoneyGuard {
+  /** The step to build: a money command planned as a read becomes act + write_external. */
+  step: PlannerStep;
+  /** Set when this is a money action: it always asks (D-075). */
+  money: MoneyDetails | null;
+  /** The planner called it a read; code changed it to act. */
+  relabelled: boolean;
+}
+
+/**
+ * Money actions always ask (D-075), whatever "Ask before" says and whatever
+ * grants exist:
+ * - a Sera/Seori step that changes something (act, or a write effect) whose
+ *   instruction or the user's message mentions money;
+ * - a read step whose instruction is a money command ("pay my rent"): it's
+ *   relabelled act, so it also loses the read-only fast path.
+ * Read phrasing ("show my payments") stays a read.
+ */
+export function moneyGuard(step: PlannerStep, userText = ''): MoneyGuard {
+  if (step.agent === 'desktop' || (step.capability !== 'read' && step.capability !== 'act')) return { step, money: null, relabelled: false };
+  if (step.capability === 'read' && isMoneyCommand(step.instruction)) {
+    return { step: { ...step, capability: 'act', effect: 'write_external' }, money: moneyDetails(step.instruction), relabelled: true };
+  }
+  const changes = step.capability === 'act' || step.effect !== 'read';
+  if (changes && (mentionsMoney(step.instruction) || mentionsMoney(userText))) {
+    const fromStep = moneyDetails(step.instruction);
+    const fromUser = moneyDetails(userText);
+    return { step, money: { amount: fromStep.amount ?? fromUser.amount, destination: fromStep.destination ?? fromUser.destination }, relabelled: false };
+  }
+  return { step, money: null, relabelled: false };
+}
+
 /**
  * The approval a step needs. Unknown capabilities always ask (and the planner
  * refuses to build them). "Every agent task" forces ask for Muse and Instinct.
+ * Money actions ask in every mode (D-075); pass the user's message so its
+ * words count too.
  */
-export function tierFor(step: PlannerStep, prefs: Preferences, table: readonly CapabilitySpec[] = CAPABILITIES): Tier {
+export function tierFor(step: PlannerStep, prefs: Preferences, table: readonly CapabilitySpec[] = CAPABILITIES, userText = ''): Tier {
+  if (moneyGuard(step, userText).money) return 'ask';
   const spec = findCapability(step, table);
   if (!spec) return 'ask';
   let tier = higher(spec.baseTier, tierForEffect(step.effect, spec, step, prefs));

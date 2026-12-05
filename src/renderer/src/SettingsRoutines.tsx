@@ -12,6 +12,7 @@ import {
   describeStep,
   isApproved,
   matchRoutine,
+  routineMoneyProblem,
   routineStepTier,
   type Routine as RoutineT,
   type RoutineStep as Step,
@@ -113,9 +114,11 @@ function check(
     steps: d.steps.map(toStep),
     approval: null,
   });
-  return r.success
-    ? { ok: true, steps: r.data.steps }
-    : {
+  if (r.success) {
+    const money = routineMoneyProblem(r.data.steps);
+    return money ? { ok: false, error: money } : { ok: true, steps: r.data.steps };
+  }
+  return {
         ok: false,
         error: r.error.issues[0]?.message ?? "Not a valid routine.",
       };

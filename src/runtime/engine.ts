@@ -4,6 +4,7 @@
  * waiting and retrying; no model polling loops (AGENTS.md).
  */
 import { effectiveDoorbell } from '../shared/messages';
+import { moneyCardLine } from '../shared/money';
 import { createHash, randomBytes as cryptoRandomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { Db } from '../storage/database';
@@ -28,6 +29,7 @@ import {
   type RoutineOp,
   isApproved,
   matchRoutine,
+  routineMoneyProblem,
   normalizeTrigger,
   stepsHash,
   toPlannerStep,
@@ -392,6 +394,11 @@ export class TaskEngine {
         problems.push(built.problem);
         continue;
       }
+      if (built.money) {
+        // Money actions always ask, so a routine never runs one (D-075).
+        problems.push(`${step.agent === 'instinct' ? "Sera's" : "Seori's"} part is a money action. Those always ask, so routines can't run them; ask me directly instead.`);
+        continue;
+      }
       // The grant covers exactly what this step does: the desktop action, or the construct's one row and doorbell.
       const grantScopes = step.agent === 'desktop' ? built.plan.steps.map((s) => s.capability) : bridgeScopes(step.agent, prefs);
       children.push({ ...built.plan, grantScopes, grantSource: source, notes: [...notes, `Part of routine "${routine.name}".`] });
@@ -455,6 +462,8 @@ export class TaskEngine {
         const draft = Routine.safeParse({ id, name: d.name, enabled: d.enabled, triggers: d.triggers, steps: d.steps, approval: null });
         if (!draft.success) throw new Error(draft.error.issues[0]?.message ?? 'That routine is not valid.');
         const r = draft.data;
+        const money = routineMoneyProblem(r.steps);
+        if (money) throw new Error(money);
         for (const t of r.triggers) {
           const clash = items.find((o) => o.id !== r.id && o.triggers.some((x) => normalizeTrigger(x) === normalizeTrigger(t)));
           if (clash) throw new Error(`"${t}" already starts "${clash.name}".`);
@@ -1070,10 +1079,26 @@ export class TaskEngine {
       }
       case 'muse.approve_dispatch': {
         if (this.mode !== 'live') return { kind: 'failed', code: 'demo_mode', retryable: false, message: 'Bridge tasks need live mode.' };
-        const grant = checkGrant(this.opts.db, task.id, 'muse.create_row', this.opts.clock.now());
-        if (grant.ok) return { kind: 'completed', output: { approvedAt: this.nowIso(), grantIds: grant.grantIds }, receipts: [] };
         const scope = MuseScope.safeParse(input.scope);
         if (!scope.success) return { kind: 'failed', code: 'invalid_input', retryable: false, message: 'Invalid bridge task scope.' };
+        const money = scope.data.money;
+        const grant = checkGrant(this.opts.db, task.id, 'muse.create_row', this.opts.clock.now(), undefined, { userApprovalOnly: money !== undefined });
+        if (grant.ok) return { kind: 'completed', output: { approvedAt: this.nowIso(), grantIds: grant.grantIds }, receipts: [] };
+        if (money) {
+          // Money actions always ask (D-075): "Ask before: never" and policy grants don't apply.
+          const sc = scope.data;
+          const who = sc.agent === 'instinct' ? 'Sera (Instinct)' : 'Seori (Muse)';
+          return {
+            kind: 'needs_input',
+            code: 'approval',
+            fields: ['approval'],
+            data: { agent: sc.agent, money: 'true', ...(money.amount ? { amount: money.amount } : {}), ...(money.destination ? { destination: money.destination } : {}) },
+            reason:
+              `${moneyCardLine(money)} Approve to add row ${sc.museTaskId} for ${who} to "${sc.sheetName}"` +
+              `${sc.agent === 'instinct' ? (sc.imessageTo ? ` and send ${sc.imessageTo} one wake iMessage` : '') : ` and email ${sc.museEmail}`}. ` +
+              `If the send can't be confirmed, Somi asks you and never resends on its own. Task: ${sc.instruction}`,
+          };
+        }
         if (this.repo.getPreferences().askBefore === 'never') {
           // Never-ask mode (D-051): record the same grant an approval would, with a source that says why.
           const now = this.nowIso();

@@ -2,6 +2,7 @@ import { connectionTestInstruction, newMuseTaskId, type MuseScope } from '../ada
 import { FAST_POLL_SEC, MAX_INSTRUCTION_LENGTH, type BridgeAgent, type MuseSettings } from '../shared/muse';
 import type { InstinctSettings } from '../shared/messages';
 import type { Plan } from './demo-planner';
+import type { MoneyDetails } from '../shared/money';
 
 export type MuseIntent = { kind: 'connection_test' } | { kind: 'general'; instruction: string } | { kind: 'invalid'; reason: string };
 export type BridgeIntent = { agent: BridgeAgent; intent: MuseIntent };
@@ -46,7 +47,7 @@ export function planMuseTask(
   settings: MuseSettings & { spreadsheetId: string; sheetName: string; museEmail: string; senderEmail: string },
   now: Date,
   randomBytes: (n: number) => Buffer,
-  opts: { readOnly?: boolean } = {},
+  opts: { readOnly?: boolean; money?: MoneyDetails } = {},
 ): Plan {
   const museTaskId = newMuseTaskId(now, randomBytes);
   const nonce = intent.kind === 'connection_test' ? `SOMI-ACK-${randomBytes(4).toString('hex').toUpperCase()}` : undefined;
@@ -62,6 +63,7 @@ export function planMuseTask(
     museEmail: settings.museEmail,
     senderEmail: settings.senderEmail,
     ...(opts.readOnly ? { readOnly: true } : {}),
+    ...(opts.money ? { money: opts.money } : {}),
     pollIntervalSec: settings.pollIntervalSec,
     expiryHours: settings.expiryHours,
   };
@@ -96,7 +98,7 @@ export function planInstinctTask(
   now: Date,
   randomBytes: (n: number) => Buffer,
   doorbell: InstinctSettings = { doorbell: 'manual', handle: null },
-  opts: { readOnly?: boolean } = {},
+  opts: { readOnly?: boolean; money?: MoneyDetails } = {},
 ): Plan {
   const imessageTo = doorbell.doorbell === 'imessage' && doorbell.handle ? doorbell.handle : undefined;
   const museTaskId = newMuseTaskId(now, randomBytes);
@@ -112,6 +114,7 @@ export function planInstinctTask(
     sheetName: settings.sheetName,
     ...(imessageTo ? { imessageTo } : {}),
     ...(opts.readOnly ? { readOnly: true } : {}),
+    ...(opts.money ? { money: opts.money } : {}),
     pollIntervalSec: settings.pollIntervalSec,
     expiryHours: settings.expiryHours,
   };

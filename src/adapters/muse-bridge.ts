@@ -40,6 +40,7 @@ import {
   type MuseSettings,
 } from '../shared/muse';
 import { READ_ONLY_CLAUSE } from '../agents/capabilities';
+import { mentionsBanking } from '../shared/money';
 import { DEFAULT_INSTINCT_SETTINGS, ImessageHandle, type InstinctSettings, type MessagesBridge } from '../shared/messages';
 import type { ActionReceipt, AgentJob, AgentResult } from '../shared/schemas';
 import type { Clock } from '../runtime/clock';
@@ -69,6 +70,8 @@ export const MuseScope = z
     imessageTo: ImessageHandle.optional(),
     /** M2 approval policy: a read-only task (ran without asking). The row carries the fixed read-only clause. */
     readOnly: z.boolean().optional(),
+    /** A money action (D-075): only the user's own approval runs it, never a policy or "Ask before: never". */
+    money: z.object({ amount: z.string().max(60).nullable(), destination: z.string().max(60).nullable() }).strict().optional(),
     pollIntervalSec: z.number().int(),
     expiryHours: z.number().int(),
   })
@@ -568,7 +571,11 @@ export function connectionTestInstruction(nonce: string, agent: BridgeAgent = 'm
  * its row carries the rules itself (SOMI_DESIGN.md §4b).
  */
 export function rowInstruction(scope: Pick<MuseScope, 'agent' | 'museTaskId' | 'instruction'> & { kind?: MuseScope['kind']; readOnly?: boolean }): string {
-  const task = scope.readOnly ? `${scope.instruction}\n${READ_ONLY_CLAUSE}` : scope.instruction;
+  const lines = [scope.instruction];
+  if (scope.readOnly) lines.push(READ_ONLY_CLAUSE);
+  // Bank requests (D-075): the sheet is shared, so no numbers or codes go in it.
+  if (scope.agent === 'instinct' && scope.kind !== 'connection_test' && mentionsBanking(scope.instruction)) lines.push(NO_NUMBERS_CLAUSE);
+  const task = lines.join('\n');
   if (scope.agent !== 'instinct') return task;
   const rules = [
     `Before you start, check this row's status. If it is not "pending", do nothing and stop.`,
@@ -585,6 +592,10 @@ export function rowInstruction(scope: Pick<MuseScope, 'agent' | 'museTaskId' | '
   ];
   return [`Somi task ${scope.museTaskId} for Instinct. Rules:`, ...rules.map((r, i) => `${i + 1}. ${r}`), `Task: ${task}`].join('\n');
 }
+
+/** Appended to Sera's rows about a bank, card, balance or statement (D-075). */
+export const NO_NUMBERS_CLAUSE =
+  'Never write account numbers, routing numbers, card numbers, passwords or one-time codes in the sheet. Give amounts, dates and merchant names only.';
 
 /** Instinct tends to answer in chat, which Somi never reads (observed live, D-033). */
 export const WAKE_SUFFIX = 'Somi reads only that row, not replies here: if anything is unclear, set status to needs_input and write your question in result.';

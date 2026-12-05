@@ -750,3 +750,28 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
   - **Checked before the reply:** the reply's status line is written only after a dry run (`precheck`, a SAVEPOINT rolled back), so the reply never promises a change code will refuse. The step applies it, and the session lock is checked again there.
   - **Routing:** the persona has a routing line, and the table gets `block <site>`, `limit <site>`, `focus session`, `focus mode` → desktop. A `focus_rule` step is never re-routed by the table, because focus requests name sites the table maps to agents ("no more instagram" would otherwise become a Seori lookup).
 - **Privacy:** activity entries say "Blocked <site>". Diagnostics carry rule counts, polling and per-browser permission state only: no domains, usage or reasons. The Apple Events usage string now names browsers (and Spotify, which it had missed).
+
+## D-075 — Bank viewing is a normal read; money actions always ask (overrides D-051 for money actions only)
+**Date:** 2026-12-05 · **Status:** accepted (user-scoped, M10 Part B). The user connected Instinct (Sera) to their bank account.
+
+- **Bank viewing is a read:**
+  - Sera's scope (persona WHO, routing line, capability descriptions) now includes the user's bank account: balances, transactions, statements, recent charges, deposits and bills due.
+  - PLAN_SYSTEM says viewing them is `instinct read`, effect "read". It's AUTO under "important" and "never"; "every agent task" still asks, as designed.
+- **Routing table → Sera:** bank, banking, balance, statement, transactions, savings, credit card, charges, deposit, spending, and **"checking account"**.
+  - Deviation: "checking account" replaces plain "checking". On its own, "checking" would route requests like "what's worth checking out in Seattle" to Sera. "What's my checking balance" still matches through "balance".
+  - None of these words is a Seori word.
+  - The table only reaches users who haven't saved their own routing rules; others get it with Settings → Routing → Reset to defaults. This Mac has no saved rules.
+- **Money actions always ask:** a Sera/Seori step that changes something (capability `act`, or effect write_own or write_external) is ASK in every mode when its instruction or the user's message mentions money (`src/shared/money.ts`).
+  - Money words: transfer, send money, pay, payment, bill pay, Zelle, Venmo, wire, withdraw, buy, sell, trade, open/close an account, plus Spanish equivalents.
+  - Enforced three times:
+    1. The planner gives such a task no grant (`buildStep`).
+    2. The approval step ignores "Ask before: never" for it.
+    3. It accepts only a `user_approval` grant on that very task, so policy or app-wide grants don't count (`checkGrant` userApprovalOnly; the task's scope carries `money`).
+- **Mislabelled reads:** a "read" step whose instruction is a money command is changed to `act` + write_external and asks. Its row then has no read-only clause.
+  - A money command is an imperative that starts with a money verb, after lead-ins such as "please", "can you", "ask Sera to" or "log in to the bank and". A clause that starts that way also counts ("…; then pay my rent").
+  - Questions and listings stay reads: "show my payments", "what did I pay for X", "how much did I transfer last month".
+- **Approval card:** headed "Money action, always asks". Its text starts "Money action, always asks. Amount: $20. To: Alex." when the amount and destination are stated; they're read from the step's instruction, else the user's message.
+- **Retries:** reconcile-before-retry is unchanged, so an uncertain money row is never resent on its own.
+- **Routines:** a money step can't be saved (form and runtime). A routine saved earlier with one still loads (the check isn't in the stored schema), and that step is refused at run time.
+- **No numbers in the sheet:** Sera's rows about a bank, card, balance, statement, payments, deposits, charges, transfers or spending get: "Never write account numbers, routing numbers, card numbers, passwords or one-time codes in the sheet. Give amounts, dates and merchant names only." The word list is broader than the spec's (bank, card, balance, statement), because "show my payments this month" names none of those; the sentence does no harm elsewhere.
+- **Known over-asking:** the change-step check is literal. A Seori calendar event titled "Pay rent" also asks, even under "never".

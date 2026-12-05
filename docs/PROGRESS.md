@@ -16,6 +16,7 @@ Host used so far: macOS 26.6 (Apple silicon, arm64), Node 26.12.0, npm 11.20.0.
 | Desktop powers: any installed app, private windows (user request, D-060) | complete; **live check passed 2026-12-03** (TextEdit, Chrome incognito with example.com) |
 | M7 — Personal distribution readiness | complete; **installed to /Applications on this Mac 2026-12-03** (signed, not notarized); manual checks in docs/REGRESSION_CHECKLIST.md still pending |
 | M9 — Focus guard: site limits, nagging, blocking screen (user-scoped) | implemented 2026-12-05; Chrome scripts verified from the shell (normal + incognito); in-app checks pending (REGRESSION_CHECKLIST §8c) |
+| M10 Part B — Bank viewing for Sera, money actions always ask (user-scoped) | implemented 2026-12-05; live check pending (you) |
 
 ## M0 — Repository, contracts, and fixtures (complete)
 
@@ -909,3 +910,42 @@ Install the new build (`release/Somi-0.1.0-arm64.dmg`, or `npm run dev`). Open S
 
 ### Next action
 Install the build and run REGRESSION_CHECKLIST §8c with example.com in Chrome; record the results here.
+
+## M10 Part B — Bank viewing for Sera; money actions always ask (2026-12-05, D-075)
+
+### What works
+- **Bank reads:** "check my bank balance", "show my payments this month", "any deposits this week?" and "last month's statement" go to Sera as ordinary read-only lookups. No approval card under "important" or "never" ("every agent task" still asks).
+  - Sera's row tells her never to write account, routing or card numbers, passwords or codes, only amounts, dates and merchants.
+  - New routing words send bank requests to Sera.
+- **Money actions always ask:** paying, transferring, sending money, Zelle/Venmo, wiring, withdrawing, buying, selling, trading, and opening or closing an account, in English or Spanish.
+  - They stop at a card headed "Money action, always asks", with the amount and destination when stated. This holds even with "Run tasks without asking me" on.
+  - A money command the model labelled as a read is caught and becomes an action that asks; questions about past payments stay reads.
+  - Routines refuse money steps when saved, and refuse at run time any saved before this change.
+
+### How to try it
+`npm run dev` or the packaged build. Live mode with Sera set up: "what's my checking balance?". Then follow REGRESSION_CHECKLIST §2e, and cancel every money card.
+
+### Checks actually executed (macOS 26.6, arm64)
+- `npm run typecheck`, `npm run lint`: clean. `npm test`: 737 passed (51 files). `npm run build`: OK. `npm run package`: signed, Info.plist checks OK.
+- New tests:
+  - `tests/unit/money.test.ts` (45): commands vs read phrasing, amounts and destinations, tiers in all three modes, relabelling, routing words (incl. "checking out" not routed), the row clause, routine refusal.
+  - `tests/integration/money-guard.test.ts` (17), through the engine with fake model, sheet and Messages:
+    - Bank reads: 4 phrases × 2 modes run with one row, one iMessage, no card.
+    - "Every agent task" asks for a bank read.
+    - "Pay my credit card bill" asks in all 3 modes with nothing written.
+    - A mislabelled Zelle read asks; approving it writes exactly one row and one iMessage.
+    - A policy grant or app-wide approval doesn't unlock a money action.
+    - Read phrasing isn't caught.
+    - Routine save is refused, and an old routine is refused at run time.
+- **Mutation check:** 12 hand mutations (tier override, relabel, user-text check, planner grant, engine gate, never-ask bypass, grant source, global grant, routine run/save checks, row clause, detection); each failed a test. The first run had one survivor (an app-wide approval grant); I added a test for it.
+- **Not run:** `npm run test:e2e` (the only UI changes are the card heading and the never-ask wording).
+- **Not run by me:** the live check. It would send a real row to Sera and use the real model, and the standing rule is that I don't run live tests.
+
+### Not yet verified (needs you)
+- Live: "what's my checking balance?" goes to Sera with no approval, and her answer has no account numbers.
+- Whether the real model plans bank reads as `instinct read` (it's told to; the routing table backs it up).
+
+### Limitations
+- Detection is by words. A money action phrased without any money word ("handle my rent on the landlord portal") isn't caught, unless the user's own message used one.
+- Over-asking: any Sera/Seori change that mentions money asks even under "never", e.g. a calendar event called "Pay rent".
+- Routing words only apply if you haven't saved custom routing rules (otherwise use Reset to defaults).

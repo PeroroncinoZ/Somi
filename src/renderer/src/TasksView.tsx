@@ -91,7 +91,7 @@ function TaskCard({ task, now, focus, parentTitle }: { task: TaskView; now: numb
       )}
       {task.inputRequest ? (
         <div className="input-request" data-testid="input-request" data-code={task.inputRequest.code}>
-          <div className="input-head">{REQUEST_HEAD[task.inputRequest.code] ?? 'Somi needs you'}</div>
+          <div className="input-head">{task.inputRequest.data?.money === 'true' ? 'Money action, always asks' : (REQUEST_HEAD[task.inputRequest.code] ?? 'Somi needs you')}</div>
           <p>{task.inputRequest.message}</p>
           {task.inputRequest.code === 'manual_wake' && task.inputRequest.data?.wakeMessage && <WakeMessage text={task.inputRequest.data.wakeMessage} />}
           {task.inputRequest.code === 'calendar_approval' && task.inputRequest.data && <CalendarPreview data={task.inputRequest.data} />}

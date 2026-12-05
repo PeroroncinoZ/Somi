@@ -172,7 +172,7 @@ Start with one planner and two specialist definitions:
 
 | Worker | Capabilities | Typical result |
 | --- | --- | --- |
-| Academic | Search available course information, draft a post, post where supported, observe a specified thread | Source-backed exam details or a persistent watch handle |
+| Academic (Sera) | Search available course information, draft a post, post where supported, observe a specified thread; view the user's bank account (balances, transactions, statements; D-075) | Source-backed exam details, a persistent watch handle, or amounts, dates and merchants (never account numbers) |
 | Calendar | Validate event details, find an existing workflow-linked event, create/update the selected event | Verified calendar receipt |
 | Desktop tools | Open an http(s) URL, any installed app, a private window, or a page in a named browser (D-060); play a Spotify playlist (D-065) | Observed launch/open result; Spotify's reported player state |
 
@@ -227,6 +227,12 @@ Code assigns each planned step a tier from its capability and its declared effec
 Fixed commands keep their explicit approval card. The never-resend rules are unchanged in every tier.
 
 **Never-ask mode (D-051).** Settings → "Run tasks without asking me" (`askBefore: never`, off by default) makes every known capability AUTO, with grant source `policy:never_ask`, and removes approval cards, fixed commands' cards included. Questions about facts still come to the user: uncertain sends, failed validation, duplicates, a missing event link, and Duo.
+
+**Money actions always ask (D-075).** Viewing the user's bank (Sera) is an ordinary read: AUTO under "important" and "never". Any Sera/Seori step that changes something and mentions money is ASK in every mode. Money words are transfer, send money, pay, payment, bill pay, Zelle, Venmo, wire, withdraw, buy, sell, trade, and open/close an account, in English or Spanish. This overrides never-ask mode and policy grants: only the user's own approval of that task runs it.
+- **Mislabelled reads:** a "read" whose instruction is a money command ("pay my rent", "send $20 to Alex") becomes `act` and asks. Read phrasing ("show my payments", "how much did I transfer last month") stays a read.
+- **The approval card** is headed "Money action, always asks" and names the amount and destination when stated.
+- **Routines** can't save a money step, and one saved earlier is refused at run time.
+- **Sera's rows** about a bank, card, balance or statement say never to write account, routing or card numbers, passwords or one-time codes.
 
 ## 8. Shared contracts
 

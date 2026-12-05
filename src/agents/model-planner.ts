@@ -10,7 +10,8 @@
  */
 import { effectiveDoorbell } from '../shared/messages';
 import { DEFAULT_PACING, planBrowserWindow, planDemoRequest, planOpenAppNamed, planOpenUrl, planPlayNamed, type DemoPacing, type DesktopPlanning, type Plan } from './demo-planner';
-import { findCapability, tierFor, type Tier } from './capabilities';
+import { findCapability, moneyGuard, tierFor, type Tier } from './capabilities';
+import type { MoneyDetails } from '../shared/money';
 import { planInstinctTask, planMuseTask } from './muse-planner';
 import { COURSE_CALENDAR_KIND, planCourseCalendarLive } from './course-calendar';
 import { parseWorkflowInstruction } from '../shared/course-date';
@@ -186,10 +187,13 @@ export function bridgeScopes(agent: 'muse' | 'instinct', prefs: Preferences): st
 }
 
 /** A validated step → a task plan with its approval tier applied, or the reason it can't run. */
-export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ plan: TaskPlan; tier: Tier } | { problem: string }> {
-  const spec = findCapability(step);
-  if (!spec) return { problem: `I can't do "${step.agent} ${step.capability}" yet, so I didn't start anything for it.` };
-  const tier = tierFor(step, ctx.prefs);
+export async function buildStep(planned: PlannerStep, ctx: PlanContext): Promise<{ plan: TaskPlan; tier: Tier; money?: MoneyDetails } | { problem: string }> {
+  if (!findCapability(planned)) return { problem: `I can't do "${planned.agent} ${planned.capability}" yet, so I didn't start anything for it.` };
+  // Money actions (D-075): a money command planned as a read becomes act, and every money action asks.
+  const guard = moneyGuard(planned, ctx.text);
+  const step = guard.step;
+  const spec = findCapability(step)!;
+  const tier = tierFor(step, ctx.prefs, undefined, ctx.text);
   const instruction = step.instruction.trim();
 
   if (step.agent === 'desktop' && step.capability === 'focus_rule') {
@@ -266,17 +270,24 @@ export async function buildStep(step: PlannerStep, ctx: PlanContext): Promise<{ 
     if (!museSettingsComplete(settings)) return { problem: "Seori (Muse) isn't set up yet: Settings → Muse bridge." };
     const ready = await ctx.bridgeReady();
     if (!ready.ok) return { problem: `I can't reach Seori yet: ${ready.reason}` };
-    plan = planMuseTask(intent, settings, ctx.now, ctx.randomBytes, { readOnly });
+    plan = planMuseTask(intent, settings, ctx.now, ctx.randomBytes, { readOnly, ...(guard.money ? { money: guard.money } : {}) });
     scopes = BRIDGE_SCOPES.muse;
   } else {
     if (!sheetSettingsComplete(settings)) return { problem: "Sera (Instinct) isn't set up yet: Settings → Muse bridge (shared sheet)." };
     const doorbell = effectiveDoorbell(ctx.prefs.instinct);
     const ready = await ctx.bridgeReady();
     if (!ready.ok) return { problem: `I can't reach Sera yet: ${ready.reason}` };
-    plan = planInstinctTask(intent, settings as typeof settings & { spreadsheetId: string; sheetName: string }, ctx.now, ctx.randomBytes, doorbell, { readOnly });
+    plan = planInstinctTask(intent, settings as typeof settings & { spreadsheetId: string; sheetName: string }, ctx.now, ctx.randomBytes, doorbell, { readOnly, ...(guard.money ? { money: guard.money } : {}) });
     scopes = BRIDGE_SCOPES.instinct(doorbell.doorbell === 'imessage' && doorbell.handle !== null);
   }
   if (plan.kind !== 'task') return { problem: plan.reply };
+  if (guard.money) {
+    // Never a grant: the approval card always stops a money action, even under "Ask before: never" (D-075).
+    const note = guard.relabelled
+      ? 'Money action: planned as a read, but it asks to move or spend money, so Somi made it an action that always asks (D-075).'
+      : 'Money action: always asks, whatever "Ask before" says (D-075).';
+    return { plan: { ...plan, grantScopes: [], notes: [...(plan.notes ?? []), note] }, tier: 'ask', money: guard.money };
+  }
   // ASK: no grant, so the existing approval card stops the task. AUTO: a policy grant lets it run.
   return tier === 'ask' ? { plan, tier } : { plan: { ...plan, grantScopes: scopes, grantSource: policySource(tier, ctx.prefs) }, tier };
 }
@@ -305,7 +316,8 @@ function policySource(tier: Tier, prefs: Preferences): string {
  * for approval. Null for a desktop action that runs right away: it finishes
  * almost instantly, so a "running now" line only repeats the reply (D-064).
  */
-export function statusLine(plan: TaskPlan, tier: Tier, readOnly: boolean): string | null {
+export function statusLine(plan: TaskPlan, tier: Tier, readOnly: boolean, money = false): string | null {
+  if (money) return `• ${plan.title}: waiting for your approval in Tasks (money action, always asks).`;
   if (tier === 'ask') return `• ${plan.title}: waiting for your approval in Tasks.`;
   if (plan.taskKind === COURSE_CALENDAR_KIND) return `• ${plan.title}: running now. Sera looks it up first (read-only); Somi checks the answer before anything is added.`;
   if (plan.steps[0]?.capability === 'desktop.focus_rule') return `• ${plan.title}.`;
@@ -379,7 +391,7 @@ export class ClaudeProvider implements ModelProvider {
       if ('problem' in built) lines.push(built.problem);
       else {
         tasks.push(notes.length ? { ...built.plan, notes } : built.plan);
-        const line = statusLine(built.plan, built.tier, findCapability(step)?.readOnly === true);
+        const line = statusLine(built.plan, built.tier, !built.money && findCapability(step)?.readOnly === true, !!built.money);
         if (line) lines.push(line);
       }
     }

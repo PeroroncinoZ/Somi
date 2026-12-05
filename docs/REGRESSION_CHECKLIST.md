@@ -64,6 +64,15 @@ Run this on the installed `/Applications/Somi.app` after a rebuild, before relyi
 - [ ] Change one step and press Cancel: still "on". Change a step via Save: approved again. The routine never runs a changed step without a Save.
 - [ ] Edit "wake up daddy's home" with your playlist and pages, save, turn it on and say it: Spotify plays and the apps and pages open, with no extra "done" message.
 
+## 2e. Bank viewing and money actions (D-075)
+Never approve a real money action while testing. Use Cancel on any money card.
+- [ ] "What's my checking balance?": a Sera task runs with no approval card ("read-only, no approval needed"). Sera's row ends with the no-numbers sentence (no account, routing or card numbers, passwords or codes).
+- [ ] "Show my payments this month" and "any deposits this week?": the same, no card.
+- [ ] Turn on "Run tasks without asking me". "Pay my credit card bill": the task waits with a card headed **Money action, always asks**, naming the credit card bill. No row is written and no iMessage goes out. **Cancel it.**
+- [ ] "Send $20 to Alex on Zelle": the card says "Amount: $20. To: Alex." **Cancel it.**
+- [ ] Settings → Routines: add a Sera step "pay my credit card bill" and save. It's refused ("money actions always ask").
+- [ ] Turn "Run tasks without asking me" off again if you don't want it.
+
 ## 3. Muse (Seori)
 - [ ] "Test Muse connection" adds a row to the task sheet and sends one email. Seori answers, and Somi shows the verified result.
 - [ ] Cancel a running Muse task: the report lists what already went out.
