@@ -3,23 +3,9 @@ import { DEFAULT_MUSE_SETTINGS, parseSpreadsheetId, SheetCheckResult, type MuseS
 import { DEFAULT_INSTINCT_SETTINGS, normalizeHandle, type InstinctDoorbell } from '../../shared/messages';
 import type { AppState } from '../../shared/schemas';
 
-/** Mode, Google account and Muse bridge settings. No credential ever passes through this view. */
-export function LiveSettings({ state }: { state: AppState }) {
-  return (
-    <>
-      <ModeSection state={state} />
-      <ModelSection state={state} />
-      <GoogleSection state={state} />
-      <MuseSection state={state} />
-      <InstinctSection state={state} />
-      <CalendarSection state={state} />
-      <HeadsUpSection state={state} />
-    </>
-  );
-}
+/** Mode, model, Google account and the Sera/Seori bridge settings. No credential ever passes through this view. */
 
-/** Somi's own model (M2). The key goes clipboard → main → Keychain-encrypted storage; this view never sees it. */
-function ModelSection({ state }: { state: AppState }) {
+export function ModelSection({ state }: { state: AppState }) {
   const prefs = state.snapshot?.preferences;
   const usage = state.snapshot?.modelUsage;
   const [msg, setMsg] = useState<string | null>(null);
@@ -76,6 +62,17 @@ function ModelSection({ state }: { state: AppState }) {
           {usage && ` (${usage.inputTokens.toLocaleString('en-US')} in, ${usage.outputTokens.toLocaleString('en-US')} out)`}
         </div>
       </div>
+      {msg && <div className="alert warn">{msg}</div>}
+    </section>
+  );
+}
+
+/** Approval policy (moved out of Model: it applies to every agent task, model or not). */
+export function ApprovalsSection({ state }: { state: AppState }) {
+  const prefs = state.snapshot?.preferences;
+  return (
+    <section data-testid="approvals-settings">
+      <h2>Approvals</h2>
       <div className="field">
         <label className="check" htmlFor="never-ask">
           <input
@@ -121,12 +118,11 @@ function ModelSection({ state }: { state: AppState }) {
           </>
         )}
       </div>
-      {msg && <div className="alert warn">{msg}</div>}
     </section>
   );
 }
 
-function ModeSection({ state }: { state: AppState }) {
+export function ModeSection({ state }: { state: AppState }) {
   const prefs = state.snapshot?.preferences;
   const live = state.shell.effectiveMode === 'live';
   const wanted = prefs?.liveMode ?? false;
@@ -157,7 +153,7 @@ function ModeSection({ state }: { state: AppState }) {
   );
 }
 
-function GoogleSection({ state }: { state: AppState }) {
+export function GoogleSection({ state }: { state: AppState }) {
   const g = state.shell.google;
   const live = state.shell.effectiveMode === 'live';
   const [msg, setMsg] = useState<string | null>(null);
@@ -209,7 +205,7 @@ function GoogleSection({ state }: { state: AppState }) {
 }
 
 /** Sera heads-ups (D-052): watch the task sheet's Heads-ups tab. Read only; the text is untrusted. */
-function HeadsUpSection({ state }: { state: AppState }) {
+export function HeadsUpSection({ state }: { state: AppState }) {
   const saved = state.snapshot?.preferences.headsUps ?? { enabled: false, tabName: 'Heads-ups' };
   const watch = state.snapshot?.headsUpWatch ?? null;
   const [tab, setTab] = useState(saved.tabName);
@@ -264,7 +260,7 @@ function HeadsUpSection({ state }: { state: AppState }) {
 }
 
 /** The calendar Seori adds course dates to (D-046). Unset → every calendar write asks first. */
-function CalendarSection({ state }: { state: AppState }) {
+export function CalendarSection({ state }: { state: AppState }) {
   const saved = state.snapshot?.preferences.calendarName ?? '';
   const [name, setName] = useState(saved);
   const [msg, setMsg] = useState<string | null>(null);
@@ -295,7 +291,7 @@ function CalendarSection({ state }: { state: AppState }) {
 }
 
 /** How Somi wakes Instinct. The handle is a setting, never a secret; Somi never reads Messages. */
-function InstinctSection({ state }: { state: AppState }) {
+export function InstinctSection({ state }: { state: AppState }) {
   const saved = state.snapshot?.preferences.instinct ?? DEFAULT_INSTINCT_SETTINGS;
   const [doorbell, setDoorbell] = useState<InstinctDoorbell>(saved.doorbell);
   const [handle, setHandle] = useState(saved.handle ?? '');
@@ -339,7 +335,7 @@ function InstinctSection({ state }: { state: AppState }) {
   );
 }
 
-function MuseSection({ state }: { state: AppState }) {
+export function MuseSection({ state }: { state: AppState }) {
   const saved = state.snapshot?.preferences.muse ?? DEFAULT_MUSE_SETTINGS;
   const live = state.shell.effectiveMode === 'live';
   const [sheet, setSheet] = useState(saved.spreadsheetId ?? '');

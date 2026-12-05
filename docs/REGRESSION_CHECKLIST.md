@@ -49,6 +49,10 @@ Run this on the installed `/Applications/Somi.app` after a rebuild, before relyi
 - [ ] Somi never asks you which agent to use.
 - [ ] Run `ANTHROPIC_API_KEY=… npm run eval:routing` in your own terminal and record the pass rate in PROGRESS.
 
+## 1b. Settings bar (D-073)
+- [ ] Settings shows the bar: General, Connections, Sera & Seori, Voice, Automation, Desktop, Data & privacy. Each group shows only its own settings, and the bar stays at the top while you scroll.
+- [ ] Pick Automation, switch to Chat and back: still Automation. Agents → the settings link opens Sera & Seori.
+
 ## 2d. Routines (D-070)
 - [ ] Settings → Routines lists the two examples, both off and "not approved".
 - [ ] Edit "Update me on today", save ("Save and approve these steps"; each step shows its tier) and turn it on. Type "update me on today": the reply says it's running; Tasks shows the routine with a Sera child and a Seori child; the sheet gets exactly two rows (Sera's with Gradescope/Canvas/Ed sections, Seori's with Calendar/News); one iMessage, one email.

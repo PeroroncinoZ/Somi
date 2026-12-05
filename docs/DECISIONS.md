@@ -676,3 +676,21 @@ Instinct mirrors each heads-up it texts the user to the "Heads-ups" tab (`time |
 - **Asking again still works:** "again", "recheck", "redo", "rerun", "one more time" or "fresh look" in the user's message lets the repeat through. A finished request can always be asked again.
 - **The planner is told:** the user's message is prefixed with a code-written note listing up to 5 open Sera/Seori tasks (title and plain status; no IDs; redacted like all turns). The plan prompt says not to plan them again.
 - **Not covered:** routine children (they have their own parent), course date → calendar workflows, and desktop actions.
+
+## D-073 — Settings grouped behind a navigation bar
+**Date:** 2026-12-05 · **Status:** accepted (user request).
+
+- **Layout:** Settings now has a sticky bar with seven groups, and only the chosen group's sections show:
+  - **General:** Character, shortcut, time zone.
+  - **Connections:** Mode, connection status, Model (Claude key and budget), Google account.
+  - **Sera & Seori:** Muse bridge, Instinct doorbell, Seori's calendar, heads-ups.
+  - **Voice.**
+  - **Automation:** Approvals, Routing, Routines.
+  - **Desktop:** Desktop, Spotify.
+  - **Data & privacy:** Setup and data, Privacy.
+- **Approvals moved:** "Run tasks without asking me" and "Ask before" moved out of the Model section into their own Approvals section. They apply to every agent task, not only model-planned ones.
+- **Navigation:**
+  - The chat window remembers the chosen group across tab switches.
+  - The Agents tab's settings link opens Sera & Seori, and the shortcut warning opens General.
+  - The bar is a WAI-ARIA tablist (arrow keys move between groups).
+- **Not changed:** no setting was added, removed or renamed. In-app text that says "Settings → Model", "Settings → Muse bridge" and so on still names the section heading, now one click deeper.

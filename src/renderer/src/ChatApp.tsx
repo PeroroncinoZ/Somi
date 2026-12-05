@@ -5,7 +5,7 @@ import { CONSTRUCT_NAME } from './character/FaceCard';
 import { useReducedMotion } from './character/useReducedMotion';
 import { AgentsView } from './AgentsView';
 import { ChatView } from './ChatView';
-import { SettingsView } from './SettingsView';
+import { SettingsView, type SettingsGroup } from './SettingsView';
 import { TasksView } from './TasksView';
 import { useAppState } from './useAppState';
 import { useVoicePlayer } from './voice';
@@ -14,6 +14,11 @@ export function ChatApp() {
   const state = useAppState();
   useVoicePlayer(); // the chat window plays Somi's spoken replies (it hides rather than closes)
   const [tab, setTab] = useState<UiTab>('chat');
+  const [settingsGroup, setSettingsGroup] = useState<SettingsGroup>('general');
+  const openSettings = (g: SettingsGroup) => {
+    setSettingsGroup(g);
+    setTab('settings');
+  };
   const [focusTask, setFocusTask] = useState<{ id: string; n: number } | null>(null);
 
   useEffect(
@@ -92,7 +97,7 @@ export function ChatApp() {
       {state && state.shell.shortcut.error && tab !== 'settings' && (
         <div className="alert warn" data-testid="shortcut-alert">
           {state.shell.shortcut.error}{' '}
-          <button className="link" onClick={() => setTab('settings')}>
+          <button className="link" onClick={() => openSettings('general')}>
             Open Settings
           </button>
         </div>
@@ -101,8 +106,8 @@ export function ChatApp() {
       <main className="content">
         {tab === 'chat' && <ChatView snapshot={snap} app={state} />}
         {tab === 'tasks' && <TasksView snapshot={snap} focus={focusTask} />}
-        {tab === 'agents' && <AgentsView snapshot={snap} onOpenSettings={() => setTab('settings')} />}
-        {tab === 'settings' && state && <SettingsView state={state} />}
+        {tab === 'agents' && <AgentsView snapshot={snap} onOpenSettings={() => openSettings('agents')} />}
+        {tab === 'settings' && state && <SettingsView state={state} group={settingsGroup} onGroup={setSettingsGroup} />}
       </main>
     </div>
   );

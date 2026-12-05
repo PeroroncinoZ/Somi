@@ -714,3 +714,10 @@ html[data-view='setup'] body { background: var(--ink); }
 .routine-step select { flex: 0 0 auto; }
 .routine-step .routine-label { flex: 0 0 120px; }
 .routine-editor textarea { width: 100%; background: var(--panel); color: var(--text); border: 1.5px solid var(--line); border-radius: 2px; padding: 6px 8px; font: inherit; box-sizing: border-box; }
+/* Settings navigation bar: groups of related settings; only the chosen group shows. */
+.settings-nav { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 4px; margin: 0 -14px; padding: 8px 14px; background: var(--ink); border-bottom: 1.5px solid var(--line); }
+.settings .settings-nav button { padding: 4px 10px; font-size: 12px; background: var(--panel); border: 1.5px solid var(--line); border-radius: 0; clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%); color: var(--muted); }
+.settings .settings-nav button:hover { color: var(--text); border-color: var(--purple-soft); }
+.settings .settings-nav button.active { background: var(--pink); border-color: var(--pink); color: #1a0b14; font-weight: 700; }
+.settings .settings-nav button:focus-visible { outline: 2px solid var(--blue); outline-offset: 1px; }
+.settings-hint { margin: 8px 0 0; }

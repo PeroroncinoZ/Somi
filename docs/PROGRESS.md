@@ -857,3 +857,8 @@ M7 is the last milestone in IMPLEMENTATION_PLAN.md. What's left is the unverifie
   - New: `tests/unit/duplicates.test.ts` (the live MATH 208 wording, different numbers, "again" wording) and `tests/integration/duplicate-requests.test.ts` (5): the live follow-ups send nothing, the planner gets the note, the other construct isn't a repeat, "check again" sends, and different or finished requests go out.
   - Mutation check: no guard, ignoring "again", no number check, no planner note, and ignoring the construct each failed a test.
 - **Not yet verified (needs you):** live follow-up chat with the real model.
+
+### Settings navigation bar (2026-12-05, D-073)
+- **What works:** Settings opens on a sticky bar of seven groups (General, Connections, Sera & Seori, Voice, Automation, Desktop, Data & privacy), and only the chosen group shows. Approvals now sit with Routing and Routines under Automation. The chosen group is remembered across tab switches, and the Agents tab's settings link opens Sera & Seori.
+- **Checks:** `npm run typecheck`, `npm run lint`, `npm test` (567), `npm run build`, `npm run test:e2e` (11, updated to pick each group; asserts the seven groups, General first, sections hidden outside their group, and the group remembered). I looked at an e2e screenshot of the Sera & Seori group: the bar wraps to two rows at the default window width.
+- **Not yet verified (needs you):** how it feels in the installed app at your window size.

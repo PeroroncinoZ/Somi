@@ -338,9 +338,17 @@ describe('Somi desktop shell (built app)', () => {
     expect(afterInstinct.snapshot!.messages.at(-1)!.content).toMatch(/Instinct is not set up yet/);
 
     await chat.getByTestId('tab-settings').click();
+    // Settings is grouped behind a bar (General is first); each group shows only its own sections.
+    expect(await chat.getByTestId('settings').getByRole('tab').allTextContents()).toEqual(['General', 'Connections', 'Sera & Seori', 'Voice', 'Automation', 'Desktop', 'Data & privacy']);
+    expect(await chat.getByTestId('settings-nav-general').getAttribute('aria-selected')).toBe('true');
+    expect(await chat.getByTestId('google-status').count()).toBe(0);
+    await chat.getByTestId('settings-nav-connections').click();
     await expect.poll(() => chat.getByTestId('google-status').textContent()).toMatch(/not imported.*not connected/);
     // iMessage is the default doorbell (D-066); without a handle tasks fall back to the manual doorbell.
+    await chat.getByTestId('settings-nav-agents').click();
     await expect.poll(() => chat.getByTestId('instinct-doorbell').inputValue()).toBe('imessage');
+    if (process.env.SOMI_E2E_SHOTS) await chat.screenshot({ path: join(process.env.SOMI_E2E_SHOTS, 'settings-agents.png') });
+    await chat.getByTestId('settings-nav-desktop').click();
     // Spotify (D-065): nothing stored, nothing claimed; a malformed Client ID is refused and nothing is saved.
     const spotify = () => (s.shell as unknown as { spotify: { clientConfigured: boolean; connected: boolean } }).spotify;
     expect(spotify()).toMatchObject({ clientConfigured: false, connected: false });
@@ -474,6 +482,7 @@ describe('Somi desktop shell (built app)', () => {
 
     await chat.evaluate(() => window.somi.openChat());
     await chat.getByTestId('tab-settings').click();
+    await chat.getByTestId('settings-nav-voice').click();
     await expect.poll(() => chat.getByTestId('voice-status').textContent()).toMatch(/demo/);
     await quit(app);
   });
@@ -498,6 +507,7 @@ describe('Somi desktop shell (built app)', () => {
 
     // Turning it on explains first; "Not now" leaves it off.
     await chat.getByTestId('tab-settings').click();
+    await chat.getByTestId('settings-nav-voice').click();
     await chat.getByTestId('wake-toggle').click();
     await chat.getByTestId('wake-explain').waitFor();
     expect(await chat.getByTestId('wake-explain').textContent()).toMatch(/microphone stays open/);
@@ -533,6 +543,7 @@ describe('Somi desktop shell (built app)', () => {
     const { app, chat } = await launch(dataDir);
     await waitFor(() => state(chat), (s) => s.snapshot !== null);
     await chat.getByTestId('tab-settings').click();
+    await chat.getByTestId('settings-nav-automation').click();
     const section = chat.getByTestId('routing-settings');
     await section.waitFor();
     const defaults = await section.getByTestId('routing-rule').count();
@@ -562,6 +573,7 @@ describe('Somi desktop shell (built app)', () => {
     const { app, chat } = await launch(dataDir);
     await waitFor(() => state(chat), (s) => s.snapshot !== null);
     await chat.getByTestId('tab-settings').click();
+    await chat.getByTestId('settings-nav-automation').click();
     const section = chat.getByTestId('routines-settings');
     await section.waitFor();
     await expect.poll(() => section.getByTestId('routine-item').count()).toBe(2);
@@ -600,7 +612,9 @@ describe('Somi desktop shell (built app)', () => {
     );
 
     // Edit a step, then cancel: nothing changes and the routine keeps the approval.
+    // Back in Settings, the group chosen before (Automation) is still showing.
     await chat.getByTestId('tab-settings').click();
+    expect(await chat.getByTestId('settings-nav-automation').getAttribute('aria-selected')).toBe('true');
     await section.getByTestId('routine-edit').nth(2).click();
     await section.getByTestId('routine-step-text').first().fill('example.org');
     await section.getByTestId('routine-cancel-edit').click();
@@ -628,6 +642,7 @@ describe('Somi desktop shell (built app)', () => {
 
     // Reachable again from Settings; the data controls are there (delete and export confirm/ask in main).
     await chat.getByTestId('tab-settings').click();
+    await chat.getByTestId('settings-nav-data').click();
     await expect.poll(() => chat.getByTestId('launch-at-login').isDisabled()).toBe(true); // dev build: only the installed app
     expect(await chat.getByTestId('delete-all').isVisible()).toBe(true);
     expect(await chat.getByTestId('export-diagnostics').isVisible()).toBe(true);
