@@ -3,6 +3,7 @@
   "productName": "Somi",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Somi — macOS-first desktop AI companion (prototype)",
   "main": "out/main/index.js",
   "engines": {

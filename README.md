@@ -106,3 +106,7 @@ Instruction-file references:
 
 - Codex AGENTS.md: https://developers.openai.com/codex/guides/agents-md
 - Claude Code project instructions and imports: https://code.claude.com/docs/en/memory
+
+## License
+
+MIT, see [LICENSE](LICENSE). The "Hey Somi" keyword model in `resources/wake/` is third-party and keeps its own Apache License 2.0 (see `resources/wake/README.md`). Character art is not part of this repository.
